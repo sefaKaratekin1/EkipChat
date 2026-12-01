@@ -249,6 +249,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           );
                           if (!ctx.mounted) return;
                           Navigator.of(ctx).pop();
+                          if (!mounted) return;
                           showCupertinoDialog<void>(
                             context: context,
                             builder: (dCtx) => CupertinoAlertDialog(
@@ -502,7 +503,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     CupertinoListTile(
                       leading: const Icon(
-                        CupertinoIcons.key_fill,
+                        CupertinoIcons.lock_rotation,
                         color: CupertinoColors.systemOrange,
                       ),
                       title: Text(s.changePassword),
@@ -511,7 +512,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     CupertinoListTile(
                       leading: const Icon(
-                        CupertinoIcons.server_rack,
+                        CupertinoIcons.cloud_fill,
                         color: CupertinoColors.systemBlue,
                       ),
                       title: Text(s.serverSettings),

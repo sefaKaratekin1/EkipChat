@@ -91,7 +91,7 @@ void main() {
       );
       expect(unwrappedByBob, equals(epochKey));
 
-      final payload = const DecryptedPayload(text: 'Merhaba uçtan uca!');
+      const payload = DecryptedPayload(text: 'Merhaba uçtan uca!');
       final sealedMsg = await CryptoService.encryptAndSignMessage(
         payload: payload,
         epochKey: epochKey,

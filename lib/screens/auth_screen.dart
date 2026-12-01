@@ -214,14 +214,16 @@ class _AuthScreenState extends State<AuthScreen> {
                   ),
                 ),
                 if (_mode == 1)
-                  CupertinoTextFormFieldRow(
-                    controller: _confirmController,
+                  CupertinoFormRow(
                     prefix: const Icon(CupertinoIcons.lock_fill, size: 20),
-                    placeholder: s.passwordConfirm,
-                    obscureText: _obscurePassword,
-                    enabled: !isBusy,
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _submit(),
+                    child: CupertinoTextField.borderless(
+                      controller: _confirmController,
+                      placeholder: s.passwordConfirm,
+                      obscureText: _obscurePassword,
+                      enabled: !isBusy,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _submit(),
+                    ),
                   ),
               ],
             ),

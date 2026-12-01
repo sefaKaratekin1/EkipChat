@@ -74,7 +74,7 @@ class _SetupServerScreenState extends State<SetupServerScreen> {
       try {
         await Supabase.instance.dispose();
       } catch (_) {}
-      await Supabase.initialize(url: url, anonKey: key);
+      await Supabase.initialize(url: url, publishableKey: key);
       await HapticFeedback.mediumImpact();
       if (!mounted) return;
       widget.onConfigured();

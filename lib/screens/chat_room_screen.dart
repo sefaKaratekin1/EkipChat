@@ -244,12 +244,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
 
   Future<void> _pickFile() async {
     try {
-      final res = await FilePicker.platform.pickFiles(withData: true);
-      if (res == null || res.files.isEmpty) return;
-      final file = res.files.first;
-      final bytes = file.bytes ??
-          (file.path != null ? await File(file.path!).readAsBytes() : null);
-      if (bytes == null) return;
+      final file = await FilePicker.pickFile();
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
 
       setState(() => _uploadingMedia = true);
       await widget.chatService.sendEncryptedMedia(

@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -38,7 +37,7 @@ class AuthService extends ChangeNotifier {
   static final RegExp usernameRegex = RegExp(r'^[a-z0-9_.]{3,24}$');
 
   String _pickRandomAvatarColor() {
-    final list = HigTheme.avatarPaletteHex;
+    const list = HigTheme.avatarPaletteHex;
     return list[Random.secure().nextInt(list.length)];
   }
 
