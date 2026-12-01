@@ -1,0 +1,360 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+
+import '../l10n/app_strings.dart';
+import '../models/models.dart';
+import '../services/auth_service.dart';
+import '../services/call_service.dart';
+import '../services/chat_service.dart';
+import '../widgets/hig_avatar.dart';
+import 'chat_room_screen.dart';
+import 'create_group_screen.dart';
+import 'new_chat_screen.dart';
+
+class ChatsListScreen extends StatefulWidget {
+  final AuthService authService;
+  final ChatService chatService;
+  final CallService callService;
+
+  const ChatsListScreen({
+    super.key,
+    required this.authService,
+    required this.chatService,
+    required this.callService,
+  });
+
+  @override
+  State<ChatsListScreen> createState() => _ChatsListScreenState();
+}
+
+class _ChatsListScreenState extends State<ChatsListScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.chatService.addListener(_onUpdate);
+  }
+
+  @override
+  void dispose() {
+    widget.chatService.removeListener(_onUpdate);
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onUpdate() {
+    if (mounted) setState(() {});
+  }
+
+  void _openComposeMenu() {
+    final s = AppStrings.of(context);
+    HapticFeedback.lightImpact();
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              Navigator.of(context).push(
+                CupertinoPageRoute(
+                  builder: (_) => NewChatScreen(
+                    authService: widget.authService,
+                    chatService: widget.chatService,
+                    callService: widget.callService,
+                  ),
+                ),
+              );
+            },
+            child: Text(s.newChat),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              Navigator.of(context).push(
+                CupertinoPageRoute(
+                  builder: (_) => CreateGroupScreen(
+                    authService: widget.authService,
+                    chatService: widget.chatService,
+                    callService: widget.callService,
+                  ),
+                ),
+              );
+            },
+            child: Text(s.newGroup),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text(s.cancel),
+        ),
+      ),
+    );
+  }
+
+  String _formatPreview(ConversationItem conv, AppStrings s) {
+    final msg = conv.lastMessage;
+    if (msg == null) return s.e2eeBanner;
+    if (msg.isDeleted) return s.deletedMessage;
+    if (msg.decryptionFailed) return s.decryptionError;
+    final prefix = conv.isGroup && msg.messageType != 'system'
+        ? '${_senderShortName(conv, msg.senderId)}: '
+        : '';
+    return switch (msg.messageType) {
+      'image' => '$prefix📷 ${s.photoPreview}',
+      'file' => '$prefix📎 ${msg.payload?.fileName ?? s.filePreview}',
+      'audio' => '$prefix🎤 ${s.audioPreview}',
+      'call' => '$prefix📞 ${msg.payload?.text ?? s.callPreview}',
+      _ => '$prefix${msg.payload?.text ?? s.encryptedMessagePreview}',
+    };
+  }
+
+  String _senderShortName(ConversationItem conv, String senderId) {
+    if (senderId == widget.authService.currentProfile?.id) {
+      return AppStrings.of(context).isTr ? 'Sen' : 'You';
+    }
+    for (final m in conv.members) {
+      if (m.userId == senderId && m.profile != null) {
+        return m.profile!.displayName;
+      }
+    }
+    return '';
+  }
+
+  String _formatTime(DateTime dt) {
+    final local = dt.toLocal();
+    final now = DateTime.now();
+    if (local.year == now.year &&
+        local.month == now.month &&
+        local.day == now.day) {
+      return DateFormat.Hm().format(local);
+    }
+    return DateFormat('dd.MM').format(local);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final myId = widget.authService.currentProfile?.id ?? '';
+    final q = _query.trim().toLowerCase();
+
+    final filtered = widget.chatService.conversations.where((c) {
+      if (q.isEmpty) return true;
+      final title = c.displayTitle(myId).toLowerCase();
+      final peerUsername =
+          c.peerProfile(myId)?.username.toLowerCase() ?? '';
+      return title.contains(q) || peerUsername.contains(q);
+    }).toList();
+
+    return CupertinoPageScaffold(
+      child: CustomScrollView(
+        slivers: [
+          CupertinoSliverNavigationBar(
+            largeTitle: Text(s.tabChats),
+            trailing: CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: _openComposeMenu,
+              child: const Icon(CupertinoIcons.square_pencil),
+            ),
+          ),
+          CupertinoSliverRefreshControl(
+            onRefresh: widget.chatService.refreshConversations,
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: CupertinoSearchTextField(
+                controller: _searchController,
+                placeholder: s.search,
+                onChanged: (val) => setState(() => _query = val),
+              ),
+            ),
+          ),
+          if (filtered.isEmpty && !widget.chatService.isLoadingConversations)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      CupertinoIcons.chat_bubble_2,
+                      size: 56,
+                      color: CupertinoColors.tertiaryLabel.resolveFrom(context),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      s.noChatsTitle,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      s.noChatsBody,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 15,
+                        color:
+                            CupertinoColors.secondaryLabel.resolveFrom(context),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    CupertinoButton.filled(
+                      onPressed: _openComposeMenu,
+                      child: Text(s.newChat),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final conv = filtered[index];
+                  final title = conv.displayTitle(myId);
+                  final preview = _formatPreview(conv, s);
+                  final timeText =
+                      _formatTime(conv.lastMessage?.createdAt ?? conv.updatedAt);
+
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      Navigator.of(context, rootNavigator: true).push(
+                        CupertinoPageRoute(
+                          builder: (_) => ChatRoomScreen(
+                            conversationId: conv.id,
+                            authService: widget.authService,
+                            chatService: widget.chatService,
+                            callService: widget.callService,
+                          ),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: CupertinoColors.systemBackground
+                            .resolveFrom(context),
+                        border: Border(
+                          bottom: BorderSide(
+                            color: CupertinoColors.separator
+                                .resolveFrom(context),
+                            width: 0.5,
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          HigAvatar(
+                            initials: conv.displayInitials(myId),
+                            colorHex: conv.displayColor(myId),
+                            size: 52,
+                            isGroup: conv.isGroup,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      timeText,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                        color: conv.unreadCount > 0
+                                            ? CupertinoColors.systemBlue
+                                            : CupertinoColors.secondaryLabel
+                                                .resolveFrom(context),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Row(
+                                  children: [
+                                    Icon(
+                                      CupertinoIcons.lock_fill,
+                                      size: 12,
+                                      color: CupertinoColors.tertiaryLabel
+                                          .resolveFrom(context),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Expanded(
+                                      child: Text(
+                                        preview,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          color: CupertinoColors.secondaryLabel
+                                              .resolveFrom(context),
+                                        ),
+                                      ),
+                                    ),
+                                    if (conv.unreadCount > 0) ...[
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: CupertinoColors.systemBlue,
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                        ),
+                                        child: Text(
+                                          '${conv.unreadCount}',
+                                          style: const TextStyle(
+                                            color: CupertinoColors.white,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+                childCount: filtered.length,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

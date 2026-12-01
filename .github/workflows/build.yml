@@ -1,0 +1,188 @@
+name: Build EkipChat (IPA then APK)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  analyze_and_test:
+    name: Analyze & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run Flutter analyzer
+        run: flutter analyze
+
+      - name: Run unit & widget tests
+        run: flutter test
+
+  build_ipa:
+    name: 1. Build iOS IPA
+    needs: analyze_and_test
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate missing iOS Xcode scaffolding
+        run: |
+          flutter create /tmp/ekip_scaffold --project-name ekip_chat --org com.ekipchat --platforms ios
+          rsync -a --ignore-existing /tmp/ekip_scaffold/ios/ ios/
+          python3 scripts/patch_ios_project.py
+
+      - name: Install Flutter & CocoaPods dependencies
+        run: |
+          flutter pub get
+          cd ios && pod install --repo-update && cd ..
+
+      - name: Build unsigned iOS Release app
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          TURN_URL: ${{ secrets.TURN_URL }}
+          TURN_USERNAME: ${{ secrets.TURN_USERNAME }}
+          TURN_CREDENTIAL: ${{ secrets.TURN_CREDENTIAL }}
+        run: |
+          DART_DEFINES=""
+          if [ -n "$SUPABASE_URL" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_URL=$SUPABASE_URL"
+          fi
+          if [ -n "$SUPABASE_ANON_KEY" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+          fi
+          if [ -n "$TURN_URL" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=TURN_URL=$TURN_URL"
+          fi
+          if [ -n "$TURN_USERNAME" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=TURN_USERNAME=$TURN_USERNAME"
+          fi
+          if [ -n "$TURN_CREDENTIAL" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=TURN_CREDENTIAL=$TURN_CREDENTIAL"
+          fi
+          flutter build ios --release --no-codesign $DART_DEFINES
+
+      - name: Package Sideload-ready IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
+          cd build/ipa
+          zip -r -y EkipChat-unsigned.ipa Payload
+          ls -lh EkipChat-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EkipChat-ipa
+          path: build/ipa/EkipChat-unsigned.ipa
+
+  build_apk:
+    name: 2. Build Android APK
+    needs: build_ipa
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate missing Android Gradle scaffolding
+        run: |
+          flutter create /tmp/ekip_scaffold --project-name ekip_chat --org com.ekipchat --platforms android
+          rsync -a --ignore-existing /tmp/ekip_scaffold/android/ android/
+          python3 scripts/patch_android_gradle.py
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Android Release APK
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          TURN_URL: ${{ secrets.TURN_URL }}
+          TURN_USERNAME: ${{ secrets.TURN_USERNAME }}
+          TURN_CREDENTIAL: ${{ secrets.TURN_CREDENTIAL }}
+        run: |
+          DART_DEFINES=""
+          if [ -n "$SUPABASE_URL" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_URL=$SUPABASE_URL"
+          fi
+          if [ -n "$SUPABASE_ANON_KEY" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+          fi
+          if [ -n "$TURN_URL" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=TURN_URL=$TURN_URL"
+          fi
+          if [ -n "$TURN_USERNAME" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=TURN_USERNAME=$TURN_USERNAME"
+          fi
+          if [ -n "$TURN_CREDENTIAL" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=TURN_CREDENTIAL=$TURN_CREDENTIAL"
+          fi
+          flutter build apk --release $DART_DEFINES
+          mkdir -p build/apk_out
+          cp build/app/outputs/flutter-apk/app-release.apk build/apk_out/EkipChat.apk
+          ls -lh build/apk_out/EkipChat.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EkipChat-apk
+          path: build/apk_out/EkipChat.apk
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ build_ipa, build_apk ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download IPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: EkipChat-ipa
+          path: artifacts/ipa
+
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: EkipChat-apk
+          path: artifacts/apk
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/ipa/EkipChat-unsigned.ipa
+            artifacts/apk/EkipChat.apk

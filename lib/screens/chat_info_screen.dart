@@ -1,0 +1,624 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
+
+import '../l10n/app_strings.dart';
+import '../models/models.dart';
+import '../services/auth_service.dart';
+import '../services/call_service.dart';
+import '../services/chat_service.dart';
+import '../services/crypto_service.dart';
+import '../theme/hig_theme.dart';
+import '../widgets/hig_avatar.dart';
+
+class ChatInfoScreen extends StatefulWidget {
+  final String conversationId;
+  final AuthService authService;
+  final ChatService chatService;
+  final CallService callService;
+
+  const ChatInfoScreen({
+    super.key,
+    required this.conversationId,
+    required this.authService,
+    required this.chatService,
+    required this.callService,
+  });
+
+  @override
+  State<ChatInfoScreen> createState() => _ChatInfoScreenState();
+}
+
+class _ChatInfoScreenState extends State<ChatInfoScreen> {
+  @override
+  void initState() {
+    super.initState();
+    widget.chatService.addListener(_onUpdate);
+  }
+
+  @override
+  void dispose() {
+    widget.chatService.removeListener(_onUpdate);
+    super.dispose();
+  }
+
+  void _onUpdate() {
+    if (mounted) setState(() {});
+  }
+
+  ConversationItem? get _conv {
+    for (final c in widget.chatService.conversations) {
+      if (c.id == widget.conversationId) return c;
+    }
+    return null;
+  }
+
+  void _showSafetyNumberDialog(UserProfile peer) {
+    final s = AppStrings.of(context);
+    final me = widget.authService.currentProfile;
+    if (me == null) return;
+    final code = CryptoService.computePairwiseSafetyNumber(me, peer);
+
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text('${s.safetyNumbers}\n${peer.displayName}'),
+        content: Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Column(
+            children: [
+              Text(
+                code,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                  letterSpacing: 1.1,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                s.safetyNumberDesc,
+                style: const TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: code));
+              Navigator.of(ctx).pop();
+            },
+            child: Text(s.copy),
+          ),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.done),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openEditGroupDialog(ConversationItem conv) {
+    final s = AppStrings.of(context);
+    final titleCtrl = TextEditingController(text: conv.title ?? '');
+    final descCtrl = TextEditingController(text: conv.description);
+    var colorHex = conv.avatarColor;
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => CupertinoPageScaffold(
+          navigationBar: CupertinoNavigationBar(
+            middle: Text(s.editGroupDetails),
+            leading: CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(s.cancel),
+            ),
+            trailing: CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: () async {
+                if (titleCtrl.text.trim().isEmpty) return;
+                await widget.chatService.updateGroupDetails(
+                  conv.id,
+                  title: titleCtrl.text,
+                  description: descCtrl.text,
+                  avatarColor: colorHex,
+                );
+                if (ctx.mounted) Navigator.of(ctx).pop();
+              },
+              child: Text(
+                s.save,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+          child: SafeArea(
+            child: ListView(
+              children: [
+                CupertinoListSection.insetGrouped(
+                  children: [
+                    CupertinoTextFormFieldRow(
+                      controller: titleCtrl,
+                      prefix: Text(s.groupName),
+                      textAlign: TextAlign.end,
+                    ),
+                    CupertinoTextFormFieldRow(
+                      controller: descCtrl,
+                      prefix: Text(s.groupDescription),
+                      textAlign: TextAlign.end,
+                    ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: HigTheme.avatarPaletteHex.map((hex) {
+                      final selected = hex == colorHex;
+                      return GestureDetector(
+                        onTap: () => setModalState(() => colorHex = hex),
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: HigTheme.parseHexColor(hex),
+                            shape: BoxShape.circle,
+                            border: selected
+                                ? Border.all(
+                                    color: CupertinoColors.label
+                                        .resolveFrom(ctx),
+                                    width: 2.5,
+                                  )
+                                : null,
+                          ),
+                          child: selected
+                              ? const Icon(
+                                  CupertinoIcons.check_mark,
+                                  color: CupertinoColors.white,
+                                  size: 18,
+                                )
+                              : null,
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAddMemberPicker(ConversationItem conv) async {
+    final existingIds = conv.members.map((m) => m.userId).toSet();
+    final allUsers = await widget.chatService.searchUsers('');
+    final candidates =
+        allUsers.where((u) => !existingIds.contains(u.id)).toList();
+
+    if (!mounted) return;
+    final selected = <String, UserProfile>{};
+
+    await showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final s = AppStrings.of(ctx);
+          return CupertinoPageScaffold(
+            navigationBar: CupertinoNavigationBar(
+              middle: Text(s.addMember),
+              leading: CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text(s.cancel),
+              ),
+              trailing: CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: selected.isEmpty
+                    ? null
+                    : () async {
+                        await widget.chatService.addGroupMembers(
+                          conv.id,
+                          selected.values.toList(),
+                        );
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                      },
+                child: Text(
+                  '${s.add} (${selected.length})',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ),
+            child: SafeArea(
+              child: candidates.isEmpty
+                  ? Center(child: Text(s.noUsersFound))
+                  : ListView.builder(
+                      itemCount: candidates.length,
+                      itemBuilder: (ctx, i) {
+                        final u = candidates[i];
+                        final checked = selected.containsKey(u.id);
+                        return CupertinoListTile(
+                          leading: HigAvatar(
+                            initials: u.initials,
+                            colorHex: u.avatarColor,
+                            size: 40,
+                          ),
+                          title: Text(u.displayName),
+                          subtitle: Text('@${u.username}'),
+                          trailing: Icon(
+                            checked
+                                ? CupertinoIcons.check_mark_circled_solid
+                                : CupertinoIcons.circle,
+                            color: checked
+                                ? CupertinoColors.systemBlue
+                                : CupertinoColors.tertiaryLabel
+                                    .resolveFrom(ctx),
+                          ),
+                          onTap: () {
+                            setModalState(() {
+                              if (checked) {
+                                selected.remove(u.id);
+                              } else {
+                                selected[u.id] = u;
+                              }
+                            });
+                          },
+                        );
+                      },
+                    ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _onMemberTap(ConversationItem conv, ConversationMember member) {
+    final profile = member.profile;
+    final myId = widget.authService.currentProfile?.id ?? '';
+    if (profile == null || member.userId == myId) return;
+
+    final s = AppStrings.of(context);
+    final amIAdmin = conv.amIAdmin(myId);
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: Text(profile.displayName),
+        message: Text('@${profile.username}'),
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _showSafetyNumberDialog(profile);
+            },
+            child: Text(s.safetyNumbers),
+          ),
+          if (conv.isGroup && amIAdmin && !member.isAdmin)
+            CupertinoActionSheetAction(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await widget.chatService.promoteMemberToAdmin(
+                  conv.id,
+                  member.userId,
+                );
+              },
+              child: Text(s.makeAdmin),
+            ),
+          if (conv.isGroup && amIAdmin)
+            CupertinoActionSheetAction(
+              isDestructiveAction: true,
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _confirmRemoveMember(conv.id, profile);
+              },
+              child: Text(s.remove),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text(s.cancel),
+        ),
+      ),
+    );
+  }
+
+  void _confirmRemoveMember(String convId, UserProfile member) {
+    final s = AppStrings.of(context);
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(member.displayName),
+        content: Text(s.removeMemberConfirm),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await widget.chatService.removeGroupMember(convId, member);
+            },
+            child: Text(s.remove),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmLeaveGroup(ConversationItem conv) {
+    final s = AppStrings.of(context);
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(s.leaveGroup),
+        content: Text(s.leaveGroupConfirm),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await widget.chatService.leaveGroup(conv.id);
+              if (mounted) {
+                Navigator.of(context).popUntil((route) => route.isFirst);
+              }
+            },
+            child: Text(s.leaveGroup),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final conv = _conv;
+    final myId = widget.authService.currentProfile?.id ?? '';
+
+    if (conv == null) {
+      return CupertinoPageScaffold(
+        navigationBar: CupertinoNavigationBar(middle: Text(s.chatInfo)),
+        child: const Center(child: CupertinoActivityIndicator()),
+      );
+    }
+
+    final peer = conv.peerProfile(myId);
+    final amIAdmin = conv.amIAdmin(myId);
+
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: Text(conv.isGroup ? s.groupInfo : s.chatInfo),
+        trailing: conv.isGroup && amIAdmin
+            ? CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: () => _openEditGroupDialog(conv),
+                child: Text(s.edit),
+              )
+            : null,
+      ),
+      child: SafeArea(
+        child: ListView(
+          children: [
+            const SizedBox(height: 20),
+            Center(
+              child: HigAvatar(
+                initials: conv.displayInitials(myId),
+                colorHex: conv.displayColor(myId),
+                size: 84,
+                isGroup: conv.isGroup,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              conv.displayTitle(myId),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              conv.isGroup
+                  ? '${conv.members.length} ${s.membersCount} · Epoch #${conv.currentEpoch}'
+                  : '@${peer?.username ?? ''}',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 14,
+                color: CupertinoColors.secondaryLabel.resolveFrom(context),
+              ),
+            ),
+            if (conv.isGroup && conv.description.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 28),
+                child: Text(
+                  conv.description,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                  ),
+                ),
+              ),
+            ] else if (!conv.isGroup && (peer?.bio.isNotEmpty ?? false)) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 28),
+                child: Text(
+                  peer!.bio,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: CupertinoButton(
+                      color: HigTheme.groupedCardColor(context),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        widget.callService.startCall(
+                          conversationId: conv.id,
+                          isVideo: false,
+                        );
+                      },
+                      child: Column(
+                        children: [
+                          const Icon(CupertinoIcons.phone_fill),
+                          const SizedBox(height: 4),
+                          Text(s.voiceCall, style: const TextStyle(fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: CupertinoButton(
+                      color: HigTheme.groupedCardColor(context),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        widget.callService.startCall(
+                          conversationId: conv.id,
+                          isVideo: true,
+                        );
+                      },
+                      child: Column(
+                        children: [
+                          const Icon(CupertinoIcons.video_camera_solid),
+                          const SizedBox(height: 4),
+                          Text(s.videoCall, style: const TextStyle(fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (!conv.isGroup && peer != null)
+              CupertinoListSection.insetGrouped(
+                children: [
+                  CupertinoListTile(
+                    leading: const Icon(
+                      CupertinoIcons.lock_shield_fill,
+                      color: CupertinoColors.systemGreen,
+                    ),
+                    title: Text(s.safetyNumbers),
+                    trailing: const CupertinoListTileChevron(),
+                    onTap: () => _showSafetyNumberDialog(peer),
+                  ),
+                ],
+              ),
+            if (conv.isGroup) ...[
+              CupertinoListSection.insetGrouped(
+                header: Text('${conv.members.length} ${s.membersCount.toUpperCase()}'),
+                children: [
+                  if (amIAdmin)
+                    CupertinoListTile(
+                      leading: const Icon(
+                        CupertinoIcons.person_add_solid,
+                        color: CupertinoColors.systemBlue,
+                      ),
+                      title: Text(
+                        s.addMember,
+                        style: const TextStyle(
+                          color: CupertinoColors.systemBlue,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      onTap: () => _openAddMemberPicker(conv),
+                    ),
+                  ...conv.members.map((m) {
+                    final p = m.profile;
+                    if (p == null) return const SizedBox.shrink();
+                    final isMe = m.userId == myId;
+                    return CupertinoListTile(
+                      leading: HigAvatar(
+                        initials: p.initials,
+                        colorHex: p.avatarColor,
+                        size: 38,
+                      ),
+                      title: Text(isMe ? '${p.displayName} (Sen)' : p.displayName),
+                      subtitle: Text('@${p.username}'),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (m.isAdmin)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: CupertinoColors.systemBlue
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                s.adminBadge,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: CupertinoColors.systemBlue,
+                                ),
+                              ),
+                            ),
+                          if (!isMe) ...[
+                            const SizedBox(width: 6),
+                            const CupertinoListTileChevron(),
+                          ],
+                        ],
+                      ),
+                      onTap: isMe ? null : () => _onMemberTap(conv, m),
+                    );
+                  }),
+                ],
+              ),
+              CupertinoListSection.insetGrouped(
+                children: [
+                  CupertinoListTile(
+                    leading: const Icon(
+                      CupertinoIcons.square_arrow_right,
+                      color: CupertinoColors.systemRed,
+                    ),
+                    title: Text(
+                      s.leaveGroup,
+                      style: const TextStyle(
+                        color: CupertinoColors.systemRed,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    onTap: () => _confirmLeaveGroup(conv),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Ensure Android Gradle build config sets minSdk >= 24 and coreLibraryDesugaring."""
+from pathlib import Path
+import re
+
+
+def patch_kts(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+
+    # Ensure minSdk = 24
+    text = re.sub(
+        r"minSdk\s*=\s*flutter\.minSdkVersion",
+        "minSdk = 24",
+        text,
+    )
+    text = re.sub(
+        r"minSdk\s*=\s*\d+",
+        lambda m: "minSdk = 24" if int(m.group(0).split("=")[1].strip()) < 24 else m.group(0),
+        text,
+    )
+
+    # Enable coreLibraryDesugaringEnabled in compileOptions
+    if "isCoreLibraryDesugaringEnabled" not in text:
+        text = re.sub(
+            r"(compileOptions\s*\{)",
+            r"\1\n        isCoreLibraryDesugaringEnabled = true",
+            text,
+            count=1,
+        )
+
+    # Add desugar_jdk_libs dependency
+    if "desugar_jdk_libs" not in text:
+        if "dependencies {" in text:
+            text = text.replace(
+                "dependencies {",
+                'dependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")',
+                1,
+            )
+        else:
+            text += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+
+    path.write_text(text, encoding="utf-8")
+    print(f"Patched {path}")
+
+
+def patch_groovy(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+
+    text = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 24", text)
+    text = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", text)
+
+    if "coreLibraryDesugaringEnabled" not in text:
+        text = re.sub(
+            r"(compileOptions\s*\{)",
+            r"\1\n        coreLibraryDesugaringEnabled true",
+            text,
+            count=1,
+        )
+
+    if "desugar_jdk_libs" not in text:
+        if "dependencies {" in text:
+            text = text.replace(
+                "dependencies {",
+                "dependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'",
+                1,
+            )
+        else:
+            text += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
+
+    path.write_text(text, encoding="utf-8")
+    print(f"Patched {path}")
+
+
+def main() -> None:
+    kts = Path("android/app/build.gradle.kts")
+    groovy = Path("android/app/build.gradle")
+    if kts.exists():
+        patch_kts(kts)
+    elif groovy.exists():
+        patch_groovy(groovy)
+    else:
+        raise FileNotFoundError("Could not find android/app/build.gradle(.kts)")
+
+
+if __name__ == "__main__":
+    main()

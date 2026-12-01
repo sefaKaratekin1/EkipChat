@@ -1,0 +1,207 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../config/app_config.dart';
+import '../l10n/app_strings.dart';
+
+class SetupServerScreen extends StatefulWidget {
+  final VoidCallback onConfigured;
+  final bool allowDismiss;
+
+  const SetupServerScreen({
+    super.key,
+    required this.onConfigured,
+    this.allowDismiss = false,
+  });
+
+  @override
+  State<SetupServerScreen> createState() => _SetupServerScreenState();
+}
+
+class _SetupServerScreenState extends State<SetupServerScreen> {
+  late final TextEditingController _urlController;
+  late final TextEditingController _keyController;
+  late final TextEditingController _turnUrlController;
+  late final TextEditingController _turnUserController;
+  late final TextEditingController _turnPassController;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _urlController = TextEditingController(text: AppConfig.supabaseUrl);
+    _keyController = TextEditingController(text: AppConfig.supabaseAnonKey);
+    _turnUrlController = TextEditingController(text: AppConfig.turnUrl);
+    _turnUserController = TextEditingController(text: AppConfig.turnUsername);
+    _turnPassController = TextEditingController(text: AppConfig.turnCredential);
+  }
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    _keyController.dispose();
+    _turnUrlController.dispose();
+    _turnUserController.dispose();
+    _turnPassController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final url = _urlController.text.trim();
+    final key = _keyController.text.trim();
+    if (!url.startsWith('https://') || key.length < 20) {
+      setState(() {
+        _error = 'Geçerli bir Supabase URL (https://...) ve Anon Key girin.';
+      });
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      await AppConfig.saveBackendConfig(
+        url: url,
+        anonKey: key,
+        turnServerUrl: _turnUrlController.text,
+        turnUser: _turnUserController.text,
+        turnPass: _turnPassController.text,
+      );
+      try {
+        await Supabase.instance.dispose();
+      } catch (_) {}
+      await Supabase.initialize(url: url, anonKey: key);
+      await HapticFeedback.mediumImpact();
+      if (!mounted) return;
+      widget.onConfigured();
+      if (widget.allowDismiss && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      setState(() {
+        _error = 'Bağlantı başlatılamadı: $e';
+      });
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: Text(s.serverSettings),
+        leading: widget.allowDismiss
+            ? CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(s.cancel),
+              )
+            : null,
+      ),
+      child: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              child: Text(
+                s.serverConfigRequired,
+                style: TextStyle(
+                  fontSize: 15,
+                  color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                ),
+              ),
+            ),
+            CupertinoListSection.insetGrouped(
+              header: const Text('SUPABASE (ÜCRETSİZ PLAN)'),
+              children: [
+                CupertinoFormRow(
+                  prefix: Text(s.supabaseUrlLabel),
+                  child: CupertinoTextField.borderless(
+                    controller: _urlController,
+                    placeholder: 'https://xyz.supabase.co',
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                    textAlign: TextAlign.end,
+                  ),
+                ),
+                CupertinoFormRow(
+                  prefix: Text(s.supabaseAnonKeyLabel),
+                  child: CupertinoTextField.borderless(
+                    controller: _keyController,
+                    placeholder: 'eyJhbGciOi...',
+                    autocorrect: false,
+                    textAlign: TextAlign.end,
+                  ),
+                ),
+              ],
+            ),
+            CupertinoListSection.insetGrouped(
+              header: Text(s.turnOptionalHeader.toUpperCase()),
+              footer: const Text(
+                'Google STUN sunucuları varsayılan olarak etkindir. Sadece sıkı şirket/mobil ağları için isteğe bağlı ücretsiz TURN ekleyebilirsiniz.',
+              ),
+              children: [
+                CupertinoFormRow(
+                  prefix: const Text('TURN URL'),
+                  child: CupertinoTextField.borderless(
+                    controller: _turnUrlController,
+                    placeholder: 'turn:openrelay.metered.ca:80',
+                    autocorrect: false,
+                    textAlign: TextAlign.end,
+                  ),
+                ),
+                CupertinoFormRow(
+                  prefix: Text(s.username),
+                  child: CupertinoTextField.borderless(
+                    controller: _turnUserController,
+                    placeholder: 'openrelayproject',
+                    autocorrect: false,
+                    textAlign: TextAlign.end,
+                  ),
+                ),
+                CupertinoFormRow(
+                  prefix: Text(s.password),
+                  child: CupertinoTextField.borderless(
+                    controller: _turnPassController,
+                    placeholder: 'openrelayproject',
+                    autocorrect: false,
+                    textAlign: TextAlign.end,
+                  ),
+                ),
+              ],
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                child: Text(
+                  _error!,
+                  style: const TextStyle(
+                    color: CupertinoColors.systemRed,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              child: CupertinoButton.filled(
+                onPressed: _saving ? null : _save,
+                child: _saving
+                    ? const CupertinoActivityIndicator(
+                        color: CupertinoColors.white,
+                      )
+                    : Text(s.save),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

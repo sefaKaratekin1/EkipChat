@@ -1,0 +1,830 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+
+import '../l10n/app_strings.dart';
+import '../models/models.dart';
+import '../services/auth_service.dart';
+import '../services/call_service.dart';
+import '../services/chat_service.dart';
+import '../widgets/hig_avatar.dart';
+import '../widgets/message_bubble.dart';
+import 'chat_info_screen.dart';
+
+class ChatRoomScreen extends StatefulWidget {
+  final String conversationId;
+  final AuthService authService;
+  final ChatService chatService;
+  final CallService callService;
+
+  const ChatRoomScreen({
+    super.key,
+    required this.conversationId,
+    required this.authService,
+    required this.chatService,
+    required this.callService,
+  });
+
+  @override
+  State<ChatRoomScreen> createState() => _ChatRoomScreenState();
+}
+
+class _ChatRoomScreenState extends State<ChatRoomScreen> {
+  final TextEditingController _inputController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  final ImagePicker _imagePicker = ImagePicker();
+  final AudioRecorder _audioRecorder = AudioRecorder();
+
+  bool _loadingMessages = true;
+  bool _sending = false;
+  bool _uploadingMedia = false;
+  bool _isRecording = false;
+  DateTime? _recordingStartedAt;
+  Timer? _recordingTimer;
+  Duration _recordingDuration = Duration.zero;
+  Timer? _typingDebounce;
+  bool _sentTypingTrue = false;
+
+  ChatMessage? _replyingTo;
+  ChatMessage? _editingMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.chatService.addListener(_onChatUpdated);
+    widget.chatService.setActiveConversation(widget.conversationId);
+    _loadInitialMessages();
+  }
+
+  @override
+  void dispose() {
+    if (_sentTypingTrue) {
+      unawaited(widget.chatService.sendTypingIndicator(
+        widget.conversationId,
+        isTyping: false,
+      ));
+    }
+    _typingDebounce?.cancel();
+    _recordingTimer?.cancel();
+    _audioRecorder.dispose();
+    widget.chatService.setActiveConversation(null);
+    widget.chatService.removeListener(_onChatUpdated);
+    _inputController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onChatUpdated() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _loadInitialMessages() async {
+    try {
+      await widget.chatService.loadMessages(widget.conversationId);
+      _scrollToBottom();
+    } finally {
+      if (mounted) setState(() => _loadingMessages = false);
+    }
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  ConversationItem? get _conv {
+    for (final c in widget.chatService.conversations) {
+      if (c.id == widget.conversationId) return c;
+    }
+    return null;
+  }
+
+  void _onTextChanged(String text) {
+    setState(() {});
+    final hasText = text.trim().isNotEmpty;
+    if (hasText && !_sentTypingTrue) {
+      _sentTypingTrue = true;
+      unawaited(widget.chatService.sendTypingIndicator(
+        widget.conversationId,
+        isTyping: true,
+      ));
+    }
+    _typingDebounce?.cancel();
+    _typingDebounce = Timer(const Duration(seconds: 2), () {
+      if (_sentTypingTrue) {
+        _sentTypingTrue = false;
+        unawaited(widget.chatService.sendTypingIndicator(
+          widget.conversationId,
+          isTyping: false,
+        ));
+      }
+    });
+  }
+
+  Future<void> _sendText() async {
+    final text = _inputController.text.trim();
+    if (text.isEmpty || _sending) return;
+
+    _inputController.clear();
+    _typingDebounce?.cancel();
+    if (_sentTypingTrue) {
+      _sentTypingTrue = false;
+      unawaited(widget.chatService.sendTypingIndicator(
+        widget.conversationId,
+        isTyping: false,
+      ));
+    }
+
+    setState(() => _sending = true);
+    await HapticFeedback.lightImpact();
+
+    try {
+      if (_editingMessage != null) {
+        final target = _editingMessage!;
+        _editingMessage = null;
+        await widget.chatService.editMessage(original: target, newText: text);
+      } else {
+        final replyId = _replyingTo?.id;
+        _replyingTo = null;
+        await widget.chatService.sendMessage(
+          conversationId: widget.conversationId,
+          text: text,
+          replyToId: replyId,
+        );
+        _scrollToBottom();
+      }
+    } catch (e) {
+      if (mounted) {
+        _showError(e.toString());
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  void _openAttachmentSheet() {
+    final s = AppStrings.of(context);
+    HapticFeedback.lightImpact();
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _pickImage(ImageSource.gallery);
+            },
+            child: Text(s.sendPhotoGallery),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _pickImage(ImageSource.camera);
+            },
+            child: Text(s.takePhotoCamera),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _pickFile();
+            },
+            child: Text(s.sendFile),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text(s.cancel),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    try {
+      final picked = await _imagePicker.pickImage(
+        source: source,
+        maxWidth: 1600,
+        imageQuality: 84,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      setState(() => _uploadingMedia = true);
+      await widget.chatService.sendEncryptedMedia(
+        conversationId: widget.conversationId,
+        plainBytes: bytes,
+        messageType: 'image',
+        fileName: picked.name,
+        mimeType: 'image/jpeg',
+        replyToId: _replyingTo?.id,
+      );
+      setState(() => _replyingTo = null);
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) _showError(e.toString());
+    } finally {
+      if (mounted) setState(() => _uploadingMedia = false);
+    }
+  }
+
+  Future<void> _pickFile() async {
+    try {
+      final res = await FilePicker.platform.pickFiles(withData: true);
+      if (res == null || res.files.isEmpty) return;
+      final file = res.files.first;
+      final bytes = file.bytes ??
+          (file.path != null ? await File(file.path!).readAsBytes() : null);
+      if (bytes == null) return;
+
+      setState(() => _uploadingMedia = true);
+      await widget.chatService.sendEncryptedMedia(
+        conversationId: widget.conversationId,
+        plainBytes: bytes,
+        messageType: 'file',
+        fileName: file.name,
+        mimeType: 'application/octet-stream',
+        replyToId: _replyingTo?.id,
+      );
+      setState(() => _replyingTo = null);
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) _showError(e.toString());
+    } finally {
+      if (mounted) setState(() => _uploadingMedia = false);
+    }
+  }
+
+  Future<void> _startVoiceRecording() async {
+    try {
+      if (!await _audioRecorder.hasPermission()) {
+        if (mounted) _showError('Mikrofon izni gereklidir.');
+        return;
+      }
+      final tempDir = await getTemporaryDirectory();
+      final outPath =
+          '${tempDir.path}/ekip_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _audioRecorder.start(
+        const RecordConfig(
+          encoder: AudioEncoder.aacLc,
+          bitRate: 64000,
+          sampleRate: 44100,
+        ),
+        path: outPath,
+      );
+      await HapticFeedback.mediumImpact();
+      _recordingStartedAt = DateTime.now();
+      _recordingDuration = Duration.zero;
+      _recordingTimer?.cancel();
+      _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted && _recordingStartedAt != null) {
+          setState(() {
+            _recordingDuration =
+                DateTime.now().difference(_recordingStartedAt!);
+          });
+        }
+      });
+      setState(() => _isRecording = true);
+    } catch (e) {
+      if (mounted) _showError(e.toString());
+    }
+  }
+
+  Future<void> _cancelVoiceRecording() async {
+    _recordingTimer?.cancel();
+    await _audioRecorder.cancel();
+    if (mounted) {
+      setState(() {
+        _isRecording = false;
+        _recordingDuration = Duration.zero;
+      });
+    }
+  }
+
+  Future<void> _stopAndSendVoiceRecording() async {
+    _recordingTimer?.cancel();
+    final path = await _audioRecorder.stop();
+    final durationMs = _recordingStartedAt != null
+        ? DateTime.now().difference(_recordingStartedAt!).inMilliseconds
+        : _recordingDuration.inMilliseconds;
+
+    if (mounted) {
+      setState(() {
+        _isRecording = false;
+        _recordingDuration = Duration.zero;
+      });
+    }
+
+    if (path == null) return;
+    try {
+      final bytes = await File(path).readAsBytes();
+      setState(() => _uploadingMedia = true);
+      await widget.chatService.sendEncryptedMedia(
+        conversationId: widget.conversationId,
+        plainBytes: bytes,
+        messageType: 'audio',
+        fileName: 'sesli_mesaj.m4a',
+        mimeType: 'audio/mp4',
+        durationMs: durationMs,
+        replyToId: _replyingTo?.id,
+      );
+      setState(() => _replyingTo = null);
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) _showError(e.toString());
+    } finally {
+      if (mounted) setState(() => _uploadingMedia = false);
+    }
+  }
+
+  void _onMessageLongPress(ChatMessage msg) {
+    if (msg.isDeleted ||
+        msg.messageType == 'system' ||
+        msg.messageType == 'call') {
+      return;
+    }
+    final s = AppStrings.of(context);
+    final myId = widget.authService.currentProfile?.id ?? '';
+    final isOwn = msg.senderId == myId;
+    HapticFeedback.mediumImpact();
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              setState(() {
+                _editingMessage = null;
+                _replyingTo = msg;
+              });
+            },
+            child: Text(s.reply),
+          ),
+          if ((msg.payload?.text ?? '').isNotEmpty)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: msg.payload!.text));
+                Navigator.of(ctx).pop();
+              },
+              child: Text(s.copy),
+            ),
+          if (isOwn && msg.messageType == 'text')
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                setState(() {
+                  _replyingTo = null;
+                  _editingMessage = msg;
+                  _inputController.text = msg.payload?.text ?? '';
+                });
+              },
+              child: Text(s.edit),
+            ),
+          if (isOwn)
+            CupertinoActionSheetAction(
+              isDestructiveAction: true,
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await widget.chatService.deleteMessage(msg);
+              },
+              child: Text(s.delete),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text(s.cancel),
+        ),
+      ),
+    );
+  }
+
+  void _showError(String msg) {
+    final s = AppStrings.of(context);
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(s.errorTitle),
+        content: Text(msg),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.ok),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _senderName(ConversationItem? conv, String senderId) {
+    if (conv == null) return '';
+    for (final m in conv.members) {
+      if (m.userId == senderId && m.profile != null) {
+        return m.profile!.displayName;
+      }
+    }
+    return '';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final conv = _conv;
+    final myId = widget.authService.currentProfile?.id ?? '';
+    final messages = widget.chatService.messagesFor(widget.conversationId);
+    final typingIds = widget.chatService.typingUsersFor(widget.conversationId);
+
+    final title = conv?.displayTitle(myId) ?? s.tabChats;
+    final subtitle = typingIds.isNotEmpty
+        ? s.typingText
+        : (conv?.isGroup == true
+            ? '${conv!.members.length} ${s.membersCount}'
+            : '@${conv?.peerProfile(myId)?.username ?? ''}');
+
+    final msgById = {for (final m in messages) m.id: m};
+    final hasText = _inputController.text.trim().isNotEmpty;
+
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: GestureDetector(
+          onTap: () {
+            Navigator.of(context).push(
+              CupertinoPageRoute(
+                builder: (_) => ChatInfoScreen(
+                  conversationId: widget.conversationId,
+                  authService: widget.authService,
+                  chatService: widget.chatService,
+                  callService: widget.callService,
+                ),
+              ),
+            );
+          },
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (conv != null) ...[
+                HigAvatar(
+                  initials: conv.displayInitials(myId),
+                  colorHex: conv.displayColor(myId),
+                  size: 30,
+                  isGroup: conv.isGroup,
+                ),
+                const SizedBox(width: 8),
+              ],
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w400,
+                        color: typingIds.isNotEmpty
+                            ? CupertinoColors.systemBlue
+                            : CupertinoColors.secondaryLabel
+                                .resolveFrom(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(36, 36),
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                widget.callService.startCall(
+                  conversationId: widget.conversationId,
+                  isVideo: false,
+                );
+              },
+              child: const Icon(CupertinoIcons.phone, size: 22),
+            ),
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              minimumSize: const Size(36, 36),
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                widget.callService.startCall(
+                  conversationId: widget.conversationId,
+                  isVideo: true,
+                );
+              },
+              child: const Icon(CupertinoIcons.video_camera, size: 26),
+            ),
+          ],
+        ),
+      ),
+      child: SafeArea(
+        child: Column(
+          children: [
+            if (_uploadingMedia)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
+                color: CupertinoColors.systemBlue.withValues(alpha: 0.12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const CupertinoActivityIndicator(radius: 8),
+                    const SizedBox(width: 8),
+                    Text(
+                      s.uploadingEncrypting,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: CupertinoColors.systemBlue,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: _loadingMessages
+                  ? const Center(child: CupertinoActivityIndicator())
+                  : ListView.builder(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      itemCount: messages.length + 1,
+                      itemBuilder: (context, index) {
+                        if (index == 0) {
+                          return Padding(
+                            padding: const EdgeInsets.fromLTRB(24, 6, 24, 14),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: CupertinoColors.systemYellow
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const Icon(
+                                    CupertinoIcons.lock_fill,
+                                    size: 14,
+                                    color: CupertinoColors.systemOrange,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      s.e2eeBanner,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: CupertinoColors.secondaryLabel
+                                            .resolveFrom(context),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }
+
+                        final msg = messages[index - 1];
+                        return MessageBubble(
+                          key: ValueKey(msg.id),
+                          message: msg,
+                          repliedMessage: msg.replyToId != null
+                              ? msgById[msg.replyToId]
+                              : null,
+                          senderName: _senderName(conv, msg.senderId),
+                          showSenderName: conv?.isGroup == true,
+                          isOutgoing: msg.senderId == myId,
+                          chatService: widget.chatService,
+                          onLongPress: () => _onMessageLongPress(msg),
+                        );
+                      },
+                    ),
+            ),
+            if (_replyingTo != null || _editingMessage != null)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: CupertinoColors.secondarySystemBackground
+                      .resolveFrom(context),
+                  border: Border(
+                    top: BorderSide(
+                      color: CupertinoColors.separator.resolveFrom(context),
+                      width: 0.5,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _editingMessage != null
+                          ? CupertinoIcons.pencil
+                          : CupertinoIcons.reply,
+                      size: 18,
+                      color: CupertinoColors.systemBlue,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _editingMessage != null
+                                ? s.editingMessage
+                                : s.replyingTo,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: CupertinoColors.systemBlue,
+                            ),
+                          ),
+                          Text(
+                            (_editingMessage ?? _replyingTo)?.payload?.text ??
+                                (_editingMessage ?? _replyingTo)?.messageType ??
+                                '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: CupertinoColors.secondaryLabel
+                                  .resolveFrom(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(32, 32),
+                      onPressed: () {
+                        setState(() {
+                          _replyingTo = null;
+                          _editingMessage = null;
+                        });
+                      },
+                      child: const Icon(
+                        CupertinoIcons.xmark_circle_fill,
+                        size: 20,
+                        color: CupertinoColors.systemGrey,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              decoration: BoxDecoration(
+                color: CupertinoColors.systemBackground.resolveFrom(context),
+                border: Border(
+                  top: BorderSide(
+                    color: CupertinoColors.separator.resolveFrom(context),
+                    width: 0.5,
+                  ),
+                ),
+              ),
+              child: _isRecording
+                  ? Row(
+                      children: [
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          onPressed: _cancelVoiceRecording,
+                          child: Text(
+                            s.cancel,
+                            style: const TextStyle(
+                              color: CupertinoColors.systemRed,
+                            ),
+                          ),
+                        ),
+                        const Icon(
+                          CupertinoIcons.mic_fill,
+                          color: CupertinoColors.systemRed,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${s.recordingAudio} ${_recordingDuration.inMinutes.toString().padLeft(2, '0')}:${(_recordingDuration.inSeconds % 60).toString().padLeft(2, '0')}',
+                            style: const TextStyle(
+                              fontFeatures: [FontFeature.tabularFigures()],
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        CupertinoButton(
+                          padding: EdgeInsets.zero,
+                          minimumSize: const Size(38, 38),
+                          onPressed: _stopAndSendVoiceRecording,
+                          child: const Icon(
+                            CupertinoIcons.arrow_up_circle_fill,
+                            size: 34,
+                            color: CupertinoColors.systemBlue,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        CupertinoButton(
+                          padding: const EdgeInsets.all(6),
+                          minimumSize: const Size(38, 38),
+                          onPressed: _openAttachmentSheet,
+                          child: const Icon(
+                            CupertinoIcons.plus_circle_fill,
+                            size: 28,
+                            color: CupertinoColors.systemBlue,
+                          ),
+                        ),
+                        Expanded(
+                          child: CupertinoTextField(
+                            controller: _inputController,
+                            placeholder: s.messagePlaceholder,
+                            minLines: 1,
+                            maxLines: 5,
+                            onChanged: _onTextChanged,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: CupertinoColors.secondarySystemBackground
+                                  .resolveFrom(context),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: CupertinoColors.separator
+                                    .resolveFrom(context),
+                                width: 0.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        if (hasText)
+                          CupertinoButton(
+                            padding: const EdgeInsets.all(4),
+                            minimumSize: const Size(38, 38),
+                            onPressed: _sending ? null : _sendText,
+                            child: _sending
+                                ? const CupertinoActivityIndicator()
+                                : const Icon(
+                                    CupertinoIcons.arrow_up_circle_fill,
+                                    size: 34,
+                                    color: CupertinoColors.systemBlue,
+                                  ),
+                          )
+                        else
+                          CupertinoButton(
+                            padding: const EdgeInsets.all(6),
+                            minimumSize: const Size(38, 38),
+                            onPressed: _startVoiceRecording,
+                            child: const Icon(
+                              CupertinoIcons.mic_circle_fill,
+                              size: 32,
+                              color: CupertinoColors.systemBlue,
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

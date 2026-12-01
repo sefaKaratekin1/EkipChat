@@ -1,0 +1,972 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
+
+import '../models/models.dart';
+import 'auth_service.dart';
+import 'crypto_service.dart';
+import 'notification_service.dart';
+import 'secure_key_store.dart';
+
+class ChatService extends ChangeNotifier {
+  final AuthService authService;
+  final Uuid _uuid = const Uuid();
+
+  ChatService({required this.authService});
+
+  SupabaseClient get _client => Supabase.instance.client;
+
+  List<ConversationItem> _conversations = [];
+  final Map<String, List<ChatMessage>> _messagesByConv = {};
+  final Map<String, Uint8List> _epochKeyMemoryCache = {};
+  final Map<String, Uint8List> _mediaMemoryCache = {};
+  final Map<String, Set<String>> _typingUsersByConv = {};
+  final Map<String, RealtimeChannel> _typingChannels = {};
+
+  RealtimeChannel? _dbRealtimeChannel;
+  String? _activeConversationId;
+  bool _isLoadingConversations = false;
+
+  List<ConversationItem> get conversations => _conversations;
+  bool get isLoadingConversations => _isLoadingConversations;
+  String? get activeConversationId => _activeConversationId;
+
+  List<ChatMessage> messagesFor(String conversationId) =>
+      _messagesByConv[conversationId] ?? const [];
+
+  Set<String> typingUsersFor(String conversationId) =>
+      _typingUsersByConv[conversationId] ?? const {};
+
+  String? get _myId => authService.currentProfile?.id;
+  PrivateKeyBundle? get _myBundle => authService.identityBundle;
+
+  void setActiveConversation(String? conversationId) {
+    _activeConversationId = conversationId;
+    if (conversationId != null) {
+      markConversationRead(conversationId);
+      _subscribeTypingChannel(conversationId);
+    }
+  }
+
+  /// Starts realtime listeners and loads all conversations.
+  Future<void> initialize() async {
+    await refreshConversations();
+    _startRealtimeListeners();
+  }
+
+  void _startRealtimeListeners() {
+    _dbRealtimeChannel?.unsubscribe();
+    final myId = _myId;
+    if (myId == null) return;
+
+    _dbRealtimeChannel = _client.channel('ekipchat-db-$myId')
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.insert,
+        schema: 'public',
+        table: 'messages',
+        callback: (payload) => _handleIncomingMessageEvent(payload.newRecord),
+      )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.update,
+        schema: 'public',
+        table: 'messages',
+        callback: (payload) => _handleUpdatedMessageEvent(payload.newRecord),
+      )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'conversation_members',
+        callback: (_) => refreshConversations(),
+      )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.update,
+        schema: 'public',
+        table: 'conversations',
+        callback: (_) => refreshConversations(),
+      )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.insert,
+        schema: 'public',
+        table: 'conversation_key_envelopes',
+        callback: (payload) {
+          if (payload.newRecord['recipient_id'] == myId) {
+            final convId = payload.newRecord['conversation_id'] as String?;
+            if (convId != null) {
+              loadMessages(convId);
+            }
+          }
+        },
+      )
+      ..subscribe();
+  }
+
+  void _subscribeTypingChannel(String conversationId) {
+    if (_typingChannels.containsKey(conversationId)) return;
+    final channel = _client.channel('typing:$conversationId')
+      ..onBroadcast(
+        event: 'typing',
+        callback: (payload) {
+          final uid = payload['user_id'] as String?;
+          final isTyping = payload['is_typing'] as bool? ?? false;
+          if (uid == null || uid == _myId) return;
+          final current =
+              Set<String>.from(_typingUsersByConv[conversationId] ?? {});
+          if (isTyping) {
+            current.add(uid);
+          } else {
+            current.remove(uid);
+          }
+          _typingUsersByConv[conversationId] = current;
+          notifyListeners();
+        },
+      )
+      ..subscribe();
+    _typingChannels[conversationId] = channel;
+  }
+
+  Future<void> sendTypingIndicator(
+    String conversationId, {
+    required bool isTyping,
+  }) async {
+    final myId = _myId;
+    if (myId == null) return;
+    _subscribeTypingChannel(conversationId);
+    final channel = _typingChannels[conversationId];
+    if (channel == null) return;
+    await channel.sendBroadcastMessage(
+      event: 'typing',
+      payload: {'user_id': myId, 'is_typing': isTyping},
+    );
+  }
+
+  Future<void> refreshConversations() async {
+    final myId = _myId;
+    if (myId == null) return;
+
+    _isLoadingConversations = true;
+    notifyListeners();
+
+    try {
+      final myMemberships = await _client
+          .from('conversation_members')
+          .select('conversation_id, last_read_at')
+          .eq('user_id', myId);
+
+      final convIds = <String>[];
+      final lastReadMap = <String, DateTime>{};
+      for (final row in myMemberships) {
+        final cid = row['conversation_id'] as String;
+        convIds.add(cid);
+        lastReadMap[cid] =
+            DateTime.tryParse(row['last_read_at'] as String? ?? '') ??
+                DateTime.fromMillisecondsSinceEpoch(0);
+      }
+
+      if (convIds.isEmpty) {
+        _conversations = [];
+        return;
+      }
+
+      final convRows = await _client
+          .from('conversations')
+          .select()
+          .inFilter('id', convIds)
+          .order('updated_at', ascending: false);
+
+      final memberRows = await _client
+          .from('conversation_members')
+          .select('*, profiles(*)')
+          .inFilter('conversation_id', convIds);
+
+      final membersByConv = <String, List<ConversationMember>>{};
+      for (final m in memberRows) {
+        final member = ConversationMember.fromMap(m);
+        membersByConv.putIfAbsent(member.conversationId, () => []).add(member);
+      }
+
+      final built = <ConversationItem>[];
+      for (final c in convRows) {
+        final cid = c['id'] as String;
+        final members = membersByConv[cid] ?? const [];
+
+        // Fetch latest message for preview
+        final latestRows = await _client
+            .from('messages')
+            .select()
+            .eq('conversation_id', cid)
+            .order('created_at', ascending: false)
+            .limit(1);
+
+        ChatMessage? lastMsg;
+        if (latestRows.isNotEmpty) {
+          lastMsg = await _decryptMessageRow(
+            ChatMessage.fromMap(latestRows.first),
+            members,
+          );
+        }
+
+        // Count unread messages after last_read_at from others
+        final lastRead = lastReadMap[cid] ?? DateTime.now();
+        final unreadRows = await _client
+            .from('messages')
+            .select('id')
+            .eq('conversation_id', cid)
+            .neq('sender_id', myId)
+            .gt('created_at', lastRead.toUtc().toIso8601String());
+
+        built.add(ConversationItem(
+          id: cid,
+          isGroup: c['is_group'] as bool? ?? false,
+          title: c['title'] as String?,
+          description: c['description'] as String? ?? '',
+          avatarColor: c['avatar_color'] as String? ?? '#007AFF',
+          currentEpoch: (c['current_epoch'] as num?)?.toInt() ?? 1,
+          createdBy: c['created_by'] as String?,
+          createdAt: DateTime.tryParse(c['created_at'] as String? ?? '') ??
+              DateTime.now(),
+          updatedAt: DateTime.tryParse(c['updated_at'] as String? ?? '') ??
+              DateTime.now(),
+          members: members,
+          lastMessage: lastMsg,
+          unreadCount: (unreadRows as List).length,
+        ));
+      }
+
+      built.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      _conversations = built;
+    } finally {
+      _isLoadingConversations = false;
+      notifyListeners();
+    }
+  }
+
+  /// Searches users by username or display name (excluding current user).
+  Future<List<UserProfile>> searchUsers(String query) async {
+    final myId = _myId;
+    if (myId == null) return [];
+    final q = query.trim().toLowerCase();
+
+    final rows = q.isEmpty
+        ? await _client
+            .from('profiles')
+            .select()
+            .neq('id', myId)
+            .order('username')
+            .limit(30)
+        : await _client
+            .from('profiles')
+            .select()
+            .neq('id', myId)
+            .or('username.ilike.%$q%,display_name.ilike.%$q%')
+            .order('username')
+            .limit(30);
+
+    return rows.map((r) => UserProfile.fromMap(r)).toList();
+  }
+
+  /// Finds or creates a 1-to-1 DM and initializes Epoch 1 E2EE envelopes if missing.
+  Future<ConversationItem> createOrOpenDm(UserProfile peer) async {
+    final myProfile = authService.currentProfile;
+    final myBundle = _myBundle;
+    if (myProfile == null || myBundle == null) {
+      throw StateError('Oturum açık değil.');
+    }
+
+    final convId = await _client.rpc<String>(
+      'create_or_get_dm',
+      params: {'p_peer_id': peer.id},
+    );
+
+    // Ensure Epoch 1 envelope exists for both participants
+    final existingEnv = await _client
+        .from('conversation_key_envelopes')
+        .select('id')
+        .eq('conversation_id', convId)
+        .eq('epoch', 1)
+        .eq('recipient_id', myProfile.id)
+        .maybeSingle();
+
+    if (existingEnv == null) {
+      await _distributeNewEpochKey(
+        conversationId: convId,
+        epoch: 1,
+        recipients: [myProfile, peer],
+      );
+    }
+
+    await refreshConversations();
+    return _conversations.firstWhere((c) => c.id == convId);
+  }
+
+  /// Creates an E2EE group conversation and distributes Epoch 1 keys to all members.
+  Future<ConversationItem> createGroup({
+    required String title,
+    String description = '',
+    String avatarColor = '#007AFF',
+    required List<UserProfile> members,
+  }) async {
+    final myProfile = authService.currentProfile;
+    if (myProfile == null) throw StateError('Oturum açık değil.');
+
+    final memberIds = members.map((m) => m.id).toSet().toList();
+    final convId = await _client.rpc<String>(
+      'create_group_conversation',
+      params: {
+        'p_title': title.trim(),
+        'p_member_ids': memberIds,
+        'p_description': description.trim(),
+        'p_avatar_color': avatarColor,
+      },
+    );
+
+    final allRecipients = <UserProfile>[
+      myProfile,
+      ...members.where((m) => m.id != myProfile.id),
+    ];
+
+    await _distributeNewEpochKey(
+      conversationId: convId,
+      epoch: 1,
+      recipients: allRecipients,
+    );
+
+    // Send encrypted system message announcing group creation
+    await sendMessage(
+      conversationId: convId,
+      messageType: 'system',
+      text: '${myProfile.displayName} "$title" grubunu oluşturdu.',
+    );
+
+    await refreshConversations();
+    return _conversations.firstWhere((c) => c.id == convId);
+  }
+
+  Future<void> _distributeNewEpochKey({
+    required String conversationId,
+    required int epoch,
+    required List<UserProfile> recipients,
+  }) async {
+    final myProfile = authService.currentProfile;
+    final myBundle = _myBundle;
+    if (myProfile == null || myBundle == null) return;
+
+    final epochKey = CryptoService.randomBytes(32);
+    final envelopes = <Map<String, dynamic>>[];
+
+    for (final recipient in recipients) {
+      final wrapped = await CryptoService.wrapEpochKey(
+        epochKey: epochKey,
+        myBundle: myBundle,
+        recipientDhPubB64: recipient.identityDhPub,
+        conversationId: conversationId,
+        epoch: epoch,
+      );
+      envelopes.add({
+        'conversation_id': conversationId,
+        'epoch': epoch,
+        'recipient_id': recipient.id,
+        'sender_id': myProfile.id,
+        'sender_dh_pub': myBundle.dhPublicB64,
+        'encrypted_epoch_key': wrapped.encryptedEpochKey,
+        'nonce': wrapped.nonce,
+      });
+    }
+
+    await _client.from('conversation_key_envelopes').upsert(
+          envelopes,
+          onConflict: 'conversation_id,epoch,recipient_id',
+        );
+
+    _epochKeyMemoryCache['${conversationId}_$epoch'] = epochKey;
+    await SecureKeyStore.saveEpochKey(
+      userId: myProfile.id,
+      conversationId: conversationId,
+      epoch: epoch,
+      epochKey: epochKey,
+    );
+  }
+
+  Future<Uint8List?> getEpochKey(String conversationId, int epoch) async {
+    final myId = _myId;
+    final myBundle = _myBundle;
+    if (myId == null || myBundle == null) return null;
+
+    final memKey = '${conversationId}_$epoch';
+    final cached = _epochKeyMemoryCache[memKey];
+    if (cached != null) return cached;
+
+    final diskKey = await SecureKeyStore.loadEpochKey(
+      userId: myId,
+      conversationId: conversationId,
+      epoch: epoch,
+    );
+    if (diskKey != null) {
+      _epochKeyMemoryCache[memKey] = diskKey;
+      return diskKey;
+    }
+
+    final envelope = await _client
+        .from('conversation_key_envelopes')
+        .select()
+        .eq('conversation_id', conversationId)
+        .eq('epoch', epoch)
+        .eq('recipient_id', myId)
+        .maybeSingle();
+
+    if (envelope == null) return null;
+
+    try {
+      final unwrapped = await CryptoService.unwrapEpochKey(
+        encryptedEpochKeyB64: envelope['encrypted_epoch_key'] as String,
+        nonceB64: envelope['nonce'] as String,
+        myBundle: myBundle,
+        senderDhPubB64: envelope['sender_dh_pub'] as String,
+        conversationId: conversationId,
+        epoch: epoch,
+      );
+      _epochKeyMemoryCache[memKey] = unwrapped;
+      await SecureKeyStore.saveEpochKey(
+        userId: myId,
+        conversationId: conversationId,
+        epoch: epoch,
+        epochKey: unwrapped,
+      );
+      return unwrapped;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<ChatMessage>> loadMessages(String conversationId) async {
+    final conv = _conversations.cast<ConversationItem?>().firstWhere(
+          (c) => c?.id == conversationId,
+          orElse: () => null,
+        );
+    var members = conv?.members ?? const <ConversationMember>[];
+    if (members.isEmpty) {
+      final memberRows = await _client
+          .from('conversation_members')
+          .select('*, profiles(*)')
+          .eq('conversation_id', conversationId);
+      members = memberRows.map((m) => ConversationMember.fromMap(m)).toList();
+    }
+
+    final rows = await _client
+        .from('messages')
+        .select()
+        .eq('conversation_id', conversationId)
+        .order('created_at', ascending: true)
+        .limit(200);
+
+    final decrypted = <ChatMessage>[];
+    for (final r in rows) {
+      decrypted.add(await _decryptMessageRow(ChatMessage.fromMap(r), members));
+    }
+
+    _messagesByConv[conversationId] = decrypted;
+    notifyListeners();
+    return decrypted;
+  }
+
+  Future<ChatMessage> _decryptMessageRow(
+    ChatMessage raw,
+    List<ConversationMember> members,
+  ) async {
+    if (raw.isDeleted) {
+      return raw.copyWith(
+        payload: const DecryptedPayload(text: ''),
+        signatureVerified: true,
+      );
+    }
+
+    final epochKey = await getEpochKey(raw.conversationId, raw.epoch);
+    if (epochKey == null) {
+      return raw.copyWith(decryptionFailed: true);
+    }
+
+    String? senderSignPub;
+    for (final m in members) {
+      if (m.userId == raw.senderId && m.profile != null) {
+        senderSignPub = m.profile!.identitySignPub;
+        break;
+      }
+    }
+    senderSignPub ??= await _fetchSignPubFallback(raw.senderId);
+
+    try {
+      final res = await CryptoService.decryptAndVerifyMessage(
+        message: raw,
+        epochKey: epochKey,
+        senderSignPubB64: senderSignPub,
+      );
+      return raw.copyWith(
+        payload: res.payload,
+        signatureVerified: res.signatureVerified,
+        decryptionFailed: false,
+      );
+    } catch (_) {
+      return raw.copyWith(decryptionFailed: true);
+    }
+  }
+
+  final Map<String, String> _signPubCache = {};
+  Future<String?> _fetchSignPubFallback(String userId) async {
+    if (_signPubCache.containsKey(userId)) return _signPubCache[userId];
+    try {
+      final row = await _client
+          .from('profiles')
+          .select('identity_sign_pub')
+          .eq('id', userId)
+          .maybeSingle();
+      final pub = row?['identity_sign_pub'] as String?;
+      if (pub != null) _signPubCache[userId] = pub;
+      return pub;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> sendMessage({
+    required String conversationId,
+    required String text,
+    String messageType = 'text',
+    String? replyToId,
+    DecryptedPayload? customPayload,
+  }) async {
+    final myId = _myId;
+    final myBundle = _myBundle;
+    if (myId == null || myBundle == null) return;
+
+    final convRow = await _client
+        .from('conversations')
+        .select('current_epoch')
+        .eq('id', conversationId)
+        .single();
+    final currentEpoch = (convRow['current_epoch'] as num).toInt();
+
+    var epochKey = await getEpochKey(conversationId, currentEpoch);
+    if (epochKey == null) {
+      // Fallback: ensure key exists if DM was initiated by other side before key wrap
+      final memberRows = await _client
+          .from('conversation_members')
+          .select('*, profiles(*)')
+          .eq('conversation_id', conversationId);
+      final profiles = memberRows
+          .map((m) => ConversationMember.fromMap(m).profile)
+          .whereType<UserProfile>()
+          .toList();
+      await _distributeNewEpochKey(
+        conversationId: conversationId,
+        epoch: currentEpoch,
+        recipients: profiles,
+      );
+      epochKey = await getEpochKey(conversationId, currentEpoch);
+    }
+    if (epochKey == null) {
+      throw StateError('Konuşma şifreleme anahtarı bulunamadı.');
+    }
+
+    final payload = customPayload ?? DecryptedPayload(text: text);
+    final sealed = await CryptoService.encryptAndSignMessage(
+      payload: payload,
+      epochKey: epochKey,
+      myBundle: myBundle,
+      conversationId: conversationId,
+      senderId: myId,
+      epoch: currentEpoch,
+    );
+
+    final inserted = await _client
+        .from('messages')
+        .insert({
+          'conversation_id': conversationId,
+          'sender_id': myId,
+          'epoch': currentEpoch,
+          'message_type': messageType,
+          'ciphertext': sealed.ciphertext,
+          'nonce': sealed.nonce,
+          'msg_salt': sealed.msgSalt,
+          'signature': sealed.signature,
+          'reply_to_id': replyToId,
+        })
+        .select()
+        .single();
+
+    final msg = ChatMessage.fromMap(inserted).copyWith(
+      payload: payload,
+      signatureVerified: true,
+    );
+    _upsertLocalMessage(msg);
+    await markConversationRead(conversationId);
+  }
+
+  /// Encrypts binary media locally and uploads ciphertext to private Supabase Storage.
+  Future<void> sendEncryptedMedia({
+    required String conversationId,
+    required Uint8List plainBytes,
+    required String messageType, // 'image', 'file', 'audio'
+    required String fileName,
+    required String mimeType,
+    String caption = '',
+    int? durationMs,
+    String? replyToId,
+  }) async {
+    final encrypted = await CryptoService.encryptMediaBytes(plainBytes);
+    final fileId = _uuid.v4();
+    final storagePath = '$conversationId/$fileId.enc';
+
+    await _client.storage.from('encrypted-media').uploadBinary(
+          storagePath,
+          encrypted.encryptedBytes,
+          fileOptions: const FileOptions(
+            contentType: 'application/octet-stream',
+            upsert: false,
+          ),
+        );
+
+    final payload = DecryptedPayload(
+      text: caption,
+      storagePath: storagePath,
+      fileKeyB64: encrypted.fileKeyB64,
+      fileNonceB64: encrypted.fileNonceB64,
+      fileName: fileName,
+      mimeType: mimeType,
+      fileSize: plainBytes.length,
+      durationMs: durationMs,
+    );
+
+    await sendMessage(
+      conversationId: conversationId,
+      text: caption,
+      messageType: messageType,
+      replyToId: replyToId,
+      customPayload: payload,
+    );
+  }
+
+  /// Downloads ciphertext from Supabase Storage and decrypts it locally.
+  Future<Uint8List> downloadAndDecryptMedia(DecryptedPayload payload) async {
+    final path = payload.storagePath;
+    final keyB64 = payload.fileKeyB64;
+    final nonceB64 = payload.fileNonceB64;
+    if (path == null || keyB64 == null || nonceB64 == null) {
+      throw StateError('Medya şifreleme bilgisi eksik.');
+    }
+
+    final memCached = _mediaMemoryCache[path];
+    if (memCached != null) return memCached;
+
+    final encryptedBytes =
+        await _client.storage.from('encrypted-media').download(path);
+    final clearBytes = await CryptoService.decryptMediaBytes(
+      encryptedBytes: encryptedBytes,
+      fileKeyB64: keyB64,
+      fileNonceB64: nonceB64,
+    );
+    _mediaMemoryCache[path] = clearBytes;
+    return clearBytes;
+  }
+
+  Future<void> editMessage({
+    required ChatMessage original,
+    required String newText,
+  }) async {
+    final myId = _myId;
+    final myBundle = _myBundle;
+    if (myId == null || myBundle == null || original.senderId != myId) return;
+
+    final epochKey = await getEpochKey(original.conversationId, original.epoch);
+    if (epochKey == null) return;
+
+    final updatedPayload = DecryptedPayload(
+      text: newText,
+      storagePath: original.payload?.storagePath,
+      fileKeyB64: original.payload?.fileKeyB64,
+      fileNonceB64: original.payload?.fileNonceB64,
+      fileName: original.payload?.fileName,
+      mimeType: original.payload?.mimeType,
+      fileSize: original.payload?.fileSize,
+      durationMs: original.payload?.durationMs,
+    );
+
+    final sealed = await CryptoService.encryptAndSignMessage(
+      payload: updatedPayload,
+      epochKey: epochKey,
+      myBundle: myBundle,
+      conversationId: original.conversationId,
+      senderId: myId,
+      epoch: original.epoch,
+    );
+
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    await _client.from('messages').update({
+      'ciphertext': sealed.ciphertext,
+      'nonce': sealed.nonce,
+      'msg_salt': sealed.msgSalt,
+      'signature': sealed.signature,
+      'edited_at': nowIso,
+    }).eq('id', original.id);
+
+    _upsertLocalMessage(original.copyWith(
+      payload: updatedPayload,
+      editedAt: DateTime.now(),
+      ciphertext: sealed.ciphertext,
+      nonce: sealed.nonce,
+      msgSalt: sealed.msgSalt,
+      signature: sealed.signature,
+      signatureVerified: true,
+    ));
+  }
+
+  Future<void> deleteMessage(ChatMessage original) async {
+    final myId = _myId;
+    if (myId == null || original.senderId != myId) return;
+
+    await _client.from('messages').update({
+      'is_deleted': true,
+      'edited_at': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', original.id);
+
+    _upsertLocalMessage(original.copyWith(
+      isDeleted: true,
+      payload: const DecryptedPayload(text: ''),
+    ));
+  }
+
+  Future<void> markConversationRead(String conversationId) async {
+    final myId = _myId;
+    if (myId == null) return;
+    try {
+      await _client
+          .from('conversation_members')
+          .update({'last_read_at': DateTime.now().toUtc().toIso8601String()})
+          .eq('conversation_id', conversationId)
+          .eq('user_id', myId);
+
+      final idx = _conversations.indexWhere((c) => c.id == conversationId);
+      if (idx != -1 && _conversations[idx].unreadCount > 0) {
+        _conversations[idx] = _conversations[idx].copyWith(unreadCount: 0);
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  // Group Management Operations with Epoch Rotation
+  Future<void> addGroupMembers(
+    String conversationId,
+    List<UserProfile> newMembers,
+  ) async {
+    if (newMembers.isEmpty) return;
+
+    final inserts = newMembers
+        .map((u) => {
+              'conversation_id': conversationId,
+              'user_id': u.id,
+              'role': 'member',
+            })
+        .toList();
+    await _client.from('conversation_members').upsert(
+          inserts,
+          onConflict: 'conversation_id,user_id',
+        );
+
+    final newEpoch = await _client.rpc<int>(
+      'bump_conversation_epoch',
+      params: {'p_conv_id': conversationId},
+    );
+
+    final memberRows = await _client
+        .from('conversation_members')
+        .select('*, profiles(*)')
+        .eq('conversation_id', conversationId);
+    final allProfiles = memberRows
+        .map((m) => ConversationMember.fromMap(m).profile)
+        .whereType<UserProfile>()
+        .toList();
+
+    await _distributeNewEpochKey(
+      conversationId: conversationId,
+      epoch: newEpoch,
+      recipients: allProfiles,
+    );
+
+    final names = newMembers.map((m) => m.displayName).join(', ');
+    await sendMessage(
+      conversationId: conversationId,
+      messageType: 'system',
+      text: '$names gruba eklendi. (Şifreleme anahtarı yenilendi)',
+    );
+    await refreshConversations();
+  }
+
+  Future<void> removeGroupMember(
+    String conversationId,
+    UserProfile member,
+  ) async {
+    await _client
+        .from('conversation_members')
+        .delete()
+        .eq('conversation_id', conversationId)
+        .eq('user_id', member.id);
+
+    // Rotate epoch key immediately so removed member cannot decrypt future messages
+    final newEpoch = await _client.rpc<int>(
+      'bump_conversation_epoch',
+      params: {'p_conv_id': conversationId},
+    );
+
+    final memberRows = await _client
+        .from('conversation_members')
+        .select('*, profiles(*)')
+        .eq('conversation_id', conversationId);
+    final remainingProfiles = memberRows
+        .map((m) => ConversationMember.fromMap(m).profile)
+        .whereType<UserProfile>()
+        .toList();
+
+    await _distributeNewEpochKey(
+      conversationId: conversationId,
+      epoch: newEpoch,
+      recipients: remainingProfiles,
+    );
+
+    await sendMessage(
+      conversationId: conversationId,
+      messageType: 'system',
+      text:
+          '${member.displayName} gruptan çıkarıldı. (Şifreleme anahtarı yenilendi)',
+    );
+    await refreshConversations();
+  }
+
+  Future<void> promoteMemberToAdmin(
+    String conversationId,
+    String userId,
+  ) async {
+    await _client
+        .from('conversation_members')
+        .update({'role': 'admin'})
+        .eq('conversation_id', conversationId)
+        .eq('user_id', userId);
+    await refreshConversations();
+  }
+
+  Future<void> updateGroupDetails(
+    String conversationId, {
+    required String title,
+    required String description,
+    required String avatarColor,
+  }) async {
+    await _client.from('conversations').update({
+      'title': title.trim(),
+      'description': description.trim(),
+      'avatar_color': avatarColor,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', conversationId);
+    await refreshConversations();
+  }
+
+  Future<void> leaveGroup(String conversationId) async {
+    final myProfile = authService.currentProfile;
+    if (myProfile == null) return;
+
+    await sendMessage(
+      conversationId: conversationId,
+      messageType: 'system',
+      text: '${myProfile.displayName} gruptan ayrıldı.',
+    );
+
+    await _client
+        .from('conversation_members')
+        .delete()
+        .eq('conversation_id', conversationId)
+        .eq('user_id', myProfile.id);
+
+    _messagesByConv.remove(conversationId);
+    await refreshConversations();
+  }
+
+  Future<void> _handleIncomingMessageEvent(Map<String, dynamic> record) async {
+    if (record.isEmpty) return;
+    final raw = ChatMessage.fromMap(record);
+
+    final convIndex =
+        _conversations.indexWhere((c) => c.id == raw.conversationId);
+    List<ConversationMember> members =
+        convIndex != -1 ? _conversations[convIndex].members : const [];
+
+    if (members.isEmpty) {
+      await refreshConversations();
+      final refreshedIdx =
+          _conversations.indexWhere((c) => c.id == raw.conversationId);
+      if (refreshedIdx == -1) return;
+      members = _conversations[refreshedIdx].members;
+    }
+
+    final decrypted = await _decryptMessageRow(raw, members);
+    _upsertLocalMessage(decrypted);
+
+    if (raw.senderId != _myId && _activeConversationId != raw.conversationId) {
+      final senderName = members
+              .cast<ConversationMember?>()
+              .firstWhere((m) => m?.userId == raw.senderId, orElse: () => null)
+              ?.profile
+              ?.displayName ??
+          'Yeni Mesaj';
+      final body = switch (raw.messageType) {
+        'image' => 'Fotoğraf gönderdi',
+        'file' => 'Dosya gönderdi',
+        'audio' => 'Sesli mesaj gönderdi',
+        'call' => 'Arama',
+        _ => (decrypted.payload?.text.isNotEmpty == true)
+            ? decrypted.payload!.text
+            : 'Şifreli mesaj',
+      };
+      unawaited(NotificationService.showMessageNotification(
+        title: senderName,
+        body: body,
+        conversationId: raw.conversationId,
+      ));
+    }
+
+    await refreshConversations();
+  }
+
+  Future<void> _handleUpdatedMessageEvent(Map<String, dynamic> record) async {
+    if (record.isEmpty) return;
+    final raw = ChatMessage.fromMap(record);
+    final conv = _conversations.cast<ConversationItem?>().firstWhere(
+          (c) => c?.id == raw.conversationId,
+          orElse: () => null,
+        );
+    final decrypted = await _decryptMessageRow(raw, conv?.members ?? const []);
+    _upsertLocalMessage(decrypted);
+    await refreshConversations();
+  }
+
+  void _upsertLocalMessage(ChatMessage msg) {
+    final list = List<ChatMessage>.from(_messagesByConv[msg.conversationId] ?? []);
+    final idx = list.indexWhere((m) => m.id == msg.id);
+    if (idx != -1) {
+      list[idx] = msg;
+    } else {
+      list.add(msg);
+      list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    }
+    _messagesByConv[msg.conversationId] = list;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _dbRealtimeChannel?.unsubscribe();
+    for (final ch in _typingChannels.values) {
+      ch.unsubscribe();
+    }
+    _typingChannels.clear();
+    super.dispose();
+  }
+}

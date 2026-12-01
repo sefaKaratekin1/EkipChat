@@ -1,0 +1,558 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
+
+import '../l10n/app_strings.dart';
+import '../services/app_state.dart';
+import '../services/auth_service.dart';
+import '../services/crypto_service.dart';
+import '../services/notification_service.dart';
+import '../theme/hig_theme.dart';
+import '../widgets/hig_avatar.dart';
+import 'setup_server_screen.dart';
+
+class SettingsScreen extends StatefulWidget {
+  final AppState appState;
+  final AuthService authService;
+  final VoidCallback onSignedOut;
+
+  const SettingsScreen({
+    super.key,
+    required this.appState,
+    required this.authService,
+    required this.onSignedOut,
+  });
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  bool _notificationsEnabled = NotificationService.enabled;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.authService.addListener(_onUpdate);
+    widget.appState.addListener(_onUpdate);
+  }
+
+  @override
+  void dispose() {
+    widget.authService.removeListener(_onUpdate);
+    widget.appState.removeListener(_onUpdate);
+    super.dispose();
+  }
+
+  void _onUpdate() {
+    if (mounted) setState(() {});
+  }
+
+  void _openEditProfile() {
+    final profile = widget.authService.currentProfile;
+    if (profile == null) return;
+    final nameCtrl = TextEditingController(text: profile.displayName);
+    final bioCtrl = TextEditingController(text: profile.bio);
+    var colorHex = profile.avatarColor;
+    var saving = false;
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final s = AppStrings.of(ctx);
+          return CupertinoPageScaffold(
+            navigationBar: CupertinoNavigationBar(
+              middle: Text(s.profileSection),
+              leading: CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text(s.cancel),
+              ),
+              trailing: CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: saving
+                    ? null
+                    : () async {
+                        setModalState(() => saving = true);
+                        try {
+                          await widget.authService.updateProfile(
+                            displayName: nameCtrl.text,
+                            bio: bioCtrl.text,
+                            avatarColor: colorHex,
+                          );
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                        } finally {
+                          if (ctx.mounted) setModalState(() => saving = false);
+                        }
+                      },
+                child: saving
+                    ? const CupertinoActivityIndicator()
+                    : Text(
+                        s.save,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+              ),
+            ),
+            child: SafeArea(
+              child: ListView(
+                children: [
+                  const SizedBox(height: 20),
+                  Center(
+                    child: HigAvatar(
+                      initials: profile.initials,
+                      colorHex: colorHex,
+                      size: 80,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: HigTheme.avatarPaletteHex.map((hex) {
+                        final selected = hex == colorHex;
+                        return GestureDetector(
+                          onTap: () => setModalState(() => colorHex = hex),
+                          child: Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: HigTheme.parseHexColor(hex),
+                              shape: BoxShape.circle,
+                              border: selected
+                                  ? Border.all(
+                                      color: CupertinoColors.label
+                                          .resolveFrom(ctx),
+                                      width: 2.5,
+                                    )
+                                  : null,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  CupertinoListSection.insetGrouped(
+                    children: [
+                      CupertinoTextFormFieldRow(
+                        controller: nameCtrl,
+                        prefix: Text(s.displayName),
+                        textAlign: TextAlign.end,
+                      ),
+                      CupertinoTextFormFieldRow(
+                        controller: bioCtrl,
+                        prefix: Text(s.bio),
+                        textAlign: TextAlign.end,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _showMyFingerprint() {
+    final s = AppStrings.of(context);
+    final profile = widget.authService.currentProfile;
+    if (profile == null) return;
+    final fp = CryptoService.computePersonalFingerprint(
+      dhPubB64: profile.identityDhPub,
+      signPubB64: profile.identitySignPub,
+    );
+
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(s.myKeyFingerprint),
+        content: Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Column(
+            children: [
+              Text(
+                fp,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'X25519 + Ed25519 · @ekipchat',
+                style: TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: fp));
+              Navigator.of(ctx).pop();
+            },
+            child: Text(s.copy),
+          ),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.done),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openChangePassword() {
+    final currentCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    String? errorMsg;
+    var saving = false;
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final s = AppStrings.of(ctx);
+          return CupertinoPageScaffold(
+            navigationBar: CupertinoNavigationBar(
+              middle: Text(s.changePassword),
+              leading: CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text(s.cancel),
+              ),
+              trailing: CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: saving
+                    ? null
+                    : () async {
+                        if (newCtrl.text != confirmCtrl.text) {
+                          setModalState(() =>
+                              errorMsg = 'Yeni şifreler birbiriyle eşleşmiyor.');
+                          return;
+                        }
+                        setModalState(() {
+                          saving = true;
+                          errorMsg = null;
+                        });
+                        try {
+                          await widget.authService.changePassword(
+                            currentPassword: currentCtrl.text,
+                            newPassword: newCtrl.text,
+                          );
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop();
+                          showCupertinoDialog<void>(
+                            context: context,
+                            builder: (dCtx) => CupertinoAlertDialog(
+                              title: Text(s.done),
+                              content: Text(s.passwordChangedSuccess),
+                              actions: [
+                                CupertinoDialogAction(
+                                  onPressed: () => Navigator.of(dCtx).pop(),
+                                  child: Text(s.ok),
+                                ),
+                              ],
+                            ),
+                          );
+                        } catch (e) {
+                          setModalState(() => errorMsg = e.toString());
+                        } finally {
+                          if (ctx.mounted) setModalState(() => saving = false);
+                        }
+                      },
+                child: saving
+                    ? const CupertinoActivityIndicator()
+                    : Text(
+                        s.save,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+              ),
+            ),
+            child: SafeArea(
+              child: ListView(
+                children: [
+                  CupertinoListSection.insetGrouped(
+                    footer: const Text(
+                      'Şifre değiştirildiğinde sıfır-bilgili E2EE anahtar kasanız yeni şifrenizle yeniden şifrelenir.',
+                    ),
+                    children: [
+                      CupertinoTextFormFieldRow(
+                        controller: currentCtrl,
+                        prefix: Text(s.currentPassword),
+                        obscureText: true,
+                        textAlign: TextAlign.end,
+                      ),
+                      CupertinoTextFormFieldRow(
+                        controller: newCtrl,
+                        prefix: Text(s.newPassword),
+                        obscureText: true,
+                        textAlign: TextAlign.end,
+                      ),
+                      CupertinoTextFormFieldRow(
+                        controller: confirmCtrl,
+                        prefix: Text(s.passwordConfirm),
+                        obscureText: true,
+                        textAlign: TextAlign.end,
+                      ),
+                    ],
+                  ),
+                  if (errorMsg != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Text(
+                        errorMsg!,
+                        style: const TextStyle(
+                          color: CupertinoColors.systemRed,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _confirmSignOut() {
+    final s = AppStrings.of(context);
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(s.signOut),
+        content: Text(s.signOutConfirm),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await widget.authService.signOut();
+              widget.onSignedOut();
+            },
+            child: Text(s.signOut),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final profile = widget.authService.currentProfile;
+
+    return CupertinoPageScaffold(
+      child: CustomScrollView(
+        slivers: [
+          CupertinoSliverNavigationBar(
+            largeTitle: Text(s.tabSettings),
+          ),
+          SliverToBoxAdapter(
+            child: Column(
+              children: [
+                if (profile != null)
+                  CupertinoListSection.insetGrouped(
+                    children: [
+                      CupertinoListTile(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        leading: HigAvatar(
+                          initials: profile.initials,
+                          colorHex: profile.avatarColor,
+                          size: 56,
+                        ),
+                        leadingSize: 56,
+                        title: Text(
+                          profile.displayName,
+                          style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          profile.bio.isNotEmpty
+                              ? '@${profile.username} · ${profile.bio}'
+                              : '@${profile.username}',
+                        ),
+                        trailing: const CupertinoListTileChevron(),
+                        onTap: _openEditProfile,
+                      ),
+                    ],
+                  ),
+                CupertinoListSection.insetGrouped(
+                  header: Text(s.appearanceSection.toUpperCase()),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Text(s.themeLabel),
+                          const Spacer(),
+                          CupertinoSlidingSegmentedControl<AppThemePreference>(
+                            groupValue: widget.appState.themePreference,
+                            onValueChanged: (v) {
+                              if (v != null) {
+                                HapticFeedback.selectionClick();
+                                widget.appState.setThemePreference(v);
+                              }
+                            },
+                            children: {
+                              AppThemePreference.system: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8),
+                                child: Text(s.themeSystem,
+                                    style: const TextStyle(fontSize: 13)),
+                              ),
+                              AppThemePreference.light: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8),
+                                child: Text(s.themeLight,
+                                    style: const TextStyle(fontSize: 13)),
+                              ),
+                              AppThemePreference.dark: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8),
+                                child: Text(s.themeDark,
+                                    style: const TextStyle(fontSize: 13)),
+                              ),
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Text(s.languageLabel),
+                          const Spacer(),
+                          CupertinoSlidingSegmentedControl<AppLanguage>(
+                            groupValue: widget.appState.language,
+                            onValueChanged: (v) {
+                              if (v != null) {
+                                HapticFeedback.selectionClick();
+                                widget.appState.setLanguage(v);
+                              }
+                            },
+                            children: const {
+                              AppLanguage.tr: Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 10),
+                                child: Text('Türkçe',
+                                    style: TextStyle(fontSize: 13)),
+                              ),
+                              AppLanguage.en: Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 10),
+                                child: Text('English',
+                                    style: TextStyle(fontSize: 13)),
+                              ),
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    CupertinoListTile(
+                      leading: const Icon(
+                        CupertinoIcons.bell_fill,
+                        color: CupertinoColors.systemRed,
+                      ),
+                      title: Text(s.notificationsLabel),
+                      trailing: CupertinoSwitch(
+                        value: _notificationsEnabled,
+                        onChanged: (val) async {
+                          await NotificationService.setEnabled(val);
+                          setState(() => _notificationsEnabled = val);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                CupertinoListSection.insetGrouped(
+                  header: Text(s.securitySection.toUpperCase()),
+                  children: [
+                    CupertinoListTile(
+                      leading: const Icon(
+                        CupertinoIcons.lock_shield_fill,
+                        color: CupertinoColors.systemGreen,
+                      ),
+                      title: Text(s.myKeyFingerprint),
+                      trailing: const CupertinoListTileChevron(),
+                      onTap: _showMyFingerprint,
+                    ),
+                    CupertinoListTile(
+                      leading: const Icon(
+                        CupertinoIcons.key_fill,
+                        color: CupertinoColors.systemOrange,
+                      ),
+                      title: Text(s.changePassword),
+                      trailing: const CupertinoListTileChevron(),
+                      onTap: _openChangePassword,
+                    ),
+                    CupertinoListTile(
+                      leading: const Icon(
+                        CupertinoIcons.server_rack,
+                        color: CupertinoColors.systemBlue,
+                      ),
+                      title: Text(s.serverSettings),
+                      trailing: const CupertinoListTileChevron(),
+                      onTap: () {
+                        Navigator.of(context, rootNavigator: true).push(
+                          CupertinoPageRoute(
+                            builder: (_) => SetupServerScreen(
+                              allowDismiss: true,
+                              onConfigured: () {},
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+                CupertinoListSection.insetGrouped(
+                  children: [
+                    CupertinoListTile(
+                      leading: const Icon(
+                        CupertinoIcons.square_arrow_left,
+                        color: CupertinoColors.systemRed,
+                      ),
+                      title: Text(
+                        s.signOut,
+                        style: const TextStyle(
+                          color: CupertinoColors.systemRed,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      onTap: _confirmSignOut,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 32),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

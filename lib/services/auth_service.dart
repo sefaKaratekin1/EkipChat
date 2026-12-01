@@ -1,0 +1,383 @@
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../models/models.dart';
+import '../theme/hig_theme.dart';
+import 'crypto_service.dart';
+import 'secure_key_store.dart';
+
+class AuthExceptionFriendly implements Exception {
+  final String message;
+  const AuthExceptionFriendly(this.message);
+
+  @override
+  String toString() => message;
+}
+
+class AuthService extends ChangeNotifier {
+  AuthService();
+
+  SupabaseClient get _client => Supabase.instance.client;
+
+  UserProfile? _currentProfile;
+  PrivateKeyBundle? _identityBundle;
+  bool _isBusy = false;
+  String? _statusMessage;
+
+  UserProfile? get currentProfile => _currentProfile;
+  PrivateKeyBundle? get identityBundle => _identityBundle;
+  bool get isAuthenticated =>
+      _currentProfile != null && _identityBundle != null;
+  bool get isBusy => _isBusy;
+  String? get statusMessage => _statusMessage;
+
+  static final RegExp usernameRegex = RegExp(r'^[a-z0-9_.]{3,24}$');
+
+  String _pickRandomAvatarColor() {
+    final list = HigTheme.avatarPaletteHex;
+    return list[Random.secure().nextInt(list.length)];
+  }
+
+  /// Attempts to restore an existing authenticated session and locally cached Keychain bundle.
+  Future<bool> tryRestoreSession() async {
+    final session = _client.auth.currentSession;
+    final user = _client.auth.currentUser;
+    if (session == null || user == null) return false;
+
+    final bundle = await SecureKeyStore.loadIdentityBundle(user.id);
+    if (bundle == null) {
+      // Session exists, but private keys are not on device -> require password unlock
+      await _client.auth.signOut();
+      return false;
+    }
+
+    try {
+      final profileRow = await _client
+          .from('profiles')
+          .select()
+          .eq('id', user.id)
+          .maybeSingle();
+      if (profileRow == null) {
+        await signOut();
+        return false;
+      }
+      _currentProfile = UserProfile.fromMap(profileRow);
+      _identityBundle = bundle;
+      await _touchLastSeen();
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Registers a brand-new account using ONLY username + password.
+  Future<void> signUpWithUsername({
+    required String username,
+    required String password,
+    required String creatingKeysLabel,
+  }) async {
+    final normalized = CryptoService.normalizeUsername(username);
+    if (!usernameRegex.hasMatch(normalized)) {
+      throw const AuthExceptionFriendly(
+        'Kullanıcı adı 3-24 karakter olmalı; yalnızca küçük harf, rakam, "_" ve "." içerebilir.',
+      );
+    }
+    if (password.length < 6) {
+      throw const AuthExceptionFriendly(
+        'Şifre en az 6 karakter olmalıdır.',
+      );
+    }
+
+    _isBusy = true;
+    _statusMessage = creatingKeysLabel;
+    notifyListeners();
+
+    try {
+      final available = await _client.rpc<bool>(
+        'is_username_available',
+        params: {'p_username': normalized},
+      );
+      if (available != true) {
+        throw const AuthExceptionFriendly(
+          'Bu kullanıcı adı zaten alınmış. Başka bir kullanıcı adı seçin.',
+        );
+      }
+
+      final authPassword = await CryptoService.deriveAuthPassword(
+        username: normalized,
+        password: password,
+      );
+      final internalEmail = CryptoService.internalAuthEmail(normalized);
+
+      final authRes = await _client.auth.signUp(
+        email: internalEmail,
+        password: authPassword,
+      );
+      final user = authRes.user;
+      if (user == null) {
+        throw const AuthExceptionFriendly('Hesap oluşturulamadı.');
+      }
+      if (authRes.session == null) {
+        throw const AuthExceptionFriendly(
+          'Supabase Auth ayarlarında "Confirm email" kapalı olmalıdır. Lütfen Supabase Dashboard -> Auth -> Providers -> Email altından kapatın.',
+        );
+      }
+
+      // Generate E2EE X25519 + Ed25519 identity keys on-device
+      final bundle = await CryptoService.generateIdentityKeys();
+      final vaultSalt = CryptoService.randomBytes(16);
+      final vault = await CryptoService.encryptKeyVault(
+        bundle: bundle,
+        password: password,
+        vaultSalt: vaultSalt,
+      );
+      final avatarColor = _pickRandomAvatarColor();
+
+      final profileData = {
+        'id': user.id,
+        'username': normalized,
+        'display_name': normalized,
+        'bio': '',
+        'avatar_color': avatarColor,
+        'identity_dh_pub': bundle.dhPublicB64,
+        'identity_sign_pub': bundle.signPublicB64,
+        'vault_salt': base64Encode(vaultSalt),
+      };
+
+      await _client.from('profiles').insert(profileData);
+      await _client.from('user_key_vaults').insert({
+        'user_id': user.id,
+        'encrypted_bundle': vault.encryptedBundle,
+        'nonce': vault.nonce,
+        'kdf_iterations': CryptoService.vaultKdfIterations,
+        'version': 1,
+      });
+
+      await SecureKeyStore.saveIdentityBundle(user.id, bundle);
+
+      final insertedProfile = await _client
+          .from('profiles')
+          .select()
+          .eq('id', user.id)
+          .single();
+      _currentProfile = UserProfile.fromMap(insertedProfile);
+      _identityBundle = bundle;
+    } on AuthException catch (e) {
+      throw AuthExceptionFriendly(_mapSupabaseAuthError(e.message));
+    } on PostgrestException catch (e) {
+      throw AuthExceptionFriendly(e.message);
+    } finally {
+      _isBusy = false;
+      _statusMessage = null;
+      notifyListeners();
+    }
+  }
+
+  /// Signs in with username + password and unlocks the zero-knowledge E2EE key vault.
+  Future<void> signInWithUsername({
+    required String username,
+    required String password,
+    required String unlockingLabel,
+  }) async {
+    final normalized = CryptoService.normalizeUsername(username);
+    if (!usernameRegex.hasMatch(normalized)) {
+      throw const AuthExceptionFriendly('Geçerli bir kullanıcı adı girin.');
+    }
+    if (password.isEmpty) {
+      throw const AuthExceptionFriendly('Şifrenizi girin.');
+    }
+
+    _isBusy = true;
+    _statusMessage = unlockingLabel;
+    notifyListeners();
+
+    try {
+      final authPassword = await CryptoService.deriveAuthPassword(
+        username: normalized,
+        password: password,
+      );
+      final internalEmail = CryptoService.internalAuthEmail(normalized);
+
+      final authRes = await _client.auth.signInWithPassword(
+        email: internalEmail,
+        password: authPassword,
+      );
+      final user = authRes.user;
+      if (user == null) {
+        throw const AuthExceptionFriendly('Kullanıcı adı veya şifre hatalı.');
+      }
+
+      final profileRow = await _client
+          .from('profiles')
+          .select()
+          .eq('id', user.id)
+          .single();
+      final vaultRow = await _client
+          .from('user_key_vaults')
+          .select()
+          .eq('user_id', user.id)
+          .single();
+
+      final vaultSalt = base64Decode(profileRow['vault_salt'] as String);
+      final bundle = await CryptoService.decryptKeyVault(
+        encryptedBundleB64: vaultRow['encrypted_bundle'] as String,
+        nonceB64: vaultRow['nonce'] as String,
+        password: password,
+        vaultSalt: Uint8List.fromList(vaultSalt),
+        iterations: (vaultRow['kdf_iterations'] as num?)?.toInt() ??
+            CryptoService.vaultKdfIterations,
+      );
+
+      await SecureKeyStore.saveIdentityBundle(user.id, bundle);
+      _currentProfile = UserProfile.fromMap(profileRow);
+      _identityBundle = bundle;
+      await _touchLastSeen();
+    } on AuthException catch (e) {
+      throw AuthExceptionFriendly(_mapSupabaseAuthError(e.message));
+    } on PostgrestException catch (e) {
+      throw AuthExceptionFriendly(e.message);
+    } catch (e) {
+      if (e is AuthExceptionFriendly) rethrow;
+      throw const AuthExceptionFriendly(
+        'Kullanıcı adı, şifre veya şifreli anahtar kasası doğrulanamadı.',
+      );
+    } finally {
+      _isBusy = false;
+      _statusMessage = null;
+      notifyListeners();
+    }
+  }
+
+  /// Updates user's display name, bio, or avatar color.
+  Future<void> updateProfile({
+    required String displayName,
+    required String bio,
+    required String avatarColor,
+  }) async {
+    final profile = _currentProfile;
+    if (profile == null) return;
+
+    final trimmedName = displayName.trim();
+    if (trimmedName.isEmpty) {
+      throw const AuthExceptionFriendly('Görünen ad boş olamaz.');
+    }
+
+    await _client.from('profiles').update({
+      'display_name': trimmedName,
+      'bio': bio.trim(),
+      'avatar_color': avatarColor,
+      'last_seen_at': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', profile.id);
+
+    _currentProfile = profile.copyWith(
+      displayName: trimmedName,
+      bio: bio.trim(),
+      avatarColor: avatarColor,
+      lastSeenAt: DateTime.now(),
+    );
+    notifyListeners();
+  }
+
+  /// Verifies current password, updates Supabase auth password, and re-encrypts the E2EE key vault.
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final profile = _currentProfile;
+    final bundle = _identityBundle;
+    if (profile == null || bundle == null) {
+      throw const AuthExceptionFriendly('Oturum açık değil.');
+    }
+    if (newPassword.length < 6) {
+      throw const AuthExceptionFriendly('Yeni şifre en az 6 karakter olmalı.');
+    }
+
+    // Verify current password by decrypting vault
+    final profileRow = await _client
+        .from('profiles')
+        .select('vault_salt')
+        .eq('id', profile.id)
+        .single();
+    final vaultRow = await _client
+        .from('user_key_vaults')
+        .select()
+        .eq('user_id', profile.id)
+        .single();
+
+    final oldSalt = base64Decode(profileRow['vault_salt'] as String);
+    try {
+      await CryptoService.decryptKeyVault(
+        encryptedBundleB64: vaultRow['encrypted_bundle'] as String,
+        nonceB64: vaultRow['nonce'] as String,
+        password: currentPassword,
+        vaultSalt: Uint8List.fromList(oldSalt),
+        iterations: (vaultRow['kdf_iterations'] as num?)?.toInt() ??
+            CryptoService.vaultKdfIterations,
+      );
+    } catch (_) {
+      throw const AuthExceptionFriendly('Mevcut şifreniz yanlış.');
+    }
+
+    // Re-seal vault with a fresh salt + new password
+    final newSalt = CryptoService.randomBytes(16);
+    final newVault = await CryptoService.encryptKeyVault(
+      bundle: bundle,
+      password: newPassword,
+      vaultSalt: newSalt,
+    );
+    final newAuthPassword = await CryptoService.deriveAuthPassword(
+      username: profile.username,
+      password: newPassword,
+    );
+
+    await _client.auth.updateUser(UserAttributes(password: newAuthPassword));
+    await _client.from('profiles').update({
+      'vault_salt': base64Encode(newSalt),
+    }).eq('id', profile.id);
+    await _client.from('user_key_vaults').update({
+      'encrypted_bundle': newVault.encryptedBundle,
+      'nonce': newVault.nonce,
+      'kdf_iterations': CryptoService.vaultKdfIterations,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    }).eq('user_id', profile.id);
+  }
+
+  Future<void> _touchLastSeen() async {
+    final profile = _currentProfile;
+    if (profile == null) return;
+    try {
+      await _client.from('profiles').update({
+        'last_seen_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', profile.id);
+    } catch (_) {}
+  }
+
+  Future<void> signOut() async {
+    await SecureKeyStore.clearAll();
+    try {
+      await _client.auth.signOut();
+    } catch (_) {}
+    _currentProfile = null;
+    _identityBundle = null;
+    notifyListeners();
+  }
+
+  String _mapSupabaseAuthError(String msg) {
+    final lower = msg.toLowerCase();
+    if (lower.contains('invalid login credentials')) {
+      return 'Kullanıcı adı veya şifre hatalı.';
+    }
+    if (lower.contains('already registered') || lower.contains('user already')) {
+      return 'Bu kullanıcı adı zaten kayıtlı.';
+    }
+    if (lower.contains('email not confirmed')) {
+      return 'Supabase Dashboard -> Auth -> Providers -> Email içinden "Confirm email" seçeneğini kapatın.';
+    }
+    return msg;
+  }
+}
