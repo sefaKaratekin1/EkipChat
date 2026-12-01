@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ensure Xcode project uses IPHONEOS_DEPLOYMENT_TARGET >= 14.0."""
+"""Ensure Xcode project uses IPHONEOS_DEPLOYMENT_TARGET = 16.0."""
 from pathlib import Path
 import re
 
@@ -12,8 +12,8 @@ def main() -> None:
 
     text = pbx.read_text(encoding="utf-8")
     text = re.sub(
-        r"IPHONEOS_DEPLOYMENT_TARGET = \d+\.\d+;",
-        "IPHONEOS_DEPLOYMENT_TARGET = 14.0;",
+        r"IPHONEOS_DEPLOYMENT_TARGET = \d+(?:\.\d+)?;",
+        "IPHONEOS_DEPLOYMENT_TARGET = 16.0;",
         text,
     )
     pbx.write_text(text, encoding="utf-8")
