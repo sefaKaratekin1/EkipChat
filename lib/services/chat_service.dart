@@ -377,6 +377,7 @@ class ChatService extends ChangeNotifier {
     await _client.from('conversation_key_envelopes').upsert(
           envelopes,
           onConflict: 'conversation_id,epoch,recipient_id',
+          ignoreDuplicates: true,
         );
 
     _epochKeyMemoryCache['${conversationId}_$epoch'] = epochKey;

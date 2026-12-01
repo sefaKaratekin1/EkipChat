@@ -383,11 +383,20 @@ CREATE POLICY "members_delete_self_or_admin" ON public.conversation_members
 DROP POLICY IF EXISTS "envelopes_select_recipient" ON public.conversation_key_envelopes;
 CREATE POLICY "envelopes_select_recipient" ON public.conversation_key_envelopes
   FOR SELECT TO authenticated
-  USING (auth.uid() = recipient_id AND public.is_conversation_member(conversation_id));
+  USING (
+    (auth.uid() = recipient_id OR auth.uid() = sender_id)
+    AND public.is_conversation_member(conversation_id)
+  );
 
 DROP POLICY IF EXISTS "envelopes_insert_member" ON public.conversation_key_envelopes;
 CREATE POLICY "envelopes_insert_member" ON public.conversation_key_envelopes
   FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = sender_id AND public.is_conversation_member(conversation_id));
+
+DROP POLICY IF EXISTS "envelopes_update_member" ON public.conversation_key_envelopes;
+CREATE POLICY "envelopes_update_member" ON public.conversation_key_envelopes
+  FOR UPDATE TO authenticated
+  USING (auth.uid() = sender_id AND public.is_conversation_member(conversation_id))
   WITH CHECK (auth.uid() = sender_id AND public.is_conversation_member(conversation_id));
 
 -- Messages policies
@@ -422,7 +431,11 @@ CREATE POLICY "calls_update_member" ON public.call_logs
   USING (public.is_conversation_member(conversation_id))
   WITH CHECK (public.is_conversation_member(conversation_id));
 
--- Grants for RPCs
+-- Schema, Table, Sequence & RPC Grants (RLS enforces row-level access)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+
 GRANT EXECUTE ON FUNCTION public.is_username_available(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_vault_salt(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.create_or_get_dm(uuid) TO authenticated;

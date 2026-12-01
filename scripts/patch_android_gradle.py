@@ -1,11 +1,23 @@
 #!/usr/bin/env python3
-"""Ensure Android Gradle build config sets minSdk >= 24 and coreLibraryDesugaring."""
+"""Ensure Android Gradle build config sets compileSdk >= 37, minSdk >= 24, and coreLibraryDesugaring."""
 from pathlib import Path
 import re
 
 
 def patch_kts(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
+
+    # Ensure compileSdk = 37 (required by permission_handler_android & flutter_secure_storage)
+    text = re.sub(
+        r"compileSdk\s*=\s*flutter\.compileSdkVersion",
+        "compileSdk = 37",
+        text,
+    )
+    text = re.sub(
+        r"compileSdk\s*=\s*\d+",
+        lambda m: "compileSdk = 37" if int(m.group(0).split("=")[1].strip()) < 37 else m.group(0),
+        text,
+    )
 
     # Ensure minSdk = 24
     text = re.sub(
@@ -46,6 +58,8 @@ def patch_kts(path: Path) -> None:
 def patch_groovy(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
 
+    text = re.sub(r"compileSdkVersion\s+flutter\.compileSdkVersion", "compileSdkVersion 37", text)
+    text = re.sub(r"compileSdk\s*=\s*flutter\.compileSdkVersion", "compileSdk = 37", text)
     text = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 24", text)
     text = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", text)
 
