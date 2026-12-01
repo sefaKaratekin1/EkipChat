@@ -7,6 +7,25 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      build_target:
+        description: 'Build target'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - ipa
+          - apk
+      macos_runner:
+        description: 'macOS runner label for IPA'
+        required: true
+        default: 'macos-15'
+        type: choice
+        options:
+          - macos-15
+          - macos-14
+          - macos-latest
 
 jobs:
   analyze_and_test:
@@ -34,7 +53,8 @@ jobs:
   build_ipa:
     name: 1. Build iOS IPA
     needs: analyze_and_test
-    runs-on: macos-latest
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_target == 'both' || inputs.build_target == 'ipa' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -98,7 +118,8 @@ jobs:
 
   build_apk:
     name: 2. Build Android APK
-    needs: build_ipa
+    needs: [ analyze_and_test, build_ipa ]
+    if: ${{ !cancelled() && needs.analyze_and_test.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.build_target == 'both' || inputs.build_target == 'apk') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
