@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   bio text NOT NULL DEFAULT '' CHECK (char_length(bio) <= 160),
   avatar_color text NOT NULL DEFAULT '#007AFF',
   avatar_url text,
+  device_id text,
   identity_dh_pub text NOT NULL,
   identity_sign_pub text NOT NULL,
   vault_salt text NOT NULL,
@@ -19,6 +20,9 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 );
 
 CREATE INDEX IF NOT EXISTS idx_profiles_username ON public.profiles (username);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_device_id_unique
+  ON public.profiles (device_id)
+  WHERE device_id IS NOT NULL;
 
 -- 2. Zero-Knowledge Encrypted Private Key Vault
 CREATE TABLE IF NOT EXISTS public.user_key_vaults (
@@ -180,6 +184,23 @@ AS $$
     FROM public.profiles
     WHERE username = lower(trim(p_username))
   );
+$$;
+
+CREATE OR REPLACE FUNCTION public.can_register_device(p_device_id text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT CASE
+    WHEN p_device_id IS NULL OR char_length(trim(p_device_id)) < 8 THEN false
+    ELSE NOT EXISTS (
+      SELECT 1
+      FROM public.profiles
+      WHERE device_id = trim(p_device_id)
+    )
+  END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.get_vault_salt(p_username text)
@@ -438,6 +459,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authentic
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated;
 
 GRANT EXECUTE ON FUNCTION public.is_username_available(text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.can_register_device(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_vault_salt(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.create_or_get_dm(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.create_group_conversation(text, uuid[], text, text) TO authenticated;

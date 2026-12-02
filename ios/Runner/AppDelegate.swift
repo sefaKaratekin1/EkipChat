@@ -15,6 +15,24 @@ import flutter_local_notifications
       UNUserNotificationCenter.current().delegate = self as UNUserNotificationCenterDelegate
     }
     GeneratedPluginRegistrant.register(with: self)
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    let launched = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+
+    let messenger = (window?.rootViewController as? FlutterViewController)?.binaryMessenger
+      ?? self.registrar(forPlugin: "EkipChatDeviceId")?.messenger()
+    if let messenger = messenger {
+      let deviceChannel = FlutterMethodChannel(
+        name: "com.ekipchat/device_id",
+        binaryMessenger: messenger
+      )
+      deviceChannel.setMethodCallHandler { call, result in
+        if call.method == "getNativeDeviceId" {
+          result(UIDevice.current.identifierForVendor?.uuidString)
+        } else {
+          result(FlutterMethodNotImplemented)
+        }
+      }
+    }
+
+    return launched
   }
 }

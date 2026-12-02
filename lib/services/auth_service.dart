@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/models.dart';
 import '../theme/hig_theme.dart';
 import 'crypto_service.dart';
+import 'device_id_service.dart';
 import 'secure_key_store.dart';
 
 class AuthExceptionFriendly implements Exception {
@@ -107,6 +108,18 @@ class AuthService extends ChangeNotifier {
         );
       }
 
+      // Enforce 1 account created per device before creating auth.users record
+      final deviceId = await DeviceIdService.getDeviceId();
+      final canRegister = await _client.rpc<bool>(
+        'can_register_device',
+        params: {'p_device_id': deviceId},
+      );
+      if (canRegister != true) {
+        throw const AuthExceptionFriendly(
+          'Bu cihazda daha önce bir hesap oluşturulmuş. Her cihazdan yalnızca 1 hesap açılabilir.',
+        );
+      }
+
       final authPassword = await CryptoService.deriveAuthPassword(
         username: normalized,
         password: password,
@@ -143,6 +156,7 @@ class AuthService extends ChangeNotifier {
         'display_name': normalized,
         'bio': '',
         'avatar_color': avatarColor,
+        'device_id': deviceId,
         'identity_dh_pub': bundle.dhPublicB64,
         'identity_sign_pub': bundle.signPublicB64,
         'vault_salt': base64Encode(vaultSalt),
@@ -169,6 +183,15 @@ class AuthService extends ChangeNotifier {
     } on AuthException catch (e) {
       throw AuthExceptionFriendly(_mapSupabaseAuthError(e.message));
     } on PostgrestException catch (e) {
+      if (e.code == '23505' &&
+          e.message.toLowerCase().contains('device_id')) {
+        try {
+          await _client.auth.signOut();
+        } catch (_) {}
+        throw const AuthExceptionFriendly(
+          'Bu cihazda daha önce bir hesap oluşturulmuş. Her cihazdan yalnızca 1 hesap açılabilir.',
+        );
+      }
       throw AuthExceptionFriendly(e.message);
     } finally {
       _isBusy = false;
