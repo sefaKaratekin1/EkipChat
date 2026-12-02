@@ -137,6 +137,24 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Configure permanent Android release keystore (if secrets set)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > android/app/upload-keystore.jks
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
+              "${ANDROID_KEYSTORE_PASSWORD:-ekipchat1234}" \
+              "${ANDROID_KEY_PASSWORD:-ekipchat1234}" \
+              "${ANDROID_KEY_ALIAS:-ekipchat}" > android/key.properties
+            echo "Permanent release keystore configured."
+          else
+            echo "WARNING: ANDROID_KEYSTORE_BASE64 secret not set; falling back to ephemeral debug keystore."
+          fi
+
       - name: Generate missing Android Gradle scaffolding
         run: |
           flutter create /tmp/ekip_scaffold --project-name ekip_chat --org com.ekipchat --platforms android

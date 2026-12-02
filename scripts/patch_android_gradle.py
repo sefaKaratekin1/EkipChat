@@ -7,6 +7,10 @@ import re
 def patch_kts(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
 
+    # Add Java Properties imports if missing (for permanent release keystore signing)
+    if "import java.util.Properties" not in text:
+        text = "import java.io.FileInputStream\nimport java.util.Properties\n\n" + text
+
     # Ensure compileSdk = 37 (required by permission_handler_android & flutter_secure_storage)
     text = re.sub(
         r"compileSdk\s*=\s*flutter\.compileSdkVersion",
@@ -28,6 +32,38 @@ def patch_kts(path: Path) -> None:
     text = re.sub(
         r"minSdk\s*=\s*\d+",
         lambda m: "minSdk = 24" if int(m.group(0).split("=")[1].strip()) < 24 else m.group(0),
+        text,
+    )
+
+    # Configure permanent release keystore if android/key.properties is present
+    if "keystorePropertiesFile" not in text:
+        keystore_loader = (
+            "val keystoreProperties = Properties()\n"
+            'val keystorePropertiesFile = rootProject.file("key.properties")\n'
+            "if (keystorePropertiesFile.exists()) {\n"
+            "    keystoreProperties.load(FileInputStream(keystorePropertiesFile))\n"
+            "}\n\n"
+        )
+        text = text.replace("android {", keystore_loader + "android {", 1)
+
+    if 'create("release")' not in text and "buildTypes {" in text:
+        signing_block = (
+            "    signingConfigs {\n"
+            '        create("release") {\n'
+            "            if (keystorePropertiesFile.exists()) {\n"
+            '                keyAlias = keystoreProperties.getProperty("keyAlias")\n'
+            '                keyPassword = keystoreProperties.getProperty("keyPassword")\n'
+            '                storeFile = file(keystoreProperties.getProperty("storeFile"))\n'
+            '                storePassword = keystoreProperties.getProperty("storePassword")\n'
+            "            }\n"
+            "        }\n"
+            "    }\n\n    buildTypes {"
+        )
+        text = text.replace("buildTypes {", signing_block, 1)
+
+    text = re.sub(
+        r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
+        'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
         text,
     )
 

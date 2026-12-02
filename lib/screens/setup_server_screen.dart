@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -27,6 +29,7 @@ class _SetupServerScreenState extends State<SetupServerScreen> {
   late final TextEditingController _turnPassController;
   bool _saving = false;
   String? _error;
+  String? _infoMessage;
 
   @override
   void initState() {
@@ -46,6 +49,66 @@ class _SetupServerScreenState extends State<SetupServerScreen> {
     _turnUserController.dispose();
     _turnPassController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pasteQuickConfig() async {
+    setState(() {
+      _error = null;
+      _infoMessage = null;
+    });
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = (clip?.text ?? '').trim();
+    if (!raw.startsWith('ekipchat-cfg:')) {
+      setState(() {
+        _error =
+            'Panoda geçerli bir "ekipchat-cfg:..." hızlı bağlantı kodu bulunamadı.';
+      });
+      return;
+    }
+    try {
+      final encoded = raw.substring('ekipchat-cfg:'.length).trim();
+      final decoded = utf8.decode(base64Url.decode(base64Url.normalize(encoded)));
+      final map = jsonDecode(decoded) as Map<String, dynamic>;
+      _urlController.text = (map['u'] as String? ?? '').trim();
+      _keyController.text = (map['k'] as String? ?? '').trim();
+      _turnUrlController.text = (map['tu'] as String? ?? '').trim();
+      _turnUserController.text = (map['tn'] as String? ?? '').trim();
+      _turnPassController.text = (map['tp'] as String? ?? '').trim();
+      await _save();
+    } catch (_) {
+      setState(() {
+        _error = 'Hızlı bağlantı kodu çözümlenemedi.';
+      });
+    }
+  }
+
+  Future<void> _copyQuickConfig() async {
+    final url = _urlController.text.trim();
+    final key = _keyController.text.trim();
+    if (!url.startsWith('https://') || key.length < 20) {
+      setState(() => _error = 'Önce geçerli URL ve Anahtar bilgilerini girin.');
+      return;
+    }
+    final payload = jsonEncode({
+      'u': url,
+      'k': key,
+      if (_turnUrlController.text.trim().isNotEmpty)
+        'tu': _turnUrlController.text.trim(),
+      if (_turnUserController.text.trim().isNotEmpty)
+        'tn': _turnUserController.text.trim(),
+      if (_turnPassController.text.trim().isNotEmpty)
+        'tp': _turnPassController.text.trim(),
+    });
+    final code = 'ekipchat-cfg:${base64UrlEncode(utf8.encode(payload))}';
+    await Clipboard.setData(ClipboardData(text: code));
+    await HapticFeedback.lightImpact();
+    if (mounted) {
+      setState(() {
+        _error = null;
+        _infoMessage =
+            'Tek satırlık kurulum kodu kopyalandı! Arkadaşlarına gönderip tek dokunuşla yapıştırabilirsin.';
+      });
+    }
   }
 
   Future<void> _save() async {
@@ -119,6 +182,27 @@ class _SetupServerScreenState extends State<SetupServerScreen> {
               ),
             ),
             CupertinoListSection.insetGrouped(
+              header: const Text('HIZLI KURULUM KODU'),
+              children: [
+                CupertinoListTile(
+                  leading: const Icon(
+                    CupertinoIcons.doc_on_clipboard_fill,
+                    color: CupertinoColors.systemBlue,
+                  ),
+                  title: const Text('Panodan Hızlı Kod Yapıştır'),
+                  onTap: _saving ? null : _pasteQuickConfig,
+                ),
+                CupertinoListTile(
+                  leading: const Icon(
+                    CupertinoIcons.share,
+                    color: CupertinoColors.systemGreen,
+                  ),
+                  title: const Text('Arkadaşlar İçin Kurulum Kodu Kopyala'),
+                  onTap: _saving ? null : _copyQuickConfig,
+                ),
+              ],
+            ),
+            CupertinoListSection.insetGrouped(
               header: const Text('SUPABASE (ÜCRETSİZ PLAN)'),
               children: [
                 CupertinoFormRow(
@@ -135,7 +219,7 @@ class _SetupServerScreenState extends State<SetupServerScreen> {
                   prefix: Text(s.supabaseAnonKeyLabel),
                   child: CupertinoTextField.borderless(
                     controller: _keyController,
-                    placeholder: 'eyJhbGciOi...',
+                    placeholder: 'sb_publishable_... / eyJ...',
                     autocorrect: false,
                     textAlign: TextAlign.end,
                   ),
@@ -177,6 +261,17 @@ class _SetupServerScreenState extends State<SetupServerScreen> {
                 ),
               ],
             ),
+            if (_infoMessage != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                child: Text(
+                  _infoMessage!,
+                  style: const TextStyle(
+                    color: CupertinoColors.systemGreen,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
