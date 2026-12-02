@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../config/app_config.dart';
 import '../l10n/app_strings.dart';
 import '../services/app_state.dart';
 import '../services/auth_service.dart';
@@ -638,24 +639,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       trailing: const CupertinoListTileChevron(),
                       onTap: _openChangePassword,
                     ),
-                    CupertinoListTile(
-                      leading: const Icon(
-                        CupertinoIcons.cloud_fill,
-                        color: CupertinoColors.systemBlue,
-                      ),
-                      title: Text(s.serverSettings),
-                      trailing: const CupertinoListTileChevron(),
-                      onTap: () {
-                        Navigator.of(context, rootNavigator: true).push(
-                          CupertinoPageRoute(
-                            builder: (_) => SetupServerScreen(
-                              allowDismiss: true,
-                              onConfigured: () {},
+                    if (!AppConfig.hasBuildTimeConfig)
+                      CupertinoListTile(
+                        leading: const Icon(
+                          CupertinoIcons.cloud_fill,
+                          color: CupertinoColors.systemBlue,
+                        ),
+                        title: Text(s.serverSettings),
+                        trailing: const CupertinoListTileChevron(),
+                        onTap: () {
+                          Navigator.of(context, rootNavigator: true).push(
+                            CupertinoPageRoute(
+                              builder: (_) => SetupServerScreen(
+                                allowDismiss: true,
+                                onConfigured: () {},
+                              ),
                             ),
-                          ),
-                        );
-                      },
-                    ),
+                          );
+                        },
+                      ),
                   ],
                 ),
                 CupertinoListSection.insetGrouped(

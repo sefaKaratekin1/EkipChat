@@ -34,8 +34,13 @@ class _SetupServerScreenState extends State<SetupServerScreen> {
   @override
   void initState() {
     super.initState();
-    _urlController = TextEditingController(text: AppConfig.supabaseUrl);
-    _keyController = TextEditingController(text: AppConfig.supabaseAnonKey);
+    final hideBaked = AppConfig.hasBuildTimeConfig;
+    _urlController = TextEditingController(
+      text: hideBaked ? '' : AppConfig.supabaseUrl,
+    );
+    _keyController = TextEditingController(
+      text: hideBaked ? '' : AppConfig.supabaseAnonKey,
+    );
     _turnUrlController = TextEditingController(text: AppConfig.turnUrl);
     _turnUserController = TextEditingController(text: AppConfig.turnUsername);
     _turnPassController = TextEditingController(text: AppConfig.turnCredential);
@@ -116,7 +121,14 @@ class _SetupServerScreenState extends State<SetupServerScreen> {
     final key = _keyController.text.trim();
     if (!url.startsWith('https://') || key.length < 20) {
       setState(() {
-        _error = 'Geçerli bir Supabase URL (https://...) ve Anon Key girin.';
+        _error = 'Geçerli bir Supabase URL (https://...) ve Anon/Publishable Key girin.';
+      });
+      return;
+    }
+    if (AppConfig.isForbiddenSecretKey(key)) {
+      setState(() {
+        _error =
+            'GÜVENLİK HATASI: service_role / sb_secret admin anahtarı uygulamaya girilemez! Yalnızca anon (public) veya Publishable anahtarı kullanın.';
       });
       return;
     }
@@ -192,24 +204,32 @@ class _SetupServerScreenState extends State<SetupServerScreen> {
                   title: const Text('Panodan Hızlı Kod Yapıştır'),
                   onTap: _saving ? null : _pasteQuickConfig,
                 ),
-                CupertinoListTile(
-                  leading: const Icon(
-                    CupertinoIcons.share,
-                    color: CupertinoColors.systemGreen,
+                if (!AppConfig.hasBuildTimeConfig)
+                  CupertinoListTile(
+                    leading: const Icon(
+                      CupertinoIcons.share,
+                      color: CupertinoColors.systemGreen,
+                    ),
+                    title: const Text('Arkadaşlar İçin Kurulum Kodu Kopyala'),
+                    onTap: _saving ? null : _copyQuickConfig,
                   ),
-                  title: const Text('Arkadaşlar İçin Kurulum Kodu Kopyala'),
-                  onTap: _saving ? null : _copyQuickConfig,
-                ),
               ],
             ),
             CupertinoListSection.insetGrouped(
               header: const Text('SUPABASE (ÜCRETSİZ PLAN)'),
+              footer: AppConfig.hasBuildTimeConfig
+                  ? const Text(
+                      'Bu uygulama yerleşik sunucu yapılandırmasıyla derlenmiştir. Mevcut anahtar güvenlik için gizlenmiştir.',
+                    )
+                  : null,
               children: [
                 CupertinoFormRow(
                   prefix: Text(s.supabaseUrlLabel),
                   child: CupertinoTextField.borderless(
                     controller: _urlController,
-                    placeholder: 'https://xyz.supabase.co',
+                    placeholder: AppConfig.hasBuildTimeConfig
+                        ? 'Yerleşik sunucu aktif'
+                        : 'https://xyz.supabase.co',
                     keyboardType: TextInputType.url,
                     autocorrect: false,
                     textAlign: TextAlign.end,
@@ -219,7 +239,10 @@ class _SetupServerScreenState extends State<SetupServerScreen> {
                   prefix: Text(s.supabaseAnonKeyLabel),
                   child: CupertinoTextField.borderless(
                     controller: _keyController,
-                    placeholder: 'sb_publishable_... / eyJ...',
+                    placeholder: AppConfig.hasBuildTimeConfig
+                        ? '••••••••••••••••'
+                        : 'sb_publishable_... / eyJ...',
+                    obscureText: true,
                     autocorrect: false,
                     textAlign: TextAlign.end,
                   ),

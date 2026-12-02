@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Runtime configuration for Supabase and optional free TURN servers.
@@ -27,8 +29,31 @@ class AppConfig {
   static String turnUsername = _envTurnUsername;
   static String turnCredential = _envTurnCredential;
 
+  static bool get hasBuildTimeConfig =>
+      _envSupabaseUrl.trim().isNotEmpty &&
+      _envSupabaseAnonKey.trim().isNotEmpty;
+
   static bool get isConfigured =>
       supabaseUrl.trim().isNotEmpty && supabaseAnonKey.trim().isNotEmpty;
+
+  /// Returns true if [key] is a Supabase admin/secret key (`service_role` or `sb_secret_`),
+  /// which must NEVER be embedded in or entered into a client app.
+  static bool isForbiddenSecretKey(String key) {
+    final trimmed = key.trim();
+    if (trimmed.startsWith('sb_secret_')) return true;
+    final parts = trimmed.split('.');
+    if (parts.length == 3) {
+      try {
+        final payloadJson =
+            utf8.decode(base64Url.decode(base64Url.normalize(parts[1])));
+        final map = jsonDecode(payloadJson);
+        if (map is Map && map['role'] == 'service_role') {
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
 
   static Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();

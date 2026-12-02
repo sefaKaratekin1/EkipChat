@@ -89,6 +89,10 @@ jobs:
             DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_URL=$SUPABASE_URL"
           fi
           if [ -n "$SUPABASE_ANON_KEY" ]; then
+            if echo "$SUPABASE_ANON_KEY" | grep -q '^sb_secret_'; then
+              echo "ERROR: SUPABASE_ANON_KEY cannot be an sb_secret_ admin key!"
+              exit 1
+            fi
             DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
           fi
           if [ -n "$TURN_URL" ]; then
@@ -177,6 +181,10 @@ jobs:
             DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_URL=$SUPABASE_URL"
           fi
           if [ -n "$SUPABASE_ANON_KEY" ]; then
+            if echo "$SUPABASE_ANON_KEY" | grep -q '^sb_secret_'; then
+              echo "ERROR: SUPABASE_ANON_KEY cannot be an sb_secret_ admin key!"
+              exit 1
+            fi
             DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
           fi
           if [ -n "$TURN_URL" ]; then

@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:ekip_chat/config/app_config.dart';
 import 'package:ekip_chat/services/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -41,6 +44,30 @@ void main() {
         downloadUrl: 'https://example.com',
       );
       expect(UpdateService.isNewerThanCurrent(sameCurrent), isFalse);
+    });
+  });
+
+  group('AppConfig security checks', () {
+    test('rejects sb_secret_ and service_role JWTs, allows publishable/anon keys', () {
+      expect(AppConfig.isForbiddenSecretKey('sb_secret_1234567890'), isTrue);
+
+      final header = base64Url.encode(utf8.encode('{"alg":"HS256"}'));
+      final servicePayload =
+          base64Url.encode(utf8.encode('{"role":"service_role"}'));
+      final anonPayload = base64Url.encode(utf8.encode('{"role":"anon"}'));
+
+      expect(
+        AppConfig.isForbiddenSecretKey('$header.$servicePayload.sig'),
+        isTrue,
+      );
+      expect(
+        AppConfig.isForbiddenSecretKey('$header.$anonPayload.sig'),
+        isFalse,
+      );
+      expect(
+        AppConfig.isForbiddenSecretKey('sb_publishable_abcdef123456'),
+        isFalse,
+      );
     });
   });
 }
