@@ -261,14 +261,24 @@ class AuthService extends ChangeNotifier {
 
     final filePath =
         '${profile.id}/avatar_${DateTime.now().millisecondsSinceEpoch}.jpg';
-    await _client.storage.from('avatars').uploadBinary(
-          filePath,
-          imageBytes,
-          fileOptions: const FileOptions(
-            contentType: 'image/jpeg',
-            upsert: true,
-          ),
+    try {
+      await _client.storage.from('avatars').uploadBinary(
+            filePath,
+            imageBytes,
+            fileOptions: const FileOptions(
+              contentType: 'image/jpeg',
+              upsert: true,
+            ),
+          );
+    } on StorageException catch (e) {
+      if (e.statusCode == '404' ||
+          e.message.toLowerCase().contains('bucket not found')) {
+        throw const AuthExceptionFriendly(
+          'Supabase Storage içinde "avatars" bucket bulunamadı. Lütfen Supabase SQL Editor\'de 002_updates_and_avatars.sql dosyasını çalıştırın.',
         );
+      }
+      throw AuthExceptionFriendly(e.message);
+    }
 
     final publicUrl = _client.storage.from('avatars').getPublicUrl(filePath);
     await _client.from('profiles').update({

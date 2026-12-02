@@ -107,7 +107,10 @@ class ChatService extends ChangeNotifier {
     final channel = _client.channel('typing:$conversationId')
       ..onBroadcast(
         event: 'typing',
-        callback: (payload) {
+        callback: (rawPayload) {
+          final payload = rawPayload['payload'] is Map
+              ? Map<String, dynamic>.from(rawPayload['payload'] as Map)
+              : rawPayload;
           final uid = payload['user_id'] as String?;
           final isTyping = payload['is_typing'] as bool? ?? false;
           if (uid == null || uid == _myId) return;

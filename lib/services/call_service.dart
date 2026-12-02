@@ -162,7 +162,13 @@ class CallService extends ChangeNotifier {
 
     if (_activeCall?.id == updated.id) {
       _activeCall = updated;
-      if (updated.status == 'ended' ||
+      if (updated.status == 'active' && _phase == CallPhase.outgoing) {
+        _phase = CallPhase.active;
+        _startDurationTimer();
+        for (final pid in updated.participantIds) {
+          if (pid != _myId) _participantsInRoom.add(pid);
+        }
+      } else if (updated.status == 'ended' ||
           updated.status == 'declined' ||
           updated.status == 'missed') {
         unawaited(_teardownMediaAndRoom());
@@ -471,9 +477,14 @@ class CallService extends ChangeNotifier {
     });
   }
 
-  Future<void> _handleSignal(Map<String, dynamic> payload) async {
+  Future<void> _handleSignal(Map<String, dynamic> rawPayload) async {
     final myId = _myId;
     if (myId == null) return;
+
+    // Supabase Realtime v2 wraps broadcast data under the 'payload' key.
+    final payload = rawPayload['payload'] is Map
+        ? Map<String, dynamic>.from(rawPayload['payload'] as Map)
+        : rawPayload;
 
     final type = payload['type'] as String?;
     final from = payload['from'] as String?;
