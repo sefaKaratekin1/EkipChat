@@ -29,7 +29,7 @@ class CallService extends ChangeNotifier {
   SupabaseClient get _client => Supabase.instance.client;
 
   RealtimeChannel? _callLogsChannel;
-  RealtimeChannel? _roomChannel;
+  RealtimeChannel? _signalsChannel;
 
   CallPhase _phase = CallPhase.idle;
   CallLogItem? _activeCall;
@@ -43,7 +43,7 @@ class CallService extends ChangeNotifier {
   String? _callStatusNote;
   DateTime? _connectedAt;
   Timer? _durationTimer;
-  Timer? _joinRetryTimer;
+  Timer? _signalPollTimer;
   Duration _callDuration = Duration.zero;
 
   MediaStream? _localStream;
@@ -58,7 +58,9 @@ class CallService extends ChangeNotifier {
   final Map<String, bool> _remoteVideoFlags = {};
   final Map<String, bool> _remoteDescriptionSet = {};
   final Map<String, List<RTCIceCandidate>> _pendingIceCandidates = {};
+  final Map<String, String> _peerIceState = {};
   final Set<String> _participantsInRoom = {};
+  final Set<String> _processedSignalIds = {};
 
   CallPhase get phase => _phase;
   CallLogItem? get activeCall => _activeCall;
@@ -72,9 +74,21 @@ class CallService extends ChangeNotifier {
   Duration get callDuration => _callDuration;
   Map<String, RTCVideoRenderer> get remoteRenderers => _remoteRenderers;
   Map<String, bool> get remoteVideoFlags => _remoteVideoFlags;
+  Map<String, String> get peerIceState => _peerIceState;
   Set<String> get participantsInRoom => _participantsInRoom;
 
   String? get _myId => authService.currentProfile?.id;
+
+  CallLogItem? activeCallForConversation(String conversationId) {
+    for (final c in _callHistory) {
+      if (c.conversationId == conversationId &&
+          (c.status == 'ringing' || c.status == 'active') &&
+          _activeCall?.id != c.id) {
+        return c;
+      }
+    }
+    return null;
+  }
 
   Future<void> initialize() async {
     if (!_localRendererReady) {
@@ -123,7 +137,7 @@ class CallService extends ChangeNotifier {
   void _onCallLogInsert(Map<String, dynamic> record) {
     if (record.isEmpty) return;
     final log = CallLogItem.fromMap(record);
-    _callHistory = [log, ..._callHistory];
+    _callHistory = [log, ..._callHistory.where((c) => c.id != log.id)];
 
     if (log.initiatorId != _myId &&
         log.status == 'ringing' &&
@@ -148,26 +162,31 @@ class CallService extends ChangeNotifier {
     final idx = _callHistory.indexWhere((c) => c.id == updated.id);
     if (idx != -1) {
       _callHistory[idx] = updated;
+    } else {
+      _callHistory = [updated, ..._callHistory];
     }
 
-    if (_incomingCall?.id == updated.id &&
-        (updated.status == 'ended' ||
-            updated.status == 'missed' ||
-            updated.status == 'declined')) {
-      _incomingCall = null;
-      if (_phase == CallPhase.incoming) {
-        _phase = CallPhase.idle;
+    if (_incomingCall?.id == updated.id) {
+      _incomingCall = updated;
+      if (updated.status == 'ended' ||
+          updated.status == 'missed' ||
+          updated.status == 'declined') {
+        _incomingCall = null;
+        if (_phase == CallPhase.incoming) {
+          _phase = CallPhase.idle;
+        }
       }
     }
 
     if (_activeCall?.id == updated.id) {
       _activeCall = updated;
-      if (updated.status == 'active' && _phase == CallPhase.outgoing) {
-        _phase = CallPhase.active;
-        _startDurationTimer();
-        for (final pid in updated.participantIds) {
-          if (pid != _myId) _participantsInRoom.add(pid);
+      if (updated.status == 'active') {
+        if (_phase == CallPhase.outgoing) {
+          _phase = CallPhase.active;
+          _startDurationTimer();
         }
+        // Always sync all participants from DB into room set (3+ participants)
+        _participantsInRoom.addAll(updated.participantIds);
       } else if (updated.status == 'ended' ||
           updated.status == 'declined' ||
           updated.status == 'missed') {
@@ -262,25 +281,43 @@ class CallService extends ChangeNotifier {
       ..clear()
       ..add(myId);
 
-    await _joinSignalingRoom(call.id);
+    await _joinSignalingRoom(call.id, call.conversationId);
     notifyListeners();
   }
 
-  /// Accepts an incoming call or joins an active group call.
+  /// Accepts an incoming call or joins an ongoing group call atomically.
   Future<void> acceptIncomingCall() async {
     final call = _incomingCall;
-    final myId = _myId;
-    if (call == null || myId == null) return;
+    if (call == null) return;
+    await joinExistingCall(call);
+  }
 
-    if (call.participantIds.length >= maxTotalParticipants) {
-      _callStatusNote =
-          'Bu arama maksimum 10 katılımcı sınırına ulaştı.';
+  Future<void> joinExistingCall(CallLogItem call) async {
+    final myId = _myId;
+    if (myId == null) return;
+
+    // Atomically join on server so concurrent group accepts never overwrite each other
+    final joinedRaw = await _client.rpc<dynamic>(
+      'join_call',
+      params: {'p_call_id': call.id},
+    );
+    final joinedMap = joinedRaw is List
+        ? Map<String, dynamic>.from(joinedRaw.first as Map)
+        : Map<String, dynamic>.from(joinedRaw as Map);
+    final joinedCall = CallLogItem.fromMap(joinedMap);
+
+    if (joinedCall.participantIds.length > maxTotalParticipants) {
+      _callStatusNote = 'Bu arama maksimum 10 katılımcı sınırına ulaştı.';
+      await _client.rpc('leave_call', params: {
+        'p_call_id': joinedCall.id,
+        'p_final_status': 'ended',
+      });
       await declineIncomingCall();
       return;
     }
 
-    var useVideo = call.isVideo;
-    if (useVideo && call.participantIds.length >= maxVideoParticipants) {
+    var useVideo = joinedCall.isVideo;
+    if (useVideo && joinedCall.participantIds.length > maxVideoParticipants) {
       useVideo = false;
       _callStatusNote =
           '6 görüntülü katılımcı sınırına ulaşıldığı için sesli olarak katıldınız.';
@@ -290,38 +327,31 @@ class CallService extends ChangeNotifier {
 
     final granted = await _ensurePermissions(needVideo: useVideo);
     if (!granted) {
+      await _client.rpc('leave_call', params: {
+        'p_call_id': joinedCall.id,
+        'p_final_status': 'ended',
+      });
       await declineIncomingCall();
       return;
     }
 
     _incomingCall = null;
-    _activeCall = call;
-    _isVideoCall = call.isVideo;
+    _activeCall = joinedCall;
+    _isVideoCall = joinedCall.isVideo;
     _isCameraOn = useVideo;
     _isMuted = false;
     _isSpeakerOn = useVideo;
     _phase = CallPhase.active;
+    _participantsInRoom
+      ..clear()
+      ..addAll(joinedCall.participantIds);
     _startDurationTimer();
     notifyListeners();
 
     _mediaInitFuture = _acquireLocalMedia(video: useVideo);
     await _mediaInitFuture;
 
-    final updatedParticipants = {
-      ...call.participantIds,
-      myId,
-    }.toList();
-
-    await _client.from('call_logs').update({
-      'status': 'active',
-      'participant_ids': updatedParticipants,
-    }).eq('id', call.id);
-
-    _participantsInRoom
-      ..clear()
-      ..addAll(updatedParticipants);
-
-    await _joinSignalingRoom(call.id);
+    await _joinSignalingRoom(joinedCall.id, joinedCall.conversationId);
     notifyListeners();
   }
 
@@ -350,25 +380,40 @@ class CallService extends ChangeNotifier {
       return;
     }
 
-    final wasNeverAnswered = _phase == CallPhase.outgoing &&
-        _participantsInRoom.length <= 1;
+    final wasNeverAnswered =
+        _phase == CallPhase.outgoing && _participantsInRoom.length <= 1;
     final durationSec = _callDuration.inSeconds;
 
-    await _roomChannel?.sendBroadcastMessage(
-      event: 'signal',
-      payload: {'type': 'leave', 'from': myId},
-    );
+    try {
+      await _sendSignal(
+        callId: call.id,
+        conversationId: call.conversationId,
+        signalType: 'leave',
+        payload: {'has_video': false},
+      );
+    } catch (_) {}
 
-    final remaining = _participantsInRoom.where((id) => id != myId).toList();
-    final shouldCloseRoom = remaining.isEmpty || call.participantIds.length <= 2;
+    final finalStatus = wasNeverAnswered ? 'missed' : 'ended';
+    CallLogItem? updatedAfterLeave;
+    try {
+      final res = await _client.rpc<dynamic>(
+        'leave_call',
+        params: {
+          'p_call_id': call.id,
+          'p_final_status': finalStatus,
+        },
+      );
+      if (res is Map) {
+        updatedAfterLeave = CallLogItem.fromMap(Map<String, dynamic>.from(res));
+      } else if (res is List && res.isNotEmpty && res.first is Map) {
+        updatedAfterLeave =
+            CallLogItem.fromMap(Map<String, dynamic>.from(res.first as Map));
+      }
+    } catch (_) {}
 
-    if (shouldCloseRoom) {
-      final finalStatus = wasNeverAnswered ? 'missed' : 'ended';
-      await _client.from('call_logs').update({
-        'status': finalStatus,
-        'ended_at': DateTime.now().toUtc().toIso8601String(),
-      }).eq('id', call.id);
-
+    if (updatedAfterLeave != null &&
+        (updatedAfterLeave.status == 'ended' ||
+            updatedAfterLeave.status == 'missed')) {
       try {
         await chatService.sendMessage(
           conversationId: call.conversationId,
@@ -386,10 +431,6 @@ class CallService extends ChangeNotifier {
           ),
         );
       } catch (_) {}
-    } else {
-      await _client.from('call_logs').update({
-        'participant_ids': remaining,
-      }).eq('id', call.id);
     }
 
     await _teardownMediaAndRoom();
@@ -426,69 +467,97 @@ class CallService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _joinSignalingRoom(String callId) async {
+  Future<void> _sendSignal({
+    required String callId,
+    required String conversationId,
+    required String signalType,
+    String? recipientId,
+    Map<String, dynamic> payload = const {},
+  }) async {
     final myId = _myId;
     if (myId == null) return;
-
-    _joinRetryTimer?.cancel();
-    await _roomChannel?.unsubscribe();
-
-    final channel = _client.channel(
-      'call-room:$callId',
-      opts: const RealtimeChannelConfig(self: false),
-    )
-      ..onBroadcast(
-        event: 'signal',
-        callback: (payload) => unawaited(_handleSignal(payload)),
-      )
-      ..subscribe((status, [error]) {
-        if (status == RealtimeSubscribeStatus.subscribed) {
-          unawaited(_sendJoinBurst(myId));
-        }
-      });
-
-    _roomChannel = channel;
-  }
-
-  Future<void> _sendJoinBurst(String myId) async {
-    Future<void> sendJoin() async {
-      await _roomChannel?.sendBroadcastMessage(
-        event: 'signal',
-        payload: {
-          'type': 'join',
-          'from': myId,
-          'has_video': _isCameraOn,
-        },
-      );
-    }
-
-    await sendJoin();
-    var attempts = 0;
-    _joinRetryTimer?.cancel();
-    _joinRetryTimer = Timer.periodic(const Duration(seconds: 2), (timer) {
-      attempts++;
-      if (_phase == CallPhase.idle ||
-          _peerConnections.isNotEmpty ||
-          attempts >= 6) {
-        timer.cancel();
-        return;
-      }
-      unawaited(sendJoin());
+    await _client.from('call_signals').insert({
+      'call_id': callId,
+      'conversation_id': conversationId,
+      'sender_id': myId,
+      'recipient_id': recipientId,
+      'signal_type': signalType,
+      'payload': payload,
     });
   }
 
-  Future<void> _handleSignal(Map<String, dynamic> rawPayload) async {
+  Future<void> _joinSignalingRoom(String callId, String conversationId) async {
     final myId = _myId;
     if (myId == null) return;
 
-    // Supabase Realtime v2 wraps broadcast data under the 'payload' key.
-    final payload = rawPayload['payload'] is Map
-        ? Map<String, dynamic>.from(rawPayload['payload'] as Map)
-        : rawPayload;
+    _signalPollTimer?.cancel();
+    await _signalsChannel?.unsubscribe();
 
-    final type = payload['type'] as String?;
-    final from = payload['from'] as String?;
-    final to = payload['to'] as String?;
+    _signalsChannel = _client.channel('call-signals:$callId')
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.insert,
+        schema: 'public',
+        table: 'call_signals',
+        filter: PostgresChangeFilter(
+          type: PostgresChangeFilterType.eq,
+          column: 'call_id',
+          value: callId,
+        ),
+        callback: (payload) => unawaited(_handleSignalRow(payload.newRecord)),
+      )
+      ..subscribe();
+
+    // Catch any signals already written before our subscription became active
+    await _fetchBacklogSignals(callId);
+
+    // Announce our presence reliably in Postgres
+    await _sendSignal(
+      callId: callId,
+      conversationId: conversationId,
+      signalType: 'join',
+      payload: {'has_video': _isCameraOn},
+    );
+
+    // Safety poll for the first 10 seconds in case a WebSocket frame was delayed
+    var polls = 0;
+    _signalPollTimer = Timer.periodic(const Duration(seconds: 2), (t) {
+      polls++;
+      if (_phase == CallPhase.idle || polls >= 5) {
+        t.cancel();
+        return;
+      }
+      unawaited(_fetchBacklogSignals(callId));
+    });
+  }
+
+  Future<void> _fetchBacklogSignals(String callId) async {
+    try {
+      final rows = await _client
+          .from('call_signals')
+          .select()
+          .eq('call_id', callId)
+          .order('created_at', ascending: true);
+      for (final row in rows) {
+        await _handleSignalRow(row);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _handleSignalRow(Map<String, dynamic> row) async {
+    final myId = _myId;
+    final call = _activeCall;
+    if (myId == null || call == null || row.isEmpty) return;
+
+    final signalId = row['id'] as String?;
+    if (signalId == null || !_processedSignalIds.add(signalId)) return;
+
+    final type = row['signal_type'] as String?;
+    final from = row['sender_id'] as String?;
+    final to = row['recipient_id'] as String?;
+    final payloadRaw = row['payload'];
+    final payload = payloadRaw is Map
+        ? Map<String, dynamic>.from(payloadRaw)
+        : <String, dynamic>{};
 
     if (from == null || from == myId) return;
     if (to != null && to != myId) return;
@@ -512,14 +581,12 @@ class CallService extends ChangeNotifier {
             await _initiateOfferToPeer(from);
           }
         } else {
-          await _roomChannel?.sendBroadcastMessage(
-            event: 'signal',
-            payload: {
-              'type': 'peer-present',
-              'from': myId,
-              'to': from,
-              'has_video': _isCameraOn,
-            },
+          await _sendSignal(
+            callId: call.id,
+            conversationId: call.conversationId,
+            signalType: 'peer-present',
+            recipientId: from,
+            payload: {'has_video': _isCameraOn},
           );
         }
         notifyListeners();
@@ -562,12 +629,12 @@ class CallService extends ChangeNotifier {
           'offerToReceiveVideo': true,
         });
         await pc.setLocalDescription(answer);
-        await _roomChannel?.sendBroadcastMessage(
-          event: 'signal',
+        await _sendSignal(
+          callId: call.id,
+          conversationId: call.conversationId,
+          signalType: 'answer',
+          recipientId: from,
           payload: {
-            'type': 'answer',
-            'from': myId,
-            'to': from,
             'sdp': answer.sdp,
             'has_video': _isCameraOn,
           },
@@ -610,11 +677,6 @@ class CallService extends ChangeNotifier {
 
       case 'leave':
         await _removePeer(from);
-        if (_participantsInRoom.length <= 1 && _activeCall != null) {
-          if (_peerConnections.isEmpty) {
-            await endCall();
-          }
-        }
         notifyListeners();
         break;
     }
@@ -662,13 +724,14 @@ class CallService extends ChangeNotifier {
     }
 
     pc.onIceCandidate = (RTCIceCandidate candidate) {
-      if (candidate.candidate == null) return;
-      unawaited(_roomChannel?.sendBroadcastMessage(
-        event: 'signal',
+      final call = _activeCall;
+      if (candidate.candidate == null || call == null) return;
+      unawaited(_sendSignal(
+        callId: call.id,
+        conversationId: call.conversationId,
+        signalType: 'ice',
+        recipientId: peerId,
         payload: {
-          'type': 'ice',
-          'from': _myId,
-          'to': peerId,
           'candidate': candidate.candidate,
           'sdpMid': candidate.sdpMid,
           'sdpMLineIndex': candidate.sdpMLineIndex,
@@ -679,12 +742,17 @@ class CallService extends ChangeNotifier {
     pc.onIceConnectionState = (RTCIceConnectionState state) {
       if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
           state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+        _peerIceState[peerId] = 'connected';
         _callStatusNote = null;
         unawaited(_configureAudioRouting());
         notifyListeners();
       } else if (state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+        _peerIceState[peerId] = 'failed';
         _callStatusNote =
             'Ağ bağlantısı kurulamadı. Farklı ağlar (4G/Wi-Fi) için Sunucu Ayarları\'ndan ücretsiz TURN sunucusu ekleyin.';
+        notifyListeners();
+      } else if (state == RTCIceConnectionState.RTCIceConnectionStateChecking) {
+        _peerIceState[peerId] = 'checking';
         notifyListeners();
       }
     };
@@ -700,6 +768,9 @@ class CallService extends ChangeNotifier {
       }
 
       event.track.enabled = true;
+      for (final t in remoteStream.getAudioTracks()) {
+        t.enabled = true;
+      }
       if (event.track.kind == 'video') {
         _remoteVideoFlags.putIfAbsent(peerId, () => true);
       }
@@ -715,20 +786,20 @@ class CallService extends ChangeNotifier {
   }
 
   Future<void> _initiateOfferToPeer(String peerId) async {
-    final myId = _myId;
-    if (myId == null) return;
+    final call = _activeCall;
+    if (call == null) return;
     final pc = await _ensurePeerConnection(peerId);
     final offer = await pc.createOffer({
       'offerToReceiveAudio': true,
       'offerToReceiveVideo': true,
     });
     await pc.setLocalDescription(offer);
-    await _roomChannel?.sendBroadcastMessage(
-      event: 'signal',
+    await _sendSignal(
+      callId: call.id,
+      conversationId: call.conversationId,
+      signalType: 'offer',
+      recipientId: peerId,
       payload: {
-        'type': 'offer',
-        'from': myId,
-        'to': peerId,
         'sdp': offer.sdp,
         'has_video': _isCameraOn,
       },
@@ -738,6 +809,7 @@ class CallService extends ChangeNotifier {
   Future<void> _removePeer(String peerId) async {
     _participantsInRoom.remove(peerId);
     _remoteVideoFlags.remove(peerId);
+    _peerIceState.remove(peerId);
     _remoteDescriptionSet.remove(peerId);
     _pendingIceCandidates.remove(peerId);
     _rendererInitFutures.remove(peerId);
@@ -792,19 +864,19 @@ class CallService extends ChangeNotifier {
       _isVideoCall = true;
       for (final entry in _peerConnections.entries) {
         await entry.value.addTrack(newTrack, _localStream!);
-        // Renegotiate so remote peer receives newly added video track
         await _initiateOfferToPeer(entry.key);
       }
     }
 
-    await _roomChannel?.sendBroadcastMessage(
-      event: 'signal',
-      payload: {
-        'type': 'media-state',
-        'from': _myId,
-        'has_video': _isCameraOn,
-      },
-    );
+    final call = _activeCall;
+    if (call != null) {
+      await _sendSignal(
+        callId: call.id,
+        conversationId: call.conversationId,
+        signalType: 'media-state',
+        payload: {'has_video': _isCameraOn},
+      );
+    }
     notifyListeners();
   }
 
@@ -835,8 +907,8 @@ class CallService extends ChangeNotifier {
   Future<void> _teardownMediaAndRoom() async {
     _durationTimer?.cancel();
     _durationTimer = null;
-    _joinRetryTimer?.cancel();
-    _joinRetryTimer = null;
+    _signalPollTimer?.cancel();
+    _signalPollTimer = null;
     _connectedAt = null;
     _mediaInitFuture = null;
     _callDuration = Duration.zero;
@@ -845,12 +917,14 @@ class CallService extends ChangeNotifier {
     _callStatusNote = null;
     _participantsInRoom.clear();
     _remoteVideoFlags.clear();
+    _peerIceState.clear();
     _remoteDescriptionSet.clear();
     _pendingIceCandidates.clear();
     _rendererInitFutures.clear();
+    _processedSignalIds.clear();
 
-    await _roomChannel?.unsubscribe();
-    _roomChannel = null;
+    await _signalsChannel?.unsubscribe();
+    _signalsChannel = null;
 
     for (final pc in _peerConnections.values) {
       await pc.close();

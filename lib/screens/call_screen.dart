@@ -222,6 +222,8 @@ class CallScreen extends StatelessWidget {
                           final renderer = callService.remoteRenderers[peerId];
                           final hasVideo =
                               callService.remoteVideoFlags[peerId] ?? false;
+                          final iceStatus =
+                              callService.peerIceState[peerId] ?? 'checking';
 
                           return ClipRRect(
                             borderRadius: BorderRadius.circular(18),
@@ -284,12 +286,35 @@ class CallScreen extends StatelessWidget {
                                         color: const Color(0x88000000),
                                         borderRadius: BorderRadius.circular(8),
                                       ),
-                                      child: Text(
-                                        profile?.displayName ?? 'Üye',
-                                        style: const TextStyle(
-                                          color: CupertinoColors.white,
-                                          fontSize: 12,
-                                        ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Container(
+                                            width: 7,
+                                            height: 7,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: iceStatus == 'connected'
+                                                  ? CupertinoColors.systemGreen
+                                                  : (iceStatus == 'failed'
+                                                      ? CupertinoColors
+                                                          .systemRed
+                                                      : CupertinoColors
+                                                          .systemOrange),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            iceStatus == 'connected'
+                                                ? (profile?.displayName ??
+                                                    'Üye')
+                                                : '${profile?.displayName ?? 'Üye'} (${iceStatus == 'failed' ? 'Ağ Hatası' : 'Bağlanıyor...'})',
+                                            style: const TextStyle(
+                                              color: CupertinoColors.white,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),

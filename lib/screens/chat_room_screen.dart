@@ -58,6 +58,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   void initState() {
     super.initState();
     widget.chatService.addListener(_onChatUpdated);
+    widget.callService.addListener(_onChatUpdated);
     widget.chatService.setActiveConversation(widget.conversationId);
     _loadInitialMessages();
   }
@@ -75,6 +76,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     _audioRecorder.dispose();
     widget.chatService.setActiveConversation(null);
     widget.chatService.removeListener(_onChatUpdated);
+    widget.callService.removeListener(_onChatUpdated);
     _inputController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -577,6 +579,68 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
       child: SafeArea(
         child: Column(
           children: [
+            if (widget.callService.activeCallForConversation(
+                  widget.conversationId,
+                ) !=
+                null)
+              Builder(
+                builder: (context) {
+                  final ongoing = widget.callService.activeCallForConversation(
+                    widget.conversationId,
+                  )!;
+                  return Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    color: CupertinoColors.systemGreen.withValues(alpha: 0.16),
+                    child: Row(
+                      children: [
+                        Icon(
+                          ongoing.isVideo
+                              ? CupertinoIcons.video_camera_solid
+                              : CupertinoIcons.phone_fill,
+                          color: CupertinoColors.systemGreen,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Devam eden arama (${ongoing.participantIds.length} kişi)',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: CupertinoColors.systemGreen,
+                            ),
+                          ),
+                        ),
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
+                          minimumSize: const Size(44, 30),
+                          color: CupertinoColors.systemGreen,
+                          borderRadius: BorderRadius.circular(14),
+                          onPressed: () {
+                            HapticFeedback.mediumImpact();
+                            widget.callService.joinExistingCall(ongoing);
+                          },
+                          child: const Text(
+                            'Katıl',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: CupertinoColors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             if (_uploadingMedia)
               Container(
                 width: double.infinity,
