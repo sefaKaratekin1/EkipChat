@@ -418,6 +418,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               child: HigAvatar(
                 initials: conv.displayInitials(myId),
                 colorHex: conv.displayColor(myId),
+                avatarUrl: conv.displayAvatarUrl(myId),
                 size: 84,
                 isGroup: conv.isGroup,
               ),
@@ -559,6 +560,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                       leading: HigAvatar(
                         initials: p.initials,
                         colorHex: p.avatarColor,
+                        avatarUrl: p.avatarUrl,
                         size: 38,
                       ),
                       title: Text(isMe ? '${p.displayName} (Sen)' : p.displayName),

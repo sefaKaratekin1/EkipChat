@@ -229,6 +229,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                   leading: HigAvatar(
                     initials: u.initials,
                     colorHex: u.avatarColor,
+                    avatarUrl: u.avatarUrl,
                     size: 40,
                   ),
                   title: Text(u.displayName),

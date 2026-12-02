@@ -75,6 +75,8 @@ class CallScreen extends StatelessWidget {
                       colorHex: caller?.avatarColor ??
                           conv?.displayColor(myId) ??
                           '#007AFF',
+                      avatarUrl: caller?.avatarUrl ??
+                          conv?.displayAvatarUrl(myId),
                       size: 108,
                       isGroup: conv?.isGroup ?? false,
                     ),
@@ -175,6 +177,7 @@ class CallScreen extends StatelessWidget {
                           HigAvatar(
                             initials: conv?.displayInitials(myId) ?? 'EC',
                             colorHex: conv?.displayColor(myId) ?? '#007AFF',
+                            avatarUrl: conv?.displayAvatarUrl(myId),
                             size: 104,
                             isGroup: conv?.isGroup ?? false,
                           ),
@@ -233,7 +236,16 @@ class CallScreen extends StatelessWidget {
                                       objectFit: RTCVideoViewObjectFit
                                           .RTCVideoViewObjectFitCover,
                                     )
-                                  else
+                                  else ...[
+                                    if (renderer != null)
+                                      Positioned(
+                                        width: 1,
+                                        height: 1,
+                                        child: Opacity(
+                                          opacity: 0.01,
+                                          child: RTCVideoView(renderer),
+                                        ),
+                                      ),
                                     Center(
                                       child: Column(
                                         mainAxisSize: MainAxisSize.min,
@@ -242,6 +254,7 @@ class CallScreen extends StatelessWidget {
                                             initials: profile?.initials ?? '?',
                                             colorHex: profile?.avatarColor ??
                                                 '#007AFF',
+                                            avatarUrl: profile?.avatarUrl,
                                             size: 62,
                                           ),
                                           const SizedBox(height: 8),
@@ -258,6 +271,7 @@ class CallScreen extends StatelessWidget {
                                         ],
                                       ),
                                     ),
+                                  ],
                                   Positioned(
                                     left: 10,
                                     bottom: 8,

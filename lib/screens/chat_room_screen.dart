@@ -247,14 +247,40 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
       final file = await FilePicker.pickFile();
       if (file == null) return;
       final bytes = await file.readAsBytes();
+      final lowerName = file.name.toLowerCase();
+
+      String messageType = 'file';
+      String mimeType = 'application/octet-stream';
+      if (lowerName.endsWith('.mp3')) {
+        messageType = 'audio';
+        mimeType = 'audio/mpeg';
+      } else if (lowerName.endsWith('.wav')) {
+        messageType = 'audio';
+        mimeType = 'audio/wav';
+      } else if (lowerName.endsWith('.m4a') || lowerName.endsWith('.aac')) {
+        messageType = 'audio';
+        mimeType = 'audio/mp4';
+      } else if (lowerName.endsWith('.ogg') || lowerName.endsWith('.opus')) {
+        messageType = 'audio';
+        mimeType = 'audio/ogg';
+      } else if (lowerName.endsWith('.flac')) {
+        messageType = 'audio';
+        mimeType = 'audio/flac';
+      } else if (lowerName.endsWith('.jpg') ||
+          lowerName.endsWith('.jpeg') ||
+          lowerName.endsWith('.png') ||
+          lowerName.endsWith('.webp')) {
+        messageType = 'image';
+        mimeType = lowerName.endsWith('.png') ? 'image/png' : 'image/jpeg';
+      }
 
       setState(() => _uploadingMedia = true);
       await widget.chatService.sendEncryptedMedia(
         conversationId: widget.conversationId,
         plainBytes: bytes,
-        messageType: 'file',
+        messageType: messageType,
         fileName: file.name,
-        mimeType: 'application/octet-stream',
+        mimeType: mimeType,
         replyToId: _replyingTo?.id,
       );
       setState(() => _replyingTo = null);
@@ -479,6 +505,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                 HigAvatar(
                   initials: conv.displayInitials(myId),
                   colorHex: conv.displayColor(myId),
+                  avatarUrl: conv.displayAvatarUrl(myId),
                   size: 30,
                   isGroup: conv.isGroup,
                 ),

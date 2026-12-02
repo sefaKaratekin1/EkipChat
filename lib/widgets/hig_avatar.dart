@@ -5,6 +5,7 @@ import '../theme/hig_theme.dart';
 class HigAvatar extends StatelessWidget {
   final String initials;
   final String colorHex;
+  final String? avatarUrl;
   final double size;
   final bool isGroup;
   final bool showOnlineDot;
@@ -13,48 +14,65 @@ class HigAvatar extends StatelessWidget {
     super.key,
     required this.initials,
     required this.colorHex,
+    this.avatarUrl,
     this.size = 48,
     this.isGroup = false,
     this.showOnlineDot = false,
   });
 
+  Widget _buildFallback() {
+    final bgColor = HigTheme.parseHexColor(colorHex);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            bgColor,
+            bgColor.withValues(alpha: 0.78),
+          ],
+        ),
+      ),
+      alignment: Alignment.center,
+      child: isGroup && initials.isEmpty
+          ? Icon(
+              CupertinoIcons.person_3_fill,
+              color: CupertinoColors.white,
+              size: size * 0.48,
+            )
+          : Text(
+              initials,
+              style: TextStyle(
+                color: CupertinoColors.white,
+                fontSize: size * 0.37,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.2,
+              ),
+            ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final bgColor = HigTheme.parseHexColor(colorHex);
+    final hasPhoto = avatarUrl != null && avatarUrl!.trim().isNotEmpty;
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                bgColor,
-                bgColor.withValues(alpha: 0.78),
-              ],
+        if (hasPhoto)
+          ClipOval(
+            child: Image.network(
+              avatarUrl!,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => _buildFallback(),
             ),
-          ),
-          alignment: Alignment.center,
-          child: isGroup && initials.isEmpty
-              ? Icon(
-                  CupertinoIcons.person_3_fill,
-                  color: CupertinoColors.white,
-                  size: size * 0.48,
-                )
-              : Text(
-                  initials,
-                  style: TextStyle(
-                    color: CupertinoColors.white,
-                    fontSize: size * 0.37,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.2,
-                  ),
-                ),
-        ),
+          )
+        else
+          _buildFallback(),
         if (isGroup)
           Positioned(
             right: -2,

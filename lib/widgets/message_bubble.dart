@@ -73,12 +73,38 @@ class _MessageBubbleState extends State<MessageBubble> {
     });
     try {
       final bytes = await widget.chatService.downloadAndDecryptMedia(payload);
-      final dir = await getApplicationDocumentsDirectory();
-      final safeName = (payload.fileName ?? 'dosya').replaceAll(RegExp(r'[/\\]'), '_');
-      final outFile = File('${dir.path}/$safeName');
+      final safeName =
+          (payload.fileName ?? 'dosya').replaceAll(RegExp(r'[/\\]'), '_');
+      Directory targetDir;
+      String friendlyLocation;
+
+      if (Platform.isAndroid) {
+        final publicDownloads = Directory('/storage/emulated/0/Download/EkipChat');
+        try {
+          await publicDownloads.create(recursive: true);
+          targetDir = publicDownloads;
+          friendlyLocation = 'İndirilenler / EkipChat';
+        } catch (_) {
+          final extDir = await getDownloadsDirectory() ??
+              await getApplicationDocumentsDirectory();
+          targetDir = Directory('${extDir.path}/EkipChat');
+          await targetDir.create(recursive: true);
+          friendlyLocation = targetDir.path;
+        }
+      } else {
+        final docs = await getApplicationDocumentsDirectory();
+        targetDir = docs;
+        friendlyLocation = 'Dosyalar → iPhone\'umda → EkipChat';
+      }
+
+      var outFile = File('${targetDir.path}/$safeName');
+      if (await outFile.exists()) {
+        final stamp = DateTime.now().millisecondsSinceEpoch;
+        outFile = File('${targetDir.path}/${stamp}_$safeName');
+      }
       await outFile.writeAsBytes(bytes, flush: true);
       if (mounted) {
-        setState(() => _savedInfo = 'Kaydedildi: ${outFile.path}');
+        setState(() => _savedInfo = 'Kaydedildi ($friendlyLocation): $safeName');
       }
     } catch (e) {
       if (mounted) {
@@ -87,6 +113,22 @@ class _MessageBubbleState extends State<MessageBubble> {
     } finally {
       if (mounted) setState(() => _savingFile = false);
     }
+  }
+
+  bool _isAudioFile(DecryptedPayload payload) {
+    final mime = (payload.mimeType ?? '').toLowerCase();
+    if (mime.startsWith('audio/')) return true;
+    final name = (payload.fileName ?? '').toLowerCase();
+    return const [
+      '.mp3',
+      '.wav',
+      '.m4a',
+      '.aac',
+      '.ogg',
+      '.flac',
+      '.opus',
+      '.caf',
+    ].any(name.endsWith);
   }
 
   void _openFullImage() {
@@ -308,13 +350,29 @@ class _MessageBubbleState extends State<MessageBubble> {
                       style: TextStyle(fontSize: 16, color: textColor),
                     ),
                   ],
-                ] else if (msg.messageType == 'audio' && msg.payload != null)
+                ] else if ((msg.messageType == 'audio' ||
+                        (msg.messageType == 'file' &&
+                            msg.payload != null &&
+                            _isAudioFile(msg.payload!))) &&
+                    msg.payload != null) ...[
                   VoiceNotePlayer(
                     payload: msg.payload!,
                     chatService: widget.chatService,
                     isOutgoing: widget.isOutgoing,
-                  )
-                else if (msg.messageType == 'file' && msg.payload != null) ...[
+                    title: (msg.payload!.fileName != null &&
+                            msg.payload!.fileName != 'sesli_mesaj.m4a')
+                        ? msg.payload!.fileName
+                        : null,
+                    onSavePressed: _downloadAndSaveFile,
+                  ),
+                  if (_savedInfo != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      _savedInfo!,
+                      style: TextStyle(fontSize: 11, color: metaColor),
+                    ),
+                  ],
+                ] else if (msg.messageType == 'file' && msg.payload != null) ...[
                   GestureDetector(
                     onTap: _downloadAndSaveFile,
                     child: Row(

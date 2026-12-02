@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../l10n/app_strings.dart';
 import '../services/app_state.dart';
@@ -52,8 +53,98 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (profile == null) return;
     final nameCtrl = TextEditingController(text: profile.displayName);
     final bioCtrl = TextEditingController(text: profile.bio);
+    final picker = ImagePicker();
     var colorHex = profile.avatarColor;
+    String? avatarUrl = profile.avatarUrl;
+    var clearAvatar = false;
     var saving = false;
+    var uploadingPhoto = false;
+
+    Future<void> pickAvatar(
+      BuildContext ctx,
+      ImageSource source,
+      void Function(void Function()) setModalState,
+    ) async {
+      final picked = await picker.pickImage(
+        source: source,
+        maxWidth: 512,
+        maxHeight: 512,
+        imageQuality: 84,
+      );
+      if (picked == null) return;
+      setModalState(() => uploadingPhoto = true);
+      try {
+        final bytes = await picked.readAsBytes();
+        final newUrl = await widget.authService.uploadAvatar(bytes);
+        setModalState(() {
+          avatarUrl = newUrl;
+          clearAvatar = false;
+        });
+      } catch (e) {
+        if (ctx.mounted) {
+          showCupertinoDialog<void>(
+            context: ctx,
+            builder: (dCtx) => CupertinoAlertDialog(
+              title: Text(AppStrings.of(ctx).errorTitle),
+              content: Text(e.toString()),
+              actions: [
+                CupertinoDialogAction(
+                  onPressed: () => Navigator.of(dCtx).pop(),
+                  child: Text(AppStrings.of(ctx).ok),
+                ),
+              ],
+            ),
+          );
+        }
+      } finally {
+        if (ctx.mounted) setModalState(() => uploadingPhoto = false);
+      }
+    }
+
+    void showAvatarOptions(
+      BuildContext ctx,
+      void Function(void Function()) setModalState,
+    ) {
+      final s = AppStrings.of(ctx);
+      showCupertinoModalPopup<void>(
+        context: ctx,
+        builder: (sheetCtx) => CupertinoActionSheet(
+          actions: [
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.of(sheetCtx).pop();
+                pickAvatar(ctx, ImageSource.gallery, setModalState);
+              },
+              child: Text(s.sendPhotoGallery),
+            ),
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.of(sheetCtx).pop();
+                pickAvatar(ctx, ImageSource.camera, setModalState);
+              },
+              child: Text(s.takePhotoCamera),
+            ),
+            if (avatarUrl != null && avatarUrl!.isNotEmpty)
+              CupertinoActionSheetAction(
+                isDestructiveAction: true,
+                onPressed: () {
+                  Navigator.of(sheetCtx).pop();
+                  setModalState(() {
+                    avatarUrl = null;
+                    clearAvatar = true;
+                  });
+                },
+                child: const Text('Fotoğrafı Kaldır'),
+              ),
+          ],
+          cancelButton: CupertinoActionSheetAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.of(sheetCtx).pop(),
+            child: Text(s.cancel),
+          ),
+        ),
+      );
+    }
 
     showCupertinoModalPopup<void>(
       context: context,
@@ -70,7 +161,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               trailing: CupertinoButton(
                 padding: EdgeInsets.zero,
-                onPressed: saving
+                onPressed: saving || uploadingPhoto
                     ? null
                     : () async {
                         setModalState(() => saving = true);
@@ -79,6 +170,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             displayName: nameCtrl.text,
                             bio: bioCtrl.text,
                             avatarColor: colorHex,
+                            clearAvatar: clearAvatar,
                           );
                           if (ctx.mounted) Navigator.of(ctx).pop();
                         } finally {
@@ -98,13 +190,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   const SizedBox(height: 20),
                   Center(
-                    child: HigAvatar(
-                      initials: profile.initials,
-                      colorHex: colorHex,
-                      size: 80,
+                    child: GestureDetector(
+                      onTap: uploadingPhoto
+                          ? null
+                          : () => showAvatarOptions(ctx, setModalState),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          HigAvatar(
+                            initials: profile.initials,
+                            colorHex: colorHex,
+                            avatarUrl: avatarUrl,
+                            size: 88,
+                          ),
+                          if (uploadingPhoto)
+                            Container(
+                              width: 88,
+                              height: 88,
+                              decoration: const BoxDecoration(
+                                color: Color(0x66000000),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const CupertinoActivityIndicator(
+                                color: CupertinoColors.white,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  Center(
+                    child: CupertinoButton(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      onPressed: uploadingPhoto
+                          ? null
+                          : () => showAvatarOptions(ctx, setModalState),
+                      child: const Text(
+                        'Fotoğrafı Değiştir',
+                        style: TextStyle(fontSize: 15),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: Wrap(
@@ -376,6 +503,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         leading: HigAvatar(
                           initials: profile.initials,
                           colorHex: profile.avatarColor,
+                          avatarUrl: profile.avatarUrl,
                           size: 56,
                         ),
                         leadingSize: 56,

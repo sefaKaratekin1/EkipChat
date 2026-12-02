@@ -259,6 +259,7 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                           HigAvatar(
                             initials: conv.displayInitials(myId),
                             colorHex: conv.displayColor(myId),
+                            avatarUrl: conv.displayAvatarUrl(myId),
                             size: 52,
                             isGroup: conv.isGroup,
                           ),

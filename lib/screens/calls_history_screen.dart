@@ -149,6 +149,7 @@ class _CallsHistoryScreenState extends State<CallsHistoryScreen> {
                         HigAvatar(
                           initials: conv?.displayInitials(myId) ?? 'EC',
                           colorHex: conv?.displayColor(myId) ?? '#007AFF',
+                          avatarUrl: conv?.displayAvatarUrl(myId),
                           size: 44,
                           isGroup: conv?.isGroup ?? false,
                         ),

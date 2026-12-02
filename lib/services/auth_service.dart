@@ -252,11 +252,44 @@ class AuthService extends ChangeNotifier {
     }
   }
 
-  /// Updates user's display name, bio, or avatar color.
+  /// Uploads a new profile photo to Supabase `avatars` bucket and returns its public URL.
+  Future<String> uploadAvatar(Uint8List imageBytes) async {
+    final profile = _currentProfile;
+    if (profile == null) {
+      throw const AuthExceptionFriendly('Oturum açık değil.');
+    }
+
+    final filePath =
+        '${profile.id}/avatar_${DateTime.now().millisecondsSinceEpoch}.jpg';
+    await _client.storage.from('avatars').uploadBinary(
+          filePath,
+          imageBytes,
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: true,
+          ),
+        );
+
+    final publicUrl = _client.storage.from('avatars').getPublicUrl(filePath);
+    await _client.from('profiles').update({
+      'avatar_url': publicUrl,
+      'last_seen_at': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', profile.id);
+
+    _currentProfile = profile.copyWith(
+      avatarUrl: publicUrl,
+      lastSeenAt: DateTime.now(),
+    );
+    notifyListeners();
+    return publicUrl;
+  }
+
+  /// Updates user's display name, bio, avatar color, or clears avatar photo.
   Future<void> updateProfile({
     required String displayName,
     required String bio,
     required String avatarColor,
+    bool clearAvatar = false,
   }) async {
     final profile = _currentProfile;
     if (profile == null) return;
@@ -266,17 +299,23 @@ class AuthService extends ChangeNotifier {
       throw const AuthExceptionFriendly('Görünen ad boş olamaz.');
     }
 
-    await _client.from('profiles').update({
+    final updates = <String, dynamic>{
       'display_name': trimmedName,
       'bio': bio.trim(),
       'avatar_color': avatarColor,
       'last_seen_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', profile.id);
+    };
+    if (clearAvatar) {
+      updates['avatar_url'] = null;
+    }
+
+    await _client.from('profiles').update(updates).eq('id', profile.id);
 
     _currentProfile = profile.copyWith(
       displayName: trimmedName,
       bio: bio.trim(),
       avatarColor: avatarColor,
+      clearAvatar: clearAvatar,
       lastSeenAt: DateTime.now(),
     );
     notifyListeners();

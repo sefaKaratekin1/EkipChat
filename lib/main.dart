@@ -9,6 +9,7 @@ import 'screens/setup_server_screen.dart';
 import 'services/app_state.dart';
 import 'services/auth_service.dart';
 import 'services/notification_service.dart';
+import 'services/update_service.dart';
 import 'theme/hig_theme.dart';
 
 Future<void> main() async {
@@ -39,6 +40,7 @@ class EkipChatApp extends StatefulWidget {
 }
 
 class _EkipChatAppState extends State<EkipChatApp> {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final AuthService _authService = AuthService();
   bool _checkingSession = true;
   bool _serverReady = AppConfig.isConfigured;
@@ -71,7 +73,15 @@ class _EkipChatAppState extends State<EkipChatApp> {
     try {
       await _authService.tryRestoreSession();
     } finally {
-      if (mounted) setState(() => _checkingSession = false);
+      if (mounted) {
+        setState(() => _checkingSession = false);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final navCtx = _navigatorKey.currentContext;
+          if (mounted && navCtx != null) {
+            UpdateService.checkAndPrompt(navCtx);
+          }
+        });
+      }
     }
   }
 
@@ -111,6 +121,7 @@ class _EkipChatAppState extends State<EkipChatApp> {
     }
 
     return CupertinoApp(
+      navigatorKey: _navigatorKey,
       title: 'EkipChat',
       debugShowCheckedModeBanner: false,
       theme: HigTheme.buildCupertinoTheme(effectiveBrightness),

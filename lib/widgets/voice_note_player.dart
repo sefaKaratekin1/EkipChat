@@ -12,12 +12,16 @@ class VoiceNotePlayer extends StatefulWidget {
   final DecryptedPayload payload;
   final ChatService chatService;
   final bool isOutgoing;
+  final String? title;
+  final VoidCallback? onSavePressed;
 
   const VoiceNotePlayer({
     super.key,
     required this.payload,
     required this.chatService,
     required this.isOutgoing,
+    this.title,
+    this.onSavePressed,
   });
 
   @override
@@ -28,6 +32,7 @@ class _VoiceNotePlayerState extends State<VoiceNotePlayer> {
   final AudioPlayer _player = AudioPlayer();
   bool _loading = false;
   bool _playing = false;
+  String? _errorText;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   String? _localFilePath;
@@ -70,6 +75,23 @@ class _VoiceNotePlayerState extends State<VoiceNotePlayer> {
     super.dispose();
   }
 
+  String _resolveExtension() {
+    final name = (widget.payload.fileName ?? '').trim().toLowerCase();
+    if (name.contains('.')) {
+      final ext = name.split('.').last;
+      if (const {'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus', 'caf'}
+          .contains(ext)) {
+        return ext;
+      }
+    }
+    final mime = (widget.payload.mimeType ?? '').toLowerCase();
+    if (mime.contains('mpeg') || mime.contains('mp3')) return 'mp3';
+    if (mime.contains('wav')) return 'wav';
+    if (mime.contains('ogg')) return 'ogg';
+    if (mime.contains('flac')) return 'flac';
+    return 'm4a';
+  }
+
   Future<void> _togglePlay() async {
     if (_loading) return;
     if (_playing) {
@@ -78,17 +100,28 @@ class _VoiceNotePlayerState extends State<VoiceNotePlayer> {
     }
 
     if (_localFilePath == null) {
-      setState(() => _loading = true);
+      setState(() {
+        _loading = true;
+        _errorText = null;
+      });
       try {
         final bytes =
             await widget.chatService.downloadAndDecryptMedia(widget.payload);
         final dir = await getTemporaryDirectory();
-        final ext = (widget.payload.fileName ?? 'voice.m4a').split('.').last;
-        final safeName = widget.payload.storagePath?.hashCode ?? DateTime.now().millisecondsSinceEpoch;
-        final file = File('${dir.path}/voice_$safeName.$ext');
+        final ext = _resolveExtension();
+        final safeHash = (widget.payload.storagePath ??
+                '${DateTime.now().millisecondsSinceEpoch}')
+            .hashCode
+            .abs();
+        final file = File('${dir.path}/audio_$safeHash.$ext');
         await file.writeAsBytes(bytes, flush: true);
         _localFilePath = file.path;
         await _player.setFilePath(file.path);
+      } catch (_) {
+        if (mounted) {
+          setState(() => _errorText = 'Ses dosyası oynatılamadı');
+        }
+        return;
       } finally {
         if (mounted) setState(() => _loading = false);
       }
@@ -116,60 +149,104 @@ class _VoiceNotePlayerState extends State<VoiceNotePlayer> {
     final progress = (_position.inMilliseconds / totalMs).clamp(0.0, 1.0);
 
     return SizedBox(
-      width: 210,
-      child: Row(
+      width: 230,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          CupertinoButton(
-            padding: EdgeInsets.zero,
-            minimumSize: const Size(38, 38),
-            onPressed: _togglePlay,
-            child: Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: widget.isOutgoing ? 0.24 : 0.14),
-                shape: BoxShape.circle,
-              ),
-              child: _loading
-                  ? CupertinoActivityIndicator(color: fg)
-                  : Icon(
-                      _playing
-                          ? CupertinoIcons.pause_fill
-                          : CupertinoIcons.play_fill,
-                      color: accent,
-                      size: 18,
-                    ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          if (widget.title != null && widget.title!.isNotEmpty) ...[
+            Row(
               children: [
-                CupertinoSlider(
-                  value: progress,
-                  activeColor: accent,
-                  thumbColor: accent,
-                  onChanged: _localFilePath == null
-                      ? null
-                      : (v) {
-                          _player.seek(
-                            Duration(milliseconds: (v * totalMs).round()),
-                          );
-                        },
+                Icon(
+                  CupertinoIcons.music_note_2,
+                  size: 13,
+                  color: fg.withValues(alpha: 0.85),
                 ),
-                Text(
-                  _playing || _position > Duration.zero
-                      ? _formatDuration(_position)
-                      : _formatDuration(_duration),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    color: fg.withValues(alpha: 0.78),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    widget.title!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: fg,
+                    ),
                   ),
                 ),
+                if (widget.onSavePressed != null)
+                  CupertinoButton(
+                    padding: const EdgeInsets.only(left: 6),
+                    minimumSize: const Size(24, 24),
+                    onPressed: widget.onSavePressed,
+                    child: Icon(
+                      CupertinoIcons.arrow_down_circle,
+                      size: 18,
+                      color: accent,
+                    ),
+                  ),
               ],
             ),
+            const SizedBox(height: 4),
+          ],
+          Row(
+            children: [
+              CupertinoButton(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(38, 38),
+                onPressed: _togglePlay,
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color:
+                        accent.withValues(alpha: widget.isOutgoing ? 0.24 : 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: _loading
+                      ? CupertinoActivityIndicator(color: fg)
+                      : Icon(
+                          _playing
+                              ? CupertinoIcons.pause_fill
+                              : CupertinoIcons.play_fill,
+                          color: accent,
+                          size: 18,
+                        ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    CupertinoSlider(
+                      value: progress,
+                      activeColor: accent,
+                      thumbColor: accent,
+                      onChanged: _localFilePath == null
+                          ? null
+                          : (v) {
+                              _player.seek(
+                                Duration(milliseconds: (v * totalMs).round()),
+                              );
+                            },
+                    ),
+                    Text(
+                      _errorText ??
+                          (_playing || _position > Duration.zero
+                              ? _formatDuration(_position)
+                              : _formatDuration(_duration)),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: fg.withValues(alpha: 0.78),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),

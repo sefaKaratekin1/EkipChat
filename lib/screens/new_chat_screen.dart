@@ -169,6 +169,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
                               leading: HigAvatar(
                                 initials: u.initials,
                                 colorHex: u.avatarColor,
+                                avatarUrl: u.avatarUrl,
                                 size: 42,
                               ),
                               title: Text(u.displayName),

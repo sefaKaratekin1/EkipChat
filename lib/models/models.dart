@@ -7,6 +7,7 @@ class UserProfile {
   final String displayName;
   final String bio;
   final String avatarColor;
+  final String? avatarUrl;
   final String identityDhPub;
   final String identitySignPub;
   final DateTime lastSeenAt;
@@ -17,6 +18,7 @@ class UserProfile {
     required this.displayName,
     required this.bio,
     required this.avatarColor,
+    this.avatarUrl,
     required this.identityDhPub,
     required this.identitySignPub,
     required this.lastSeenAt,
@@ -30,6 +32,7 @@ class UserProfile {
           (map['username'] as String? ?? 'Kullanıcı'),
       bio: map['bio'] as String? ?? '',
       avatarColor: map['avatar_color'] as String? ?? '#007AFF',
+      avatarUrl: map['avatar_url'] as String?,
       identityDhPub: map['identity_dh_pub'] as String? ?? '',
       identitySignPub: map['identity_sign_pub'] as String? ?? '',
       lastSeenAt: DateTime.tryParse(map['last_seen_at'] as String? ?? '') ??
@@ -41,6 +44,8 @@ class UserProfile {
     String? displayName,
     String? bio,
     String? avatarColor,
+    String? avatarUrl,
+    bool clearAvatar = false,
     DateTime? lastSeenAt,
   }) {
     return UserProfile(
@@ -49,6 +54,7 @@ class UserProfile {
       displayName: displayName ?? this.displayName,
       bio: bio ?? this.bio,
       avatarColor: avatarColor ?? this.avatarColor,
+      avatarUrl: clearAvatar ? null : (avatarUrl ?? this.avatarUrl),
       identityDhPub: identityDhPub,
       identitySignPub: identitySignPub,
       lastSeenAt: lastSeenAt ?? this.lastSeenAt,
@@ -335,6 +341,11 @@ class ConversationItem {
   String displayColor(String myUserId) {
     if (isGroup) return avatarColor;
     return peerProfile(myUserId)?.avatarColor ?? avatarColor;
+  }
+
+  String? displayAvatarUrl(String myUserId) {
+    if (isGroup) return null;
+    return peerProfile(myUserId)?.avatarUrl;
   }
 
   String displayInitials(String myUserId) {

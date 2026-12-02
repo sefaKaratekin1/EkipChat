@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -42,16 +43,21 @@ class CallService extends ChangeNotifier {
   String? _callStatusNote;
   DateTime? _connectedAt;
   Timer? _durationTimer;
+  Timer? _joinRetryTimer;
   Duration _callDuration = Duration.zero;
 
   MediaStream? _localStream;
+  Future<void>? _mediaInitFuture;
   final RTCVideoRenderer localRenderer = RTCVideoRenderer();
   bool _localRendererReady = false;
 
   final Map<String, RTCPeerConnection> _peerConnections = {};
   final Map<String, RTCVideoRenderer> _remoteRenderers = {};
+  final Map<String, Future<RTCVideoRenderer>> _rendererInitFutures = {};
   final Map<String, MediaStream> _remoteStreams = {};
   final Map<String, bool> _remoteVideoFlags = {};
+  final Map<String, bool> _remoteDescriptionSet = {};
+  final Map<String, List<RTCIceCandidate>> _pendingIceCandidates = {};
   final Set<String> _participantsInRoom = {};
 
   CallPhase get phase => _phase;
@@ -188,6 +194,24 @@ class CallService extends ChangeNotifier {
     return micOk && camOk;
   }
 
+  Future<void> _configureAudioRouting() async {
+    if (Platform.isIOS) {
+      await Helper.setAppleAudioConfiguration(
+        AppleAudioConfiguration(
+          appleAudioCategory: AppleAudioCategory.playAndRecord,
+          appleAudioCategoryOptions: {
+            AppleAudioCategoryOption.allowBluetooth,
+            if (_isSpeakerOn) AppleAudioCategoryOption.defaultToSpeaker,
+          },
+          appleAudioMode: _isVideoCall
+              ? AppleAudioMode.videoChat
+              : AppleAudioMode.voiceChat,
+        ),
+      );
+    }
+    await Helper.setSpeakerphoneOn(_isSpeakerOn);
+  }
+
   /// Starts an outgoing 1-to-1 or group call (up to 6 video, up to 10 audio).
   Future<void> startCall({
     required String conversationId,
@@ -211,7 +235,8 @@ class CallService extends ChangeNotifier {
     _phase = CallPhase.outgoing;
     notifyListeners();
 
-    await _acquireLocalMedia(video: isVideo);
+    _mediaInitFuture = _acquireLocalMedia(video: isVideo);
+    await _mediaInitFuture;
 
     final row = await _client
         .from('call_logs')
@@ -273,7 +298,8 @@ class CallService extends ChangeNotifier {
     _startDurationTimer();
     notifyListeners();
 
-    await _acquireLocalMedia(video: useVideo);
+    _mediaInitFuture = _acquireLocalMedia(video: useVideo);
+    await _mediaInitFuture;
 
     final updatedParticipants = {
       ...call.participantIds,
@@ -301,7 +327,6 @@ class CallService extends ChangeNotifier {
     notifyListeners();
 
     try {
-      // For 1-1 calls, mark declined; for groups, just dismiss locally if active
       if (call.participantIds.length <= 1) {
         await _client.from('call_logs').update({
           'status': 'declined',
@@ -338,13 +363,14 @@ class CallService extends ChangeNotifier {
         'ended_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', call.id);
 
-      // Record encrypted call summary inside the conversation
       try {
         await chatService.sendMessage(
           conversationId: call.conversationId,
           messageType: 'call',
           text: wasNeverAnswered
-              ? (call.isVideo ? 'Cevapsız görüntülü arama' : 'Cevapsız sesli arama')
+              ? (call.isVideo
+                  ? 'Cevapsız görüntülü arama'
+                  : 'Cevapsız sesli arama')
               : (call.isVideo ? 'Görüntülü arama' : 'Sesli arama'),
           customPayload: DecryptedPayload(
             text: wasNeverAnswered ? 'Cevapsız arama' : 'Arama tamamlandı',
@@ -370,6 +396,8 @@ class CallService extends ChangeNotifier {
       _localRendererReady = true;
     }
 
+    await _configureAudioRouting();
+
     final constraints = <String, dynamic>{
       'audio': {
         'echoCancellation': true,
@@ -389,32 +417,58 @@ class CallService extends ChangeNotifier {
     _localStream = await navigator.mediaDevices.getUserMedia(constraints);
     localRenderer.srcObject = _localStream;
     await Helper.setSpeakerphoneOn(_isSpeakerOn);
+    notifyListeners();
   }
 
   Future<void> _joinSignalingRoom(String callId) async {
     final myId = _myId;
     if (myId == null) return;
 
+    _joinRetryTimer?.cancel();
     await _roomChannel?.unsubscribe();
-    final channel = _client.channel('call-room:$callId')
+
+    final channel = _client.channel(
+      'call-room:$callId',
+      opts: const RealtimeChannelConfig(self: false),
+    )
       ..onBroadcast(
         event: 'signal',
-        callback: (payload) => _handleSignal(payload),
+        callback: (payload) => unawaited(_handleSignal(payload)),
       )
       ..subscribe((status, [error]) {
         if (status == RealtimeSubscribeStatus.subscribed) {
-          unawaited(_roomChannel?.sendBroadcastMessage(
-            event: 'signal',
-            payload: {
-              'type': 'join',
-              'from': myId,
-              'has_video': _isCameraOn,
-            },
-          ));
+          unawaited(_sendJoinBurst(myId));
         }
       });
 
     _roomChannel = channel;
+  }
+
+  Future<void> _sendJoinBurst(String myId) async {
+    Future<void> sendJoin() async {
+      await _roomChannel?.sendBroadcastMessage(
+        event: 'signal',
+        payload: {
+          'type': 'join',
+          'from': myId,
+          'has_video': _isCameraOn,
+        },
+      );
+    }
+
+    await sendJoin();
+    var attempts = 0;
+    _joinRetryTimer?.cancel();
+    _joinRetryTimer = Timer.periodic(const Duration(seconds: 2), (timer) {
+      attempts++;
+      if (_phase == CallPhase.idle ||
+          _peerConnections.isNotEmpty ||
+          attempts >= 6) {
+        timer.cancel();
+        return;
+      }
+      unawaited(sendJoin());
+    });
   }
 
   Future<void> _handleSignal(Map<String, dynamic> payload) async {
@@ -428,17 +482,24 @@ class CallService extends ChangeNotifier {
     if (from == null || from == myId) return;
     if (to != null && to != myId) return;
 
+    if (_mediaInitFuture != null) {
+      await _mediaInitFuture;
+    }
+
     switch (type) {
       case 'join':
         _participantsInRoom.add(from);
-        _remoteVideoFlags[from] = payload['has_video'] as bool? ?? false;
+        if (payload.containsKey('has_video')) {
+          _remoteVideoFlags[from] = payload['has_video'] as bool? ?? false;
+        }
         if (_phase == CallPhase.outgoing) {
           _phase = CallPhase.active;
           _startDurationTimer();
         }
-        // Deterministic offer rule prevents offer glare
         if (myId.compareTo(from) < 0) {
-          await _initiateOfferToPeer(from);
+          if (!_peerConnections.containsKey(from)) {
+            await _initiateOfferToPeer(from);
+          }
         } else {
           await _roomChannel?.sendBroadcastMessage(
             event: 'signal',
@@ -455,7 +516,9 @@ class CallService extends ChangeNotifier {
 
       case 'peer-present':
         _participantsInRoom.add(from);
-        _remoteVideoFlags[from] = payload['has_video'] as bool? ?? false;
+        if (payload.containsKey('has_video')) {
+          _remoteVideoFlags[from] = payload['has_video'] as bool? ?? false;
+        }
         if (_phase == CallPhase.outgoing) {
           _phase = CallPhase.active;
           _startDurationTimer();
@@ -469,6 +532,9 @@ class CallService extends ChangeNotifier {
 
       case 'offer':
         _participantsInRoom.add(from);
+        if (payload.containsKey('has_video')) {
+          _remoteVideoFlags[from] = payload['has_video'] as bool? ?? false;
+        }
         if (_phase == CallPhase.outgoing) {
           _phase = CallPhase.active;
           _startDurationTimer();
@@ -477,7 +543,13 @@ class CallService extends ChangeNotifier {
         if (sdp == null) return;
         final pc = await _ensurePeerConnection(from);
         await pc.setRemoteDescription(RTCSessionDescription(sdp, 'offer'));
-        final answer = await pc.createAnswer();
+        _remoteDescriptionSet[from] = true;
+        await _flushPendingIceCandidates(from, pc);
+
+        final answer = await pc.createAnswer({
+          'offerToReceiveAudio': true,
+          'offerToReceiveVideo': true,
+        });
         await pc.setLocalDescription(answer);
         await _roomChannel?.sendBroadcastMessage(
           event: 'signal',
@@ -486,26 +558,37 @@ class CallService extends ChangeNotifier {
             'from': myId,
             'to': from,
             'sdp': answer.sdp,
+            'has_video': _isCameraOn,
           },
         );
         notifyListeners();
         break;
 
       case 'answer':
+        if (payload.containsKey('has_video')) {
+          _remoteVideoFlags[from] = payload['has_video'] as bool? ?? false;
+        }
         final sdp = payload['sdp'] as String?;
         final pc = _peerConnections[from];
         if (sdp != null && pc != null) {
           await pc.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
+          _remoteDescriptionSet[from] = true;
+          await _flushPendingIceCandidates(from, pc);
         }
+        notifyListeners();
         break;
 
       case 'ice':
-        final pc = _peerConnections[from];
         final cand = payload['candidate'] as String?;
         final sdpMid = payload['sdpMid'] as String?;
         final sdpMLineIndex = (payload['sdpMLineIndex'] as num?)?.toInt();
-        if (pc != null && cand != null) {
-          await pc.addCandidate(RTCIceCandidate(cand, sdpMid, sdpMLineIndex));
+        if (cand == null) return;
+        final candidate = RTCIceCandidate(cand, sdpMid, sdpMLineIndex);
+        final pc = _peerConnections[from];
+        if (pc == null || _remoteDescriptionSet[from] != true) {
+          _pendingIceCandidates.putIfAbsent(from, () => []).add(candidate);
+        } else {
+          await pc.addCandidate(candidate);
         }
         break;
 
@@ -517,7 +600,6 @@ class CallService extends ChangeNotifier {
       case 'leave':
         await _removePeer(from);
         if (_participantsInRoom.length <= 1 && _activeCall != null) {
-          // Last peer left in a 1-1 call
           if (_peerConnections.isEmpty) {
             await endCall();
           }
@@ -527,6 +609,30 @@ class CallService extends ChangeNotifier {
     }
   }
 
+  Future<void> _flushPendingIceCandidates(
+    String peerId,
+    RTCPeerConnection pc,
+  ) async {
+    final queued = _pendingIceCandidates.remove(peerId);
+    if (queued == null || queued.isEmpty) return;
+    for (final c in queued) {
+      try {
+        await pc.addCandidate(c);
+      } catch (_) {}
+    }
+  }
+
+  Future<RTCVideoRenderer> _getOrCreateRenderer(String peerId) {
+    final existing = _remoteRenderers[peerId];
+    if (existing != null) return Future.value(existing);
+    return _rendererInitFutures.putIfAbsent(peerId, () async {
+      final r = RTCVideoRenderer();
+      await r.initialize();
+      _remoteRenderers[peerId] = r;
+      return r;
+    });
+  }
+
   Future<RTCPeerConnection> _ensurePeerConnection(String peerId) async {
     final existing = _peerConnections[peerId];
     if (existing != null) return existing;
@@ -534,6 +640,7 @@ class CallService extends ChangeNotifier {
     final pc = await createPeerConnection({
       'iceServers': AppConfig.iceServers,
       'sdpSemantics': 'unified-plan',
+      'iceCandidatePoolSize': 10,
     });
 
     final stream = _localStream;
@@ -558,16 +665,36 @@ class CallService extends ChangeNotifier {
       ));
     };
 
-    pc.onTrack = (RTCTrackEvent event) async {
-      if (event.streams.isEmpty) return;
-      final remoteStream = event.streams.first;
-      _remoteStreams[peerId] = remoteStream;
-      var renderer = _remoteRenderers[peerId];
-      if (renderer == null) {
-        renderer = RTCVideoRenderer();
-        await renderer.initialize();
-        _remoteRenderers[peerId] = renderer;
+    pc.onIceConnectionState = (RTCIceConnectionState state) {
+      if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
+          state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+        _callStatusNote = null;
+        unawaited(_configureAudioRouting());
+        notifyListeners();
+      } else if (state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+        _callStatusNote =
+            'Ağ bağlantısı kurulamadı. Farklı ağlar (4G/Wi-Fi) için Sunucu Ayarları\'ndan ücretsiz TURN sunucusu ekleyin.';
+        notifyListeners();
       }
+    };
+
+    pc.onTrack = (RTCTrackEvent event) async {
+      MediaStream remoteStream;
+      if (event.streams.isNotEmpty) {
+        remoteStream = event.streams.first;
+      } else {
+        remoteStream = _remoteStreams[peerId] ??
+            await createLocalMediaStream('remote_$peerId');
+        await remoteStream.addTrack(event.track);
+      }
+
+      event.track.enabled = true;
+      if (event.track.kind == 'video') {
+        _remoteVideoFlags.putIfAbsent(peerId, () => true);
+      }
+
+      _remoteStreams[peerId] = remoteStream;
+      final renderer = await _getOrCreateRenderer(peerId);
       renderer.srcObject = remoteStream;
       notifyListeners();
     };
@@ -580,7 +707,10 @@ class CallService extends ChangeNotifier {
     final myId = _myId;
     if (myId == null) return;
     final pc = await _ensurePeerConnection(peerId);
-    final offer = await pc.createOffer();
+    final offer = await pc.createOffer({
+      'offerToReceiveAudio': true,
+      'offerToReceiveVideo': true,
+    });
     await pc.setLocalDescription(offer);
     await _roomChannel?.sendBroadcastMessage(
       event: 'signal',
@@ -589,6 +719,7 @@ class CallService extends ChangeNotifier {
         'from': myId,
         'to': peerId,
         'sdp': offer.sdp,
+        'has_video': _isCameraOn,
       },
     );
   }
@@ -596,6 +727,9 @@ class CallService extends ChangeNotifier {
   Future<void> _removePeer(String peerId) async {
     _participantsInRoom.remove(peerId);
     _remoteVideoFlags.remove(peerId);
+    _remoteDescriptionSet.remove(peerId);
+    _pendingIceCandidates.remove(peerId);
+    _rendererInitFutures.remove(peerId);
     final pc = _peerConnections.remove(peerId);
     await pc?.close();
     final stream = _remoteStreams.remove(peerId);
@@ -630,21 +764,26 @@ class CallService extends ChangeNotifier {
         t.enabled = _isCameraOn;
       }
     } else if (!_isCameraOn) {
-      // Upgrade an audio call to video dynamically
       final ok = await _ensurePermissions(needVideo: true);
       if (!ok) return;
       final vidStream = await navigator.mediaDevices.getUserMedia({
         'audio': false,
-        'video': {'facingMode': 'user'},
+        'video': {
+          'facingMode': 'user',
+          'width': {'ideal': 640},
+          'height': {'ideal': 480},
+        },
       });
       final newTrack = vidStream.getVideoTracks().first;
       await _localStream?.addTrack(newTrack);
       localRenderer.srcObject = _localStream;
-      for (final pc in _peerConnections.values) {
-        await pc.addTrack(newTrack, _localStream!);
-      }
       _isCameraOn = true;
       _isVideoCall = true;
+      for (final entry in _peerConnections.entries) {
+        await entry.value.addTrack(newTrack, _localStream!);
+        // Renegotiate so remote peer receives newly added video track
+        await _initiateOfferToPeer(entry.key);
+      }
     }
 
     await _roomChannel?.sendBroadcastMessage(
@@ -667,7 +806,7 @@ class CallService extends ChangeNotifier {
 
   Future<void> toggleSpeaker() async {
     _isSpeakerOn = !_isSpeakerOn;
-    await Helper.setSpeakerphoneOn(_isSpeakerOn);
+    await _configureAudioRouting();
     notifyListeners();
   }
 
@@ -685,13 +824,19 @@ class CallService extends ChangeNotifier {
   Future<void> _teardownMediaAndRoom() async {
     _durationTimer?.cancel();
     _durationTimer = null;
+    _joinRetryTimer?.cancel();
+    _joinRetryTimer = null;
     _connectedAt = null;
+    _mediaInitFuture = null;
     _callDuration = Duration.zero;
     _phase = CallPhase.idle;
     _activeCall = null;
     _callStatusNote = null;
     _participantsInRoom.clear();
     _remoteVideoFlags.clear();
+    _remoteDescriptionSet.clear();
+    _pendingIceCandidates.clear();
+    _rendererInitFutures.clear();
 
     await _roomChannel?.unsubscribe();
     _roomChannel = null;
