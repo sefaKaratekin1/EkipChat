@@ -53,7 +53,7 @@ class ProfanityFilterService {
       '1': 'i',
       '!': 'i',
       '3': 'e',
-      '$': 's',
+      r'$': 's',
       '5': 's',
     };
     final buf = StringBuffer();
