@@ -294,6 +294,7 @@ class ConversationItem {
   final String? title;
   final String description;
   final String avatarColor;
+  final bool profanityFilterEnabled;
   final int currentEpoch;
   final String? createdBy;
   final DateTime createdAt;
@@ -308,6 +309,7 @@ class ConversationItem {
     required this.title,
     required this.description,
     required this.avatarColor,
+    this.profanityFilterEnabled = false,
     required this.currentEpoch,
     required this.createdBy,
     required this.createdAt,
@@ -373,6 +375,7 @@ class ConversationItem {
     String? title,
     String? description,
     String? avatarColor,
+    bool? profanityFilterEnabled,
     int? currentEpoch,
     DateTime? updatedAt,
     List<ConversationMember>? members,
@@ -385,6 +388,8 @@ class ConversationItem {
       title: title ?? this.title,
       description: description ?? this.description,
       avatarColor: avatarColor ?? this.avatarColor,
+      profanityFilterEnabled:
+          profanityFilterEnabled ?? this.profanityFilterEnabled,
       currentEpoch: currentEpoch ?? this.currentEpoch,
       createdBy: createdBy,
       createdAt: createdAt,
@@ -431,6 +436,72 @@ class CallLogItem {
       endedAt: map['ended_at'] != null
           ? DateTime.tryParse(map['ended_at'] as String)
           : null,
+    );
+  }
+}
+
+class GroupModerationState {
+  final String conversationId;
+  final String userId;
+  final int violationCount;
+  final DateTime? mutedUntil;
+  final DateTime? bannedUntil;
+
+  const GroupModerationState({
+    required this.conversationId,
+    required this.userId,
+    required this.violationCount,
+    this.mutedUntil,
+    this.bannedUntil,
+  });
+
+  factory GroupModerationState.fromMap(Map<String, dynamic> map) {
+    return GroupModerationState(
+      conversationId: map['conversation_id'] as String,
+      userId: map['user_id'] as String,
+      violationCount: (map['violation_count'] as num?)?.toInt() ?? 0,
+      mutedUntil: map['muted_until'] != null
+          ? DateTime.tryParse(map['muted_until'] as String)
+          : null,
+      bannedUntil: map['banned_until'] != null
+          ? DateTime.tryParse(map['banned_until'] as String)
+          : null,
+    );
+  }
+
+  bool get isMuted => mutedUntil != null && mutedUntil!.isAfter(DateTime.now());
+  bool get isBanned =>
+      bannedUntil != null && bannedUntil!.isAfter(DateTime.now());
+  bool get isRestricted => isMuted || isBanned;
+
+  Duration get remainingMute =>
+      isMuted ? mutedUntil!.difference(DateTime.now()) : Duration.zero;
+  Duration get remainingBan =>
+      isBanned ? bannedUntil!.difference(DateTime.now()) : Duration.zero;
+}
+
+class ModerationPenaltyResult {
+  final int violationCount;
+  final String action; // warn, mute, ban, admin_filtered, none
+  final int durationMinutes;
+  final String maskedText;
+
+  const ModerationPenaltyResult({
+    required this.violationCount,
+    required this.action,
+    required this.durationMinutes,
+    required this.maskedText,
+  });
+
+  factory ModerationPenaltyResult.fromRpc(
+    Map<String, dynamic> map,
+    String maskedText,
+  ) {
+    return ModerationPenaltyResult(
+      violationCount: (map['violation_count'] as num?)?.toInt() ?? 0,
+      action: map['action'] as String? ?? 'warn',
+      durationMinutes: (map['duration_minutes'] as num?)?.toInt() ?? 0,
+      maskedText: maskedText,
     );
   }
 }

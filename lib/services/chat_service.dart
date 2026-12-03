@@ -8,6 +8,7 @@ import '../models/models.dart';
 import 'auth_service.dart';
 import 'crypto_service.dart';
 import 'notification_service.dart';
+import 'profanity_filter_service.dart';
 import 'secure_key_store.dart';
 
 class ChatService extends ChangeNotifier {
@@ -24,6 +25,7 @@ class ChatService extends ChangeNotifier {
   final Map<String, Uint8List> _mediaMemoryCache = {};
   final Map<String, Set<String>> _typingUsersByConv = {};
   final Map<String, RealtimeChannel> _typingChannels = {};
+  final Map<String, Map<String, GroupModerationState>> _moderationByConv = {};
 
   RealtimeChannel? _dbRealtimeChannel;
   String? _activeConversationId;
@@ -38,6 +40,12 @@ class ChatService extends ChangeNotifier {
 
   Set<String> typingUsersFor(String conversationId) =>
       _typingUsersByConv[conversationId] ?? const {};
+
+  GroupModerationState? moderationFor(String conversationId, [String? userId]) {
+    final uid = userId ?? _myId;
+    if (uid == null) return null;
+    return _moderationByConv[conversationId]?[uid];
+  }
 
   String? get _myId => authService.currentProfile?.id;
   PrivateKeyBundle? get _myBundle => authService.identityBundle;
@@ -85,6 +93,18 @@ class ChatService extends ChangeNotifier {
         schema: 'public',
         table: 'conversations',
         callback: (_) => refreshConversations(),
+      )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'group_moderation_states',
+        callback: (payload) {
+          final cid = (payload.newRecord['conversation_id'] ??
+              payload.oldRecord['conversation_id']) as String?;
+          if (cid != null) {
+            unawaited(loadModerationStates(cid));
+          }
+        },
       )
       ..onPostgresChanges(
         event: PostgresChangeEvent.insert,
@@ -225,6 +245,8 @@ class ChatService extends ChangeNotifier {
           title: c['title'] as String?,
           description: c['description'] as String? ?? '',
           avatarColor: c['avatar_color'] as String? ?? '#007AFF',
+          profanityFilterEnabled:
+              c['profanity_filter_enabled'] as bool? ?? false,
           currentEpoch: (c['current_epoch'] as num?)?.toInt() ?? 1,
           createdBy: c['created_by'] as String?,
           createdAt: DateTime.tryParse(c['created_at'] as String? ?? '') ??
@@ -457,6 +479,8 @@ class ChatService extends ChangeNotifier {
       members = memberRows.map((m) => ConversationMember.fromMap(m)).toList();
     }
 
+    await loadModerationStates(conversationId);
+
     final rows = await _client
         .from('messages')
         .select()
@@ -505,8 +529,35 @@ class ChatService extends ChangeNotifier {
         epochKey: epochKey,
         senderSignPubB64: senderSignPub,
       );
+      var payload = res.payload;
+      final conv = _conversations.cast<ConversationItem?>().firstWhere(
+            (c) => c?.id == raw.conversationId,
+            orElse: () => null,
+          );
+      if (conv?.isGroup == true &&
+          conv?.profanityFilterEnabled == true &&
+          raw.messageType != 'system' &&
+          raw.messageType != 'call' &&
+          payload.text.isNotEmpty) {
+        final filtered = ProfanityFilterService.filterText(payload.text);
+        if (filtered.containsProfanity) {
+          payload = DecryptedPayload(
+            text: filtered.cleanedText,
+            storagePath: payload.storagePath,
+            fileKeyB64: payload.fileKeyB64,
+            fileNonceB64: payload.fileNonceB64,
+            fileName: payload.fileName,
+            mimeType: payload.mimeType,
+            fileSize: payload.fileSize,
+            durationMs: payload.durationMs,
+            callIsVideo: payload.callIsVideo,
+            callStatus: payload.callStatus,
+            callDurationSec: payload.callDurationSec,
+          );
+        }
+      }
       return raw.copyWith(
-        payload: res.payload,
+        payload: payload,
         signatureVerified: res.signatureVerified,
         decryptionFailed: false,
       );
@@ -532,7 +583,60 @@ class ChatService extends ChangeNotifier {
     }
   }
 
-  Future<void> sendMessage({
+  Future<void> loadModerationStates(String conversationId) async {
+    try {
+      final rows = await _client
+          .from('group_moderation_states')
+          .select()
+          .eq('conversation_id', conversationId);
+      final map = <String, GroupModerationState>{};
+      for (final r in rows) {
+        final state = GroupModerationState.fromMap(r);
+        map[state.userId] = state;
+      }
+      _moderationByConv[conversationId] = map;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> setGroupProfanityFilter(
+    String conversationId,
+    bool enabled,
+  ) async {
+    await _client.rpc<bool>(
+      'set_group_profanity_filter',
+      params: {'p_conv_id': conversationId, 'p_enabled': enabled},
+    );
+    await sendMessage(
+      conversationId: conversationId,
+      messageType: 'system',
+      text: enabled
+          ? 'Grup yöneticisi küfür filtresini açtı. Küfürler ### ile gizlenecek ve ihlallerde artan susturma/ban uygulanacak.'
+          : 'Grup yöneticisi küfür filtresini kapattı.',
+    );
+    await refreshConversations();
+  }
+
+  Future<void> clearMemberModeration(
+    String conversationId,
+    UserProfile member,
+  ) async {
+    await _client.rpc<void>(
+      'clear_member_moderation',
+      params: {
+        'p_conv_id': conversationId,
+        'p_target_user_id': member.id,
+      },
+    );
+    await loadModerationStates(conversationId);
+    await sendMessage(
+      conversationId: conversationId,
+      messageType: 'system',
+      text: 'Grup yöneticisi ${member.displayName} üzerindeki susturma/ban cezasını kaldırdı.',
+    );
+  }
+
+  Future<ModerationPenaltyResult?> sendMessage({
     required String conversationId,
     required String text,
     String messageType = 'text',
@@ -541,14 +645,16 @@ class ChatService extends ChangeNotifier {
   }) async {
     final myId = _myId;
     final myBundle = _myBundle;
-    if (myId == null || myBundle == null) return;
+    if (myId == null || myBundle == null) return null;
 
     final convRow = await _client
         .from('conversations')
-        .select('current_epoch')
+        .select('current_epoch, is_group, profanity_filter_enabled')
         .eq('id', conversationId)
         .single();
     final currentEpoch = (convRow['current_epoch'] as num).toInt();
+    final isGroup = convRow['is_group'] as bool? ?? false;
+    final filterOn = convRow['profanity_filter_enabled'] as bool? ?? false;
 
     var epochKey = await getEpochKey(conversationId, currentEpoch);
     if (epochKey == null) {
@@ -572,7 +678,32 @@ class ChatService extends ChangeNotifier {
       throw StateError('Konuşma şifreleme anahtarı bulunamadı.');
     }
 
-    final payload = customPayload ?? DecryptedPayload(text: text);
+    var payload = customPayload ?? DecryptedPayload(text: text);
+    var hasProfanity = false;
+    if (isGroup &&
+        filterOn &&
+        messageType != 'system' &&
+        messageType != 'call' &&
+        payload.text.isNotEmpty) {
+      final check = ProfanityFilterService.filterText(payload.text);
+      if (check.containsProfanity) {
+        hasProfanity = true;
+        payload = DecryptedPayload(
+          text: check.cleanedText,
+          storagePath: payload.storagePath,
+          fileKeyB64: payload.fileKeyB64,
+          fileNonceB64: payload.fileNonceB64,
+          fileName: payload.fileName,
+          mimeType: payload.mimeType,
+          fileSize: payload.fileSize,
+          durationMs: payload.durationMs,
+          callIsVideo: payload.callIsVideo,
+          callStatus: payload.callStatus,
+          callDurationSec: payload.callDurationSec,
+        );
+      }
+    }
+
     final sealed = await CryptoService.encryptAndSignMessage(
       payload: payload,
       epochKey: epochKey,
@@ -604,6 +735,23 @@ class ChatService extends ChangeNotifier {
     );
     _upsertLocalMessage(msg);
     await markConversationRead(conversationId);
+
+    if (hasProfanity) {
+      try {
+        final res = await _client.rpc<dynamic>(
+          'record_profanity_violation',
+          params: {'p_conv_id': conversationId},
+        );
+        await loadModerationStates(conversationId);
+        if (res is Map) {
+          return ModerationPenaltyResult.fromRpc(
+            Map<String, dynamic>.from(res),
+            payload.text,
+          );
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   /// Encrypts binary media locally and uploads ciphertext to private Supabase Storage.
@@ -673,19 +821,35 @@ class ChatService extends ChangeNotifier {
     return clearBytes;
   }
 
-  Future<void> editMessage({
+  Future<ModerationPenaltyResult?> editMessage({
     required ChatMessage original,
     required String newText,
   }) async {
     final myId = _myId;
     final myBundle = _myBundle;
-    if (myId == null || myBundle == null || original.senderId != myId) return;
+    if (myId == null || myBundle == null || original.senderId != myId) {
+      return null;
+    }
 
     final epochKey = await getEpochKey(original.conversationId, original.epoch);
-    if (epochKey == null) return;
+    if (epochKey == null) return null;
+
+    var finalText = newText;
+    var hasProfanity = false;
+    final conv = _conversations.cast<ConversationItem?>().firstWhere(
+          (c) => c?.id == original.conversationId,
+          orElse: () => null,
+        );
+    if (conv?.isGroup == true && conv?.profanityFilterEnabled == true) {
+      final check = ProfanityFilterService.filterText(newText);
+      if (check.containsProfanity) {
+        hasProfanity = true;
+        finalText = check.cleanedText;
+      }
+    }
 
     final updatedPayload = DecryptedPayload(
-      text: newText,
+      text: finalText,
       storagePath: original.payload?.storagePath,
       fileKeyB64: original.payload?.fileKeyB64,
       fileNonceB64: original.payload?.fileNonceB64,
@@ -722,6 +886,23 @@ class ChatService extends ChangeNotifier {
       signature: sealed.signature,
       signatureVerified: true,
     ));
+
+    if (hasProfanity) {
+      try {
+        final res = await _client.rpc<dynamic>(
+          'record_profanity_violation',
+          params: {'p_conv_id': original.conversationId},
+        );
+        await loadModerationStates(original.conversationId);
+        if (res is Map) {
+          return ModerationPenaltyResult.fromRpc(
+            Map<String, dynamic>.from(res),
+            finalText,
+          );
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   Future<void> deleteMessage(ChatMessage original) async {

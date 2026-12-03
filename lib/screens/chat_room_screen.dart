@@ -49,6 +49,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   Timer? _recordingTimer;
   Duration _recordingDuration = Duration.zero;
   Timer? _typingDebounce;
+  Timer? _restrictionTickTimer;
   bool _sentTypingTrue = false;
 
   ChatMessage? _replyingTo;
@@ -61,6 +62,12 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     widget.callService.addListener(_onChatUpdated);
     widget.chatService.setActiveConversation(widget.conversationId);
     _loadInitialMessages();
+    _restrictionTickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final mod = widget.chatService.moderationFor(widget.conversationId);
+      if (mounted && mod != null && (mod.mutedUntil != null || mod.bannedUntil != null)) {
+        setState(() {});
+      }
+    });
   }
 
   @override
@@ -73,6 +80,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     }
     _typingDebounce?.cancel();
     _recordingTimer?.cancel();
+    _restrictionTickTimer?.cancel();
     _audioRecorder.dispose();
     widget.chatService.setActiveConversation(null);
     widget.chatService.removeListener(_onChatUpdated);
@@ -156,19 +164,24 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     await HapticFeedback.lightImpact();
 
     try {
+      ModerationPenaltyResult? penalty;
       if (_editingMessage != null) {
         final target = _editingMessage!;
         _editingMessage = null;
-        await widget.chatService.editMessage(original: target, newText: text);
+        penalty =
+            await widget.chatService.editMessage(original: target, newText: text);
       } else {
         final replyId = _replyingTo?.id;
         _replyingTo = null;
-        await widget.chatService.sendMessage(
+        penalty = await widget.chatService.sendMessage(
           conversationId: widget.conversationId,
           text: text,
           replyToId: replyId,
         );
         _scrollToBottom();
+      }
+      if (mounted && penalty != null && penalty.action != 'none') {
+        _showPenaltyDialog(penalty);
       }
     } catch (e) {
       if (mounted) {
@@ -440,6 +453,63 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     );
   }
 
+  String _formatRemaining(Duration d) {
+    if (d <= Duration.zero) return '0sn';
+    final hours = d.inHours;
+    final mins = d.inMinutes % 60;
+    final secs = d.inSeconds % 60;
+    if (hours > 0) return '${hours}sa ${mins}dk ${secs}sn';
+    if (mins > 0) return '${mins}dk ${secs}sn';
+    return '${secs}sn';
+  }
+
+  void _showPenaltyDialog(ModerationPenaltyResult res) {
+    String title;
+    String body;
+    final durationStr = res.durationMinutes >= 60
+        ? '${res.durationMinutes ~/ 60} saat'
+        : '${res.durationMinutes} dakika';
+
+    switch (res.action) {
+      case 'mute':
+        title = 'Susturuldunuz';
+        body =
+            'Mesajınızdaki küfür ### ile sansürlendi. Tekrarlanan ihlal (#${res.violationCount}) nedeniyle $durationStr susturma uygulandı.';
+        break;
+      case 'ban':
+        title = 'Geçici Ban Aldınız';
+        body =
+            'Mesajınızdaki küfür ### ile sansürlendi. Tekrarlanan ihlaller (#${res.violationCount}) nedeniyle gruptan $durationStr geçici ban aldınız.';
+        break;
+      case 'admin_filtered':
+        title = 'Küfür Sansürlendi';
+        body = 'Grup küfür filtresi aktif olduğu için mesajınız ### ile gizlendi.';
+        break;
+      default:
+        title = 'Küfür Uyarısı (1. İhlal)';
+        body =
+            'Mesajınızdaki küfür ### ile sansürlendi. Tekrar etmeniz halinde 1 saatten başlayarak artan susturma ve ban uygulanacaktır.';
+    }
+
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(title),
+        content: Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(body),
+        ),
+        actions: [
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(AppStrings.of(ctx).ok),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showError(String msg) {
     final s = AppStrings.of(context);
     showCupertinoDialog<void>(
@@ -484,6 +554,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
 
     final msgById = {for (final m in messages) m.id: m};
     final hasText = _inputController.text.trim().isNotEmpty;
+    final myMod = widget.chatService.moderationFor(widget.conversationId);
+    final isBanned = myMod?.isBanned ?? false;
+    final isMuted = myMod?.isMuted ?? false;
 
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
@@ -552,25 +625,29 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
             CupertinoButton(
               padding: const EdgeInsets.symmetric(horizontal: 6),
               minimumSize: const Size(36, 36),
-              onPressed: () {
-                HapticFeedback.lightImpact();
-                widget.callService.startCall(
-                  conversationId: widget.conversationId,
-                  isVideo: false,
-                );
-              },
+              onPressed: isBanned
+                  ? null
+                  : () {
+                      HapticFeedback.lightImpact();
+                      widget.callService.startCall(
+                        conversationId: widget.conversationId,
+                        isVideo: false,
+                      );
+                    },
               child: const Icon(CupertinoIcons.phone, size: 22),
             ),
             CupertinoButton(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               minimumSize: const Size(36, 36),
-              onPressed: () {
-                HapticFeedback.lightImpact();
-                widget.callService.startCall(
-                  conversationId: widget.conversationId,
-                  isVideo: true,
-                );
-              },
+              onPressed: isBanned
+                  ? null
+                  : () {
+                      HapticFeedback.lightImpact();
+                      widget.callService.startCall(
+                        conversationId: widget.conversationId,
+                        isVideo: true,
+                      );
+                    },
               child: const Icon(CupertinoIcons.video_camera, size: 26),
             ),
           ],
@@ -662,9 +739,65 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                 ),
               ),
             Expanded(
-              child: _loadingMessages
-                  ? const Center(child: CupertinoActivityIndicator())
-                  : ListView.builder(
+              child: isBanned
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 28),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              CupertinoIcons.hand_raised_fill,
+                              size: 56,
+                              color: CupertinoColors.systemRed,
+                            ),
+                            const SizedBox(height: 14),
+                            const Text(
+                              'Geçici Olarak Banlandınız',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Grup küfür filtresini ${myMod?.violationCount ?? 0} kez ihlal ettiğiniz için bu gruba erişiminiz geçici olarak kısıtlandı.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 15,
+                                color: CupertinoColors.secondaryLabel
+                                    .resolveFrom(context),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: CupertinoColors.systemRed
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Text(
+                                'Kalan süre: ${_formatRemaining(myMod?.remainingBan ?? Duration.zero)}',
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                  color: CupertinoColors.systemRed,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : (_loadingMessages
+                      ? const Center(child: CupertinoActivityIndicator())
+                      : ListView.builder(
                       controller: _scrollController,
                       padding: const EdgeInsets.symmetric(vertical: 10),
                       itemCount: messages.length + 1,
@@ -722,7 +855,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                           onLongPress: () => _onMessageLongPress(msg),
                         );
                       },
-                    ),
+                    )),
             ),
             if (_replyingTo != null || _editingMessage != null)
               Container(
@@ -795,18 +928,49 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                   ],
                 ),
               ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              decoration: BoxDecoration(
-                color: CupertinoColors.systemBackground.resolveFrom(context),
-                border: Border(
-                  top: BorderSide(
-                    color: CupertinoColors.separator.resolveFrom(context),
-                    width: 0.5,
+            if (!isBanned)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                decoration: BoxDecoration(
+                  color: CupertinoColors.systemBackground.resolveFrom(context),
+                  border: Border(
+                    top: BorderSide(
+                      color: CupertinoColors.separator.resolveFrom(context),
+                      width: 0.5,
+                    ),
                   ),
                 ),
-              ),
-              child: _isRecording
+                child: isMuted
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              CupertinoIcons.speaker_slash_fill,
+                              color: CupertinoColors.systemOrange,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                'Susturuldunuz · Kalan süre: ${_formatRemaining(myMod?.remainingMute ?? Duration.zero)}',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                  color: CupertinoColors.systemOrange,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : (_isRecording
                   ? Row(
                       children: [
                         CupertinoButton(
@@ -908,8 +1072,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                             ),
                           ),
                       ],
-                    ),
-            ),
+                    )),
+              ),
           ],
         ),
       ),

@@ -29,10 +29,13 @@ class ChatInfoScreen extends StatefulWidget {
 }
 
 class _ChatInfoScreenState extends State<ChatInfoScreen> {
+  bool _togglingFilter = false;
+
   @override
   void initState() {
     super.initState();
     widget.chatService.addListener(_onUpdate);
+    widget.chatService.loadModerationStates(widget.conversationId);
   }
 
   @override
@@ -286,6 +289,8 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
 
     final s = AppStrings.of(context);
     final amIAdmin = conv.amIAdmin(myId);
+    final modState =
+        widget.chatService.moderationFor(conv.id, member.userId);
 
     showCupertinoModalPopup<void>(
       context: context,
@@ -300,6 +305,20 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
             },
             child: Text(s.safetyNumbers),
           ),
+          if (conv.isGroup &&
+              amIAdmin &&
+              modState != null &&
+              (modState.isRestricted || modState.violationCount > 0))
+            CupertinoActionSheetAction(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                await widget.chatService.clearMemberModeration(
+                  conv.id,
+                  profile,
+                );
+              },
+              child: const Text('Susturmayı / Banı Kaldır'),
+            ),
           if (conv.isGroup && amIAdmin && !member.isAdmin)
             CupertinoActionSheetAction(
               onPressed: () async {
@@ -535,6 +554,47 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               ),
             if (conv.isGroup) ...[
               CupertinoListSection.insetGrouped(
+                header: const Text('MODERASYON VE KÜFÜR FİLTRESİ'),
+                footer: Text(
+                  amIAdmin
+                      ? 'Açık olduğunda gruptaki küfürler ### ile gizlenir; tekrarlayan ihlallerde 1 saatten başlayarak artan susturma ve ban uygulanır.'
+                      : 'Küfür filtresi yalnızca grup yöneticisi tarafından açılıp kapatılabilir.',
+                ),
+                children: [
+                  CupertinoListTile(
+                    leading: const Icon(
+                      CupertinoIcons.shield_lefthalf_fill,
+                      color: CupertinoColors.systemIndigo,
+                    ),
+                    title: const Text('Küfür Filtresi'),
+                    trailing: amIAdmin
+                        ? (_togglingFilter
+                            ? const CupertinoActivityIndicator()
+                            : CupertinoSwitch(
+                                value: conv.profanityFilterEnabled,
+                                onChanged: (val) async {
+                                  setState(() => _togglingFilter = true);
+                                  try {
+                                    await widget.chatService
+                                        .setGroupProfanityFilter(conv.id, val);
+                                  } finally {
+                                    if (mounted) {
+                                      setState(() => _togglingFilter = false);
+                                    }
+                                  }
+                                },
+                              ))
+                        : Text(
+                            conv.profanityFilterEnabled ? 'Açık' : 'Kapalı',
+                            style: TextStyle(
+                              color: CupertinoColors.secondaryLabel
+                                  .resolveFrom(context),
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+              CupertinoListSection.insetGrouped(
                 header: Text('${conv.members.length} ${s.membersCount.toUpperCase()}'),
                 children: [
                   if (amIAdmin)
@@ -556,6 +616,8 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     final p = m.profile;
                     if (p == null) return const SizedBox.shrink();
                     final isMe = m.userId == myId;
+                    final mod =
+                        widget.chatService.moderationFor(conv.id, m.userId);
                     return CupertinoListTile(
                       leading: HigAvatar(
                         initials: p.initials,
@@ -568,6 +630,31 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (mod != null && mod.isRestricted)
+                            Container(
+                              margin: const EdgeInsets.only(right: 6),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: (mod.isBanned
+                                        ? CupertinoColors.systemRed
+                                        : CupertinoColors.systemOrange)
+                                    .withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                mod.isBanned ? 'Banlı' : 'Susturuldu',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: mod.isBanned
+                                      ? CupertinoColors.systemRed
+                                      : CupertinoColors.systemOrange,
+                                ),
+                              ),
+                            ),
                           if (m.isAdmin)
                             Container(
                               padding: const EdgeInsets.symmetric(
