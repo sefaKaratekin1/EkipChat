@@ -8,8 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 class AppConfig {
   AppConfig._();
 
-  static const String appVersion = '1.0.5';
-  static const int appBuildNumber = 5;
+  static const String appVersion = '1.0.6';
+  static const int appBuildNumber = 6;
 
   static const String _envSupabaseUrl = String.fromEnvironment('SUPABASE_URL');
   static const String _envSupabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
@@ -36,6 +36,19 @@ class AppConfig {
   static bool get isConfigured =>
       supabaseUrl.trim().isNotEmpty && supabaseAnonKey.trim().isNotEmpty;
 
+  /// Validates that [rawUrl] uses HTTPS, has a non-empty host, and carries no userinfo.
+  static bool isValidHttpsUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty || RegExp(r'[\s\x00-\x1F\x7F]').hasMatch(trimmed)) {
+      return false;
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null) return false;
+    return uri.scheme == 'https' &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty;
+  }
+
   /// Returns true if [key] is a Supabase admin/secret key (`service_role` or `sb_secret_`),
   /// which must NEVER be embedded in or entered into a client app.
   static bool isForbiddenSecretKey(String key) {
@@ -58,10 +71,13 @@ class AppConfig {
   static Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     if (_envSupabaseUrl.isEmpty) {
-      supabaseUrl = prefs.getString(_prefSupabaseUrl) ?? '';
+      final storedUrl = prefs.getString(_prefSupabaseUrl) ?? '';
+      supabaseUrl = isValidHttpsUrl(storedUrl) ? storedUrl.trim() : '';
     }
     if (_envSupabaseAnonKey.isEmpty) {
-      supabaseAnonKey = prefs.getString(_prefSupabaseAnonKey) ?? '';
+      final storedKey = prefs.getString(_prefSupabaseAnonKey) ?? '';
+      supabaseAnonKey =
+          isForbiddenSecretKey(storedKey) ? '' : storedKey.trim();
     }
     if (_envTurnUrl.isEmpty) {
       turnUrl = prefs.getString(_prefTurnUrl) ?? '';
@@ -81,9 +97,17 @@ class AppConfig {
     String turnUser = '',
     String turnPass = '',
   }) async {
+    final cleanUrl = url.trim();
+    final cleanKey = anonKey.trim();
+    if (!isValidHttpsUrl(cleanUrl)) {
+      throw ArgumentError('Supabase URL must use a valid https:// host.');
+    }
+    if (isForbiddenSecretKey(cleanKey)) {
+      throw ArgumentError('Admin/secret Supabase keys cannot be stored on client.');
+    }
     final prefs = await SharedPreferences.getInstance();
-    supabaseUrl = url.trim();
-    supabaseAnonKey = anonKey.trim();
+    supabaseUrl = cleanUrl;
+    supabaseAnonKey = cleanKey;
     turnUrl = turnServerUrl.trim();
     turnUsername = turnUser.trim();
     turnCredential = turnPass.trim();

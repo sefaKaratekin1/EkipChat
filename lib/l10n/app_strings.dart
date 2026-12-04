@@ -123,6 +123,8 @@ class AppStrings {
       isTr ? 'Şifreleniyor ve yükleniyor...' : 'Encrypting & uploading...';
   String get signatureVerified =>
       isTr ? 'İmza doğrulandı' : 'Signature verified';
+  String get signatureUnverified =>
+      isTr ? 'İmza doğrulanamadı' : 'Unverified signature';
   String get decryptionError =>
       isTr ? 'Mesaj çözülemedi (anahtar bekleniyor)' : 'Unable to decrypt (awaiting key)';
 

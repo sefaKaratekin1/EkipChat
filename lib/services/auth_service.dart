@@ -36,6 +36,10 @@ class AuthService extends ChangeNotifier {
   String? get statusMessage => _statusMessage;
 
   static final RegExp usernameRegex = RegExp(r'^[a-z0-9_.]{3,24}$');
+  static const int maxAvatarBytes = 5 * 1024 * 1024;
+  static const String publicProfileColumns =
+      'id, username, display_name, bio, avatar_color, avatar_url, '
+      'identity_dh_pub, identity_sign_pub, last_seen_at, created_at';
 
   String _pickRandomAvatarColor() {
     const list = HigTheme.avatarPaletteHex;
@@ -58,7 +62,7 @@ class AuthService extends ChangeNotifier {
     try {
       final profileRow = await _client
           .from('profiles')
-          .select()
+          .select(publicProfileColumns)
           .eq('id', user.id)
           .maybeSingle();
       if (profileRow == null) {
@@ -175,7 +179,7 @@ class AuthService extends ChangeNotifier {
 
       final insertedProfile = await _client
           .from('profiles')
-          .select()
+          .select(publicProfileColumns)
           .eq('id', user.id)
           .single();
       _currentProfile = UserProfile.fromMap(insertedProfile);
@@ -236,7 +240,7 @@ class AuthService extends ChangeNotifier {
 
       final profileRow = await _client
           .from('profiles')
-          .select()
+          .select(publicProfileColumns)
           .eq('id', user.id)
           .single();
       final vaultRow = await _client
@@ -244,8 +248,14 @@ class AuthService extends ChangeNotifier {
           .select()
           .eq('user_id', user.id)
           .single();
+      final vaultSaltB64 = await _client.rpc<String?>('get_my_vault_salt');
+      if (vaultSaltB64 == null || vaultSaltB64.isEmpty) {
+        throw const AuthExceptionFriendly(
+          'Anahtar kasası tuzu bulunamadı.',
+        );
+      }
 
-      final vaultSalt = base64Decode(profileRow['vault_salt'] as String);
+      final vaultSalt = base64Decode(vaultSaltB64);
       final bundle = await CryptoService.decryptKeyVault(
         encryptedBundleB64: vaultRow['encrypted_bundle'] as String,
         nonceB64: vaultRow['nonce'] as String,
@@ -280,6 +290,11 @@ class AuthService extends ChangeNotifier {
     final profile = _currentProfile;
     if (profile == null) {
       throw const AuthExceptionFriendly('Oturum açık değil.');
+    }
+    if (imageBytes.isEmpty || imageBytes.length > maxAvatarBytes) {
+      throw const AuthExceptionFriendly(
+        'Profil fotoğrafı boş olamaz ve 5 MB sınırını aşamaz.',
+      );
     }
 
     final filePath =
@@ -369,18 +384,17 @@ class AuthService extends ChangeNotifier {
     }
 
     // Verify current password by decrypting vault
-    final profileRow = await _client
-        .from('profiles')
-        .select('vault_salt')
-        .eq('id', profile.id)
-        .single();
+    final vaultSaltB64 = await _client.rpc<String?>('get_my_vault_salt');
+    if (vaultSaltB64 == null || vaultSaltB64.isEmpty) {
+      throw const AuthExceptionFriendly('Anahtar kasası tuzu alınamadı.');
+    }
     final vaultRow = await _client
         .from('user_key_vaults')
         .select()
         .eq('user_id', profile.id)
         .single();
 
-    final oldSalt = base64Decode(profileRow['vault_salt'] as String);
+    final oldSalt = base64Decode(vaultSaltB64);
     try {
       await CryptoService.decryptKeyVault(
         encryptedBundleB64: vaultRow['encrypted_bundle'] as String,

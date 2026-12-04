@@ -90,7 +90,9 @@ class _SetupServerScreenState extends State<SetupServerScreen> {
   Future<void> _copyQuickConfig() async {
     final url = _urlController.text.trim();
     final key = _keyController.text.trim();
-    if (!url.startsWith('https://') || key.length < 20) {
+    if (!AppConfig.isValidHttpsUrl(url) ||
+        key.length < 20 ||
+        AppConfig.isForbiddenSecretKey(key)) {
       setState(() => _error = 'Önce geçerli URL ve Anahtar bilgilerini girin.');
       return;
     }
@@ -119,7 +121,7 @@ class _SetupServerScreenState extends State<SetupServerScreen> {
   Future<void> _save() async {
     final url = _urlController.text.trim();
     final key = _keyController.text.trim();
-    if (!url.startsWith('https://') || key.length < 20) {
+    if (!AppConfig.isValidHttpsUrl(url) || key.length < 20) {
       setState(() {
         _error = 'Geçerli bir Supabase URL (https://...) ve Anon/Publishable Key girin.';
       });

@@ -364,10 +364,10 @@ class CallService extends ChangeNotifier {
 
     try {
       if (call.participantIds.length <= 1) {
-        await _client.from('call_logs').update({
-          'status': 'declined',
-          'ended_at': DateTime.now().toUtc().toIso8601String(),
-        }).eq('id', call.id);
+        await _client.rpc<dynamic>(
+          'decline_call',
+          params: {'p_call_id': call.id},
+        );
       }
     } catch (_) {}
   }

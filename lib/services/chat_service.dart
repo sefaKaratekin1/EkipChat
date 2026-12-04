@@ -200,7 +200,7 @@ class ChatService extends ChangeNotifier {
 
       final memberRows = await _client
           .from('conversation_members')
-          .select('*, profiles(*)')
+          .select('*, profiles(${AuthService.publicProfileColumns})')
           .inFilter('conversation_id', convIds);
 
       final membersByConv = <String, List<ConversationMember>>{};
@@ -267,22 +267,31 @@ class ChatService extends ChangeNotifier {
     }
   }
 
+  /// Strips PostgREST filter-injection syntax (`,().*%\\`) from user search queries.
+  static String sanitizeSearchQuery(String query) {
+    return query
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^\p{L}\p{N}_. -]', unicode: true), '')
+        .trim();
+  }
+
   /// Searches users by username or display name (excluding current user).
   Future<List<UserProfile>> searchUsers(String query) async {
     final myId = _myId;
     if (myId == null) return [];
-    final q = query.trim().toLowerCase();
+    final q = sanitizeSearchQuery(query);
 
     final rows = q.isEmpty
         ? await _client
             .from('profiles')
-            .select()
+            .select(AuthService.publicProfileColumns)
             .neq('id', myId)
             .order('username')
             .limit(30)
         : await _client
             .from('profiles')
-            .select()
+            .select(AuthService.publicProfileColumns)
             .neq('id', myId)
             .or('username.ilike.%$q%,display_name.ilike.%$q%')
             .order('username')
@@ -474,7 +483,7 @@ class ChatService extends ChangeNotifier {
     if (members.isEmpty) {
       final memberRows = await _client
           .from('conversation_members')
-          .select('*, profiles(*)')
+          .select('*, profiles(${AuthService.publicProfileColumns})')
           .eq('conversation_id', conversationId);
       members = memberRows.map((m) => ConversationMember.fromMap(m)).toList();
     }
@@ -661,7 +670,7 @@ class ChatService extends ChangeNotifier {
       // Fallback: ensure key exists if DM was initiated by other side before key wrap
       final memberRows = await _client
           .from('conversation_members')
-          .select('*, profiles(*)')
+          .select('*, profiles(${AuthService.publicProfileColumns})')
           .eq('conversation_id', conversationId);
       final profiles = memberRows
           .map((m) => ConversationMember.fromMap(m).profile)
@@ -754,6 +763,8 @@ class ChatService extends ChangeNotifier {
     return null;
   }
 
+  static const int maxMediaBytes = 25 * 1024 * 1024;
+
   /// Encrypts binary media locally and uploads ciphertext to private Supabase Storage.
   Future<void> sendEncryptedMedia({
     required String conversationId,
@@ -765,6 +776,9 @@ class ChatService extends ChangeNotifier {
     int? durationMs,
     String? replyToId,
   }) async {
+    if (plainBytes.isEmpty || plainBytes.length > maxMediaBytes) {
+      throw StateError('Dosya boş olamaz ve 25 MB sınırını aşamaz.');
+    }
     final encrypted = await CryptoService.encryptMediaBytes(plainBytes);
     final fileId = _uuid.v4();
     final storagePath = '$conversationId/$fileId.enc';
@@ -964,7 +978,7 @@ class ChatService extends ChangeNotifier {
 
     final memberRows = await _client
         .from('conversation_members')
-        .select('*, profiles(*)')
+        .select('*, profiles(${AuthService.publicProfileColumns})')
         .eq('conversation_id', conversationId);
     final allProfiles = memberRows
         .map((m) => ConversationMember.fromMap(m).profile)
@@ -1004,7 +1018,7 @@ class ChatService extends ChangeNotifier {
 
     final memberRows = await _client
         .from('conversation_members')
-        .select('*, profiles(*)')
+        .select('*, profiles(${AuthService.publicProfileColumns})')
         .eq('conversation_id', conversationId);
     final remainingProfiles = memberRows
         .map((m) => ConversationMember.fromMap(m).profile)
@@ -1151,6 +1165,12 @@ class ChatService extends ChangeNotifier {
       ch.unsubscribe();
     }
     _typingChannels.clear();
+    _epochKeyMemoryCache.clear();
+    _mediaMemoryCache.clear();
+    _messagesByConv.clear();
+    _conversations.clear();
+    _moderationByConv.clear();
+    _signPubCache.clear();
     super.dispose();
   }
 }

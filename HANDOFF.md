@@ -1,0 +1,91 @@
+# EkipChat — Proje Devir & Teknik Özet Dokümanı (AI Handoff)
+
+Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geliştiricinin) tüm mimariyi, geçmiş kararları, ortam gereksinimlerini, mevcut durumu ve yapılacak sıradaki işleri eksiksiz anlaması için hazırlanmıştır.
+
+> **Güvenlik Notu:** Bu dosyada hiçbir gerçek API anahtarı, şifre veya `.jks` dosyası yer almaz. Gerçek gizli değerler GitHub Secrets içinde ve kullanıcının yerel masaüstündeki `.jks` dosyasındadır.
+
+---
+
+## 1. Proje Özeti ve Hedefler
+- **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
+- **Mevcut Sürüm:** `1.0.6+6` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
+- **Temel Kurallar:**
+  - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
+  - Gerçek **Uçtan Uca Şifreleme (E2EE)**: Mesajlar, yanıtlar, düzenlemeler, fotoğraflar, dosyalar ve sesli notlar sunucuya şifreli gider.
+  - **Ücretsiz altyapı:** Ücretli sunucu veya ücretli Apple Developer hesabı gerektirmez.
+  - **Önce `.ipa`, sonra `.apk`:** GitHub Actions üzerinde sırayla derlenir.
+  - **Placeholder yok:** Tüm butonlar uçtan uca çalışır.
+
+---
+
+## 2. Gerekli Programlar ve Hesaplar
+
+### Geliştirici Bilgisayarında (Windows)
+- **Git** (`git`) — Depoyu commit/push/tag yapmak için.
+- **Node.js** (`node`) — Yerel statik import/sözdizimi kontrolleri için (isteğe bağlı).
+- **Android Studio `keytool.exe`** — Kalıcı Android `.jks` imza anahtarı üretmek/yönetmek için (Android Studio içinde `jbr/bin/keytool.exe` olarak kurulu).
+- **Not:** Bu Windows bilgisayarda **Flutter/Dart SDK kurulu değildir**. Tüm `flutter analyze`, `flutter test`, iOS `.ipa` ve Android `.apk` derlemeleri **GitHub Actions** üzerinde çalıştırılır.
+
+### Harici Ücretsiz Servisler
+1. **GitHub (Public Depo — `sefaKaratekin1/EkipChat`):**
+   - Public seçilmesinin sebebi GitHub Actions `macos-15` runner dakikalarının ücretsiz ve sınırsız olmasıdır.
+   - **GitHub Repository Secrets (`Settings → Secrets and variables → Actions`):**
+     - `SUPABASE_URL`: Supabase Proje URL'si (`https://<project-ref>.supabase.co`)
+     - `SUPABASE_ANON_KEY`: **Yalnızca** `Publishable` (`sb_publishable_...`) veya Legacy `anon` (`public`) anahtarı. *(KESİNLİKLE `service_role` veya `sb_secret_...` admin anahtarı kullanılmamalıdır.)*
+     - `ANDROID_KEYSTORE_BASE64`: Kalıcı `.jks` keystore dosyasının Base64 metni (APK güncellemelerinin silinmeden üzerine yazılabilmesi için şarttır).
+     - `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`: Keystore şifreleri ve alias (`ekipchat`).
+     - *(İsteğe bağlı ücretsiz TURN)* `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`.
+2. **Supabase (Ücretsiz Plan):**
+   - **Authentication → Sign In / Providers:**
+     - `User Signups` altında `Allow new users to sign up = ON`, **`Confirm email = OFF`** olmalıdır.
+     - `Auth Providers → Email` altında `Enable email provider = ON` olmalıdır.
+   - **SQL Migrations (`supabase/migrations/`):**
+     - `001_init.sql`: Ana şema (tüm tablolar, RLS, RPC'ler, bucket'lar).
+     - `002_updates_and_avatars.sql`: `profiles.avatar_url`, `avatars` bucket'ı, `app_releases` güncelleme tablosu.
+     - `003_call_signaling.sql`: `call_signals` tablosu ve atomik `join_call` / `leave_call` RPC'leri.
+     - `004_device_registration_lock.sql`: `profiles.device_id` kısmi `UNIQUE` indeksi ve `can_register_device` RPC'si.
+     - `005_profanity_moderation.sql`: `conversations.profanity_filter_enabled`, `group_moderation_states`, mesaj RLS kısıtı, `set_group_profanity_filter`, `record_profanity_violation`, `clear_member_moderation`.
+3. **iOS Kurulum Aracı (Ücretsiz Apple ID):**
+   - Ücretli Apple Developer hesabı olmadığı için `EkipChat-unsigned.ipa` üretilir; kullanıcılar **AltStore / SideStore / Sideloadly / TrollStore** ile kurar.
+   - Kısıt: Ücretsiz hesapla APNs / VoIP PushKit çalışmadığından uygulama tamamen kapatıldığında uzak push gelmez; uygulama açıkken/arka planda yerel bildirimler (`flutter_local_notifications`) çalışır.
+
+---
+
+## 3. Uygulama Mimarisi ve Kritik Dosyalar
+
+- **Şifreleme (`lib/services/crypto_service.dart`, `lib/services/secure_key_store.dart`):**
+  - Kullanıcı kayıtta cihazda `X25519` + `Ed25519` anahtar çifti üretir.
+  - Auth parolası (`ekipchat:auth-salt:v1:<username>`) ve Vault Key Encryption Key (`vault_salt`) alan-ayrımlı PBKDF2 ile ayrı ayrı türetilir; sunucu hiçbir zaman ham şifreyi veya KEK'i görmez.
+  - Her sohbet Epoch anahtarları kullanır (`conversation_key_envelopes`). Grup üyesi eklendiğinde/çıkarıldığında `bump_conversation_epoch` ile Epoch artar.
+  - Mesajlar `HKDF-SHA256 + AES-256-GCM` ile şifrelenir ve `Ed25519` ile imzalanır. Medya dosyaları yüklenmeden önce cihazda şifrelenir (`encrypted-media` private bucket).
+- **Cihaz Başına Tek Hesap Kilidi (`lib/services/device_id_service.dart`, `MainActivity.kt`, `AppDelegate.swift`):**
+  - Android: `MethodChannel('com.ekipchat/device_id')` üzerinden `Settings.Secure.ANDROID_ID` okur.
+  - iOS: `identifierForVendor` + `FlutterSecureStorage` (iOS Keychain — `SecureKeyStore.clearAll()` çıkışta bunu silmez).
+  - Kayıt öncesi `can_register_device` RPC + `profiles.device_id` UNIQUE indeksi sunucuda kilit uygular.
+- **Sesli & Görüntülü Arama (`lib/services/call_service.dart`, `lib/screens/call_screen.dart`):**
+  - Mesh WebRTC (6 kişiye kadar görüntülü, 10 kişiye kadar sesli).
+  - Supabase Realtime Broadcast yerine güvenilirlik için **`call_signals` Postgres tablosu** + `onPostgresChanges` + backlog fetch kullanılır.
+  - `join_call` / `leave_call` atomik RPC'leri eşzamanlı katılımlarda `participant_ids` çakışmasını önler.
+  - iOS ses yönlendirmesi için `Helper.setAppleAudioConfiguration` + `ICE candidate` kuyruklama uygulanmıştır.
+- **Grup Küfür Filtresi & Moderasyon (`lib/services/profanity_filter_service.dart`, `lib/screens/chat_info_screen.dart`, `lib/screens/chat_room_screen.dart`):**
+  - Sadece grup yöneticisi açabilir (`set_group_profanity_filter`).
+  - Türkçe/İngilizce küfürleri ve boşluklu/noktalı kaçışları (`a.q`, `a m k` vb.) `#` ile gizler; masum kelimeleri (`klasik`, `fizik`, `amin`, `çocuk`, `götürmek`, `boksör`) bozmaz.
+  - İhlal merdiveni: 1. Uyarı → 2. 1 saat Mute → 3. 3 saat Mute → 4. 1 saat Ban → 5. 6 saat Ban → 6. 24 saat Ban → 7.+ 72 saat Ban (Postgres RLS tarafından da zorlanır).
+- **Medya, Avatar ve Güncelleyici:**
+  - MP3/WAV/M4A/AAC/OGG/FLAC dosyaları sohbet balonu içinden (`VoiceNotePlayer` + `just_audio`) oynatılır; iOS'ta `UIFileSharingEnabled` ile **Dosyalar** uygulamasında görünür.
+  - Profil fotoğrafları `avatars` bucket'ına yüklenir (`lib/screens/settings_screen.dart`).
+  - `UpdateService` (`lib/services/update_service.dart`) açılışta `app_releases` tablosunu kontrol eder (`is_critical = true` ise atlanamaz).
+- **CI/CD (`.github/workflows/build.yml`, `scripts/patch_android_gradle.py`, `scripts/patch_ios_project.py`):**
+  - `flutter create` ile CI ortamında güncel Xcode/Gradle iskeletini üretip `rsync -a --ignore-existing` ile projedeki özel dosyaları (`Info.plist`, `Podfile`, `AppDelegate.swift`, `AndroidManifest.xml`, `MainActivity.kt`) korur.
+  - iOS minimum target `16.0`, Android `compileSdk = 37`, `minSdk = 24`, Java `21`.
+  - `analysis_options.yaml` içinde Flutter 3.47+ `cupertino.dart` deprecation `info`ları için `deprecated_member_use: ignore` tanımlıdır.
+
+---
+
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.6+6`)
+
+- `fc40495` ile `.github/workflows/build.yml` içinden eski varsayılan keystore şifresi kaldırıldı (artık `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS` secret'ları zorunlu).
+- **`v1.0.6+6` Kritik Güvenlik Güncellemesi Tamamlandı:**
+  - `supabase/migrations/006_security_hardening.sql` (ve `001_init.sql` senkronu) ile RLS/RPC güvenlik açıkları kapatıldı.
+  - İstemci tarafında PostgREST filtre enjeksiyonu temizliği (`ChatService.sanitizeSearchQuery`), HTTPS URL zorunluluğu (`AppConfig.isValidHttpsUrl`, `UpdateService.isAllowedDownloadUrl`), doğrulanmamış Ed25519 imza uyarısı (`MessageBubble`), dosya adı traversal koruması (`MessageBubble.sanitizeFileName`), `android:allowBackup="false"`, bellek önbellek temizliği ve regresyon testleri (`test/update_service_test.dart`, `test/security_hardening_test.dart`) eklendi.

@@ -20,6 +20,22 @@ class MessageBubble extends StatefulWidget {
   final ChatService chatService;
   final VoidCallback onLongPress;
 
+  /// Sanitizes an untrusted attachment file name against path traversal and control chars.
+  static String sanitizeFileName(String? rawName) {
+    var cleaned = (rawName ?? '')
+        .replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '')
+        .replaceAll(RegExp(r'[/\\]'), '_')
+        .trim();
+    cleaned = cleaned.replaceAll('..', '_');
+    cleaned = cleaned.replaceFirst(RegExp(r'^[._]+$'), '');
+    cleaned = cleaned.replaceFirst(RegExp(r'^\.+'), '');
+    if (cleaned.isEmpty) return 'dosya';
+    if (cleaned.length > 120) {
+      cleaned = cleaned.substring(0, 120);
+    }
+    return cleaned;
+  }
+
   const MessageBubble({
     super.key,
     required this.message,
@@ -73,8 +89,7 @@ class _MessageBubbleState extends State<MessageBubble> {
     });
     try {
       final bytes = await widget.chatService.downloadAndDecryptMedia(payload);
-      final safeName =
-          (payload.fileName ?? 'dosya').replaceAll(RegExp(r'[/\\]'), '_');
+      final safeName = MessageBubble.sanitizeFileName(payload.fileName);
       Directory targetDir;
       String friendlyLocation;
 
@@ -448,13 +463,34 @@ class _MessageBubbleState extends State<MessageBubble> {
                       style: TextStyle(fontSize: 11, color: metaColor),
                     ),
                   ],
-                  if (msg.signatureVerified && !msg.isDeleted) ...[
-                    Icon(
-                      CupertinoIcons.lock_fill,
-                      size: 10,
-                      color: metaColor,
-                    ),
-                    const SizedBox(width: 3),
+                  if (!msg.isDeleted && !msg.decryptionFailed) ...[
+                    if (msg.signatureVerified) ...[
+                      Icon(
+                        CupertinoIcons.lock_fill,
+                        size: 10,
+                        color: metaColor,
+                      ),
+                      const SizedBox(width: 3),
+                    ] else ...[
+                      Icon(
+                        CupertinoIcons.exclamationmark_triangle_fill,
+                        size: 11,
+                        color: widget.isOutgoing
+                            ? CupertinoColors.systemYellow
+                            : CupertinoColors.systemRed,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        '${s.signatureUnverified} · ',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: widget.isOutgoing
+                              ? CupertinoColors.systemYellow
+                              : CupertinoColors.systemRed,
+                        ),
+                      ),
+                    ],
                   ],
                   Text(
                     timeStr,

@@ -64,6 +64,10 @@ class UpdateService {
     return 0;
   }
 
+  /// Only allow safe HTTPS download URLs without embedded credentials/control chars.
+  static bool isAllowedDownloadUrl(String rawUrl) =>
+      AppConfig.isValidHttpsUrl(rawUrl);
+
   static bool isNewerThanCurrent(UpdateInfo info) {
     final cmp = compareVersions(info.latestVersion, AppConfig.appVersion);
     if (cmp > 0) return true;
@@ -89,7 +93,7 @@ class UpdateService {
 
       final candidates = rows
           .map((r) => UpdateInfo.fromMap(r))
-          .where((u) => u.downloadUrl.isNotEmpty && isNewerThanCurrent(u))
+          .where((u) => isAllowedDownloadUrl(u.downloadUrl) && isNewerThanCurrent(u))
           .toList();
 
       if (candidates.isEmpty) return null;
@@ -176,8 +180,8 @@ class UpdateService {
             CupertinoDialogAction(
               isDefaultAction: true,
               onPressed: () async {
-                final uri = Uri.tryParse(info.downloadUrl);
-                if (uri != null) {
+                if (isAllowedDownloadUrl(info.downloadUrl)) {
+                  final uri = Uri.parse(info.downloadUrl.trim());
                   await launchUrl(uri, mode: LaunchMode.externalApplication);
                 }
                 if (!info.isCritical && ctx.mounted) {

@@ -16,8 +16,8 @@ void main() {
 
     test('detects newer version or newer build number', () {
       const newerVer = UpdateInfo(
-        latestVersion: '1.0.6',
-        buildNumber: 5,
+        latestVersion: '1.0.7',
+        buildNumber: 6,
         isCritical: true,
         title: 'Kritik',
         message: 'Güncelleyin',
@@ -26,8 +26,8 @@ void main() {
       expect(UpdateService.isNewerThanCurrent(newerVer), isTrue);
 
       const sameVerNewBuild = UpdateInfo(
-        latestVersion: '1.0.5',
-        buildNumber: 6,
+        latestVersion: '1.0.6',
+        buildNumber: 7,
         isCritical: false,
         title: 'Opsiyonel',
         message: 'Yeni build',
@@ -36,8 +36,8 @@ void main() {
       expect(UpdateService.isNewerThanCurrent(sameVerNewBuild), isTrue);
 
       const sameCurrent = UpdateInfo(
-        latestVersion: '1.0.5',
-        buildNumber: 5,
+        latestVersion: '1.0.6',
+        buildNumber: 6,
         isCritical: false,
         title: 'Aynı',
         message: 'Aynı',
@@ -47,7 +47,35 @@ void main() {
     });
   });
 
-  group('AppConfig security checks', () {
+  group('UpdateService & AppConfig URL security checks', () {
+    test('allows only clean https URLs for download and server config', () {
+      expect(
+        UpdateService.isAllowedDownloadUrl(
+          'https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.6/EkipChat.apk',
+        ),
+        isTrue,
+      );
+      expect(AppConfig.isValidHttpsUrl('https://xyz.supabase.co'), isTrue);
+
+      expect(
+        UpdateService.isAllowedDownloadUrl('http://example.com/app.apk'),
+        isFalse,
+      );
+      expect(
+        UpdateService.isAllowedDownloadUrl('javascript:alert(1)'),
+        isFalse,
+      );
+      expect(
+        UpdateService.isAllowedDownloadUrl('file:///etc/passwd'),
+        isFalse,
+      );
+      expect(
+        UpdateService.isAllowedDownloadUrl('https://user:pass@evil.com/app.apk'),
+        isFalse,
+      );
+      expect(UpdateService.isAllowedDownloadUrl(''), isFalse);
+      expect(AppConfig.isValidHttpsUrl('https://evil.com/path\n'), isFalse);
+    });
     test('rejects sb_secret_ and service_role JWTs, allows publishable/anon keys', () {
       expect(AppConfig.isForbiddenSecretKey('sb_secret_1234567890'), isTrue);
 

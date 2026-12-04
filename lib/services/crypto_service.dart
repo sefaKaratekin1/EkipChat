@@ -315,20 +315,28 @@ class CryptoService {
     if (senderSignPubB64 != null &&
         senderSignPubB64.isNotEmpty &&
         message.signature.isNotEmpty) {
-      final sigInput = utf8.encode(
-        '${message.conversationId}|${message.epoch}|${message.senderId}|'
-        '${message.ciphertext}|${message.nonce}|${message.msgSalt}',
-      );
-      verified = await _ed25519.verify(
-        sigInput,
-        signature: Signature(
-          base64Decode(message.signature),
-          publicKey: SimplePublicKey(
-            base64Decode(senderSignPubB64),
-            type: KeyPairType.ed25519,
-          ),
-        ),
-      );
+      try {
+        final sigBytes = base64Decode(message.signature);
+        final pubBytes = base64Decode(senderSignPubB64);
+        if (sigBytes.length == 64 && pubBytes.length == 32) {
+          final sigInput = utf8.encode(
+            '${message.conversationId}|${message.epoch}|${message.senderId}|'
+            '${message.ciphertext}|${message.nonce}|${message.msgSalt}',
+          );
+          verified = await _ed25519.verify(
+            sigInput,
+            signature: Signature(
+              sigBytes,
+              publicKey: SimplePublicKey(
+                pubBytes,
+                type: KeyPairType.ed25519,
+              ),
+            ),
+          );
+        }
+      } catch (_) {
+        verified = false;
+      }
     }
 
     final msgSaltBytes = base64Decode(message.msgSalt);
