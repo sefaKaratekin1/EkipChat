@@ -505,3 +505,21 @@ class ModerationPenaltyResult {
     );
   }
 }
+
+class MessageReaction {
+  final String messageId;
+  final String conversationId;
+  final String userId;
+  final int epoch;
+  final String emoji;
+  final DateTime updatedAt;
+
+  const MessageReaction({
+    required this.messageId,
+    required this.conversationId,
+    required this.userId,
+    required this.epoch,
+    required this.emoji,
+    required this.updatedAt,
+  });
+}

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -18,7 +19,11 @@ class MessageBubble extends StatefulWidget {
   final bool showSenderName;
   final bool isOutgoing;
   final ChatService chatService;
+  final List<MessageReaction> reactions;
+  final String myUserId;
   final VoidCallback onLongPress;
+  final VoidCallback? onSwipeReply;
+  final VoidCallback? onReactionsTap;
 
   /// Sanitizes an untrusted attachment file name against path traversal and control chars.
   static String sanitizeFileName(String? rawName) {
@@ -44,26 +49,78 @@ class MessageBubble extends StatefulWidget {
     required this.showSenderName,
     required this.isOutgoing,
     required this.chatService,
+    this.reactions = const [],
+    this.myUserId = '',
     required this.onLongPress,
+    this.onSwipeReply,
+    this.onReactionsTap,
   });
 
   @override
   State<MessageBubble> createState() => _MessageBubbleState();
 }
 
-class _MessageBubbleState extends State<MessageBubble> {
+class _MessageBubbleState extends State<MessageBubble>
+    with SingleTickerProviderStateMixin {
+  static const double _swipeThreshold = 52.0;
+  static const double _maxSwipeOffset = 76.0;
+
   Uint8List? _imageBytes;
   bool _loadingImage = false;
   bool _savingFile = false;
   String? _savedInfo;
 
+  late final AnimationController _resetController;
+  double _dragOffset = 0.0;
+  double _resetStartOffset = 0.0;
+  bool _swipeTriggered = false;
+
   @override
   void initState() {
     super.initState();
+    _resetController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+    )..addListener(() {
+        final t = Curves.easeOut.transform(_resetController.value);
+        setState(() {
+          _dragOffset = _resetStartOffset * (1.0 - t);
+        });
+      });
     if (!widget.message.isDeleted &&
         widget.message.messageType == 'image' &&
         widget.message.payload?.storagePath != null) {
       _loadImage();
+    }
+  }
+
+  @override
+  void dispose() {
+    _resetController.dispose();
+    super.dispose();
+  }
+
+  void _handleDragUpdate(DragUpdateDetails details) {
+    final dx = details.delta.dx;
+    final dampened = _dragOffset >= _swipeThreshold && dx > 0 ? dx * 0.35 : dx;
+    final next = (_dragOffset + dampened).clamp(0.0, _maxSwipeOffset);
+    if (next >= _swipeThreshold && !_swipeTriggered) {
+      _swipeTriggered = true;
+      HapticFeedback.mediumImpact();
+    } else if (next < _swipeThreshold) {
+      _swipeTriggered = false;
+    }
+    setState(() => _dragOffset = next);
+  }
+
+  void _finishSwipe() {
+    final shouldReply = _dragOffset >= _swipeThreshold;
+    _resetStartOffset = _dragOffset;
+    if (_resetStartOffset > 0) {
+      _resetController.forward(from: 0);
+    }
+    if (shouldReply) {
+      widget.onSwipeReply?.call();
     }
   }
 
@@ -239,31 +296,33 @@ class _MessageBubbleState extends State<MessageBubble> {
         : CupertinoColors.secondaryLabel.resolveFrom(context);
 
     final timeStr = DateFormat.Hm().format(msg.createdAt.toLocal());
+    final canSwipeReply = !msg.isDeleted && widget.onSwipeReply != null;
+    final swipeProgress = (_dragOffset / _swipeThreshold).clamp(0.0, 1.0);
 
-    return Align(
-      alignment:
-          widget.isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-        onLongPress: widget.onLongPress,
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * 0.76,
-          ),
-          decoration: BoxDecoration(
-            color: bubbleColor,
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(18),
-              topRight: const Radius.circular(18),
-              bottomLeft: Radius.circular(widget.isOutgoing ? 18 : 5),
-              bottomRight: Radius.circular(widget.isOutgoing ? 5 : 18),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
+    final bubbleCard = Container(
+      margin: EdgeInsets.only(
+        left: 12,
+        right: 12,
+        top: 3,
+        bottom: (!msg.isDeleted && widget.reactions.isNotEmpty) ? 1 : 3,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.of(context).size.width * 0.76,
+      ),
+      decoration: BoxDecoration(
+        color: bubbleColor,
+        borderRadius: BorderRadius.only(
+          topLeft: const Radius.circular(18),
+          topRight: const Radius.circular(18),
+          bottomLeft: Radius.circular(widget.isOutgoing ? 18 : 5),
+          bottomRight: Radius.circular(widget.isOutgoing ? 5 : 18),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
               if (widget.showSenderName && !widget.isOutgoing) ...[
                 Text(
                   widget.senderName,
@@ -504,6 +563,133 @@ class _MessageBubbleState extends State<MessageBubble> {
               ),
             ],
           ),
+        );
+
+    final columnContent = Column(
+      crossAxisAlignment:
+          widget.isOutgoing ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Align(
+          alignment:
+              widget.isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
+          child: bubbleCard,
+        ),
+        if (!msg.isDeleted && widget.reactions.isNotEmpty)
+          _buildReactionsRow(context),
+      ],
+    );
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onLongPress: msg.isDeleted ? null : widget.onLongPress,
+      onHorizontalDragStart: canSwipeReply
+          ? (_) {
+              _resetController.stop();
+              _swipeTriggered = false;
+            }
+          : null,
+      onHorizontalDragUpdate: canSwipeReply ? _handleDragUpdate : null,
+      onHorizontalDragEnd: canSwipeReply ? (_) => _finishSwipe() : null,
+      onHorizontalDragCancel: canSwipeReply ? _finishSwipe : null,
+      child: Stack(
+        alignment: Alignment.centerLeft,
+        children: [
+          if (_dragOffset > 1)
+            Positioned(
+              left: 14,
+              child: Opacity(
+                opacity: swipeProgress,
+                child: Transform.scale(
+                  scale: 0.65 + 0.35 * swipeProgress,
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: _dragOffset >= _swipeThreshold
+                          ? CupertinoColors.systemBlue
+                          : CupertinoColors.systemGrey4.resolveFrom(context),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      CupertinoIcons.reply,
+                      size: 17,
+                      color: _dragOffset >= _swipeThreshold
+                          ? CupertinoColors.white
+                          : CupertinoColors.label.resolveFrom(context),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          Transform.translate(
+            offset: Offset(_dragOffset, 0),
+            child: columnContent,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReactionsRow(BuildContext context) {
+    final grouped = <String, List<MessageReaction>>{};
+    for (final r in widget.reactions) {
+      grouped.putIfAbsent(r.emoji, () => []).add(r);
+    }
+    final entries = grouped.entries.toList()
+      ..sort((a, b) => b.value.length.compareTo(a.value.length));
+
+    return Padding(
+      padding: const EdgeInsets.only(left: 16, right: 16, bottom: 4),
+      child: GestureDetector(
+        onTap: widget.onReactionsTap,
+        child: Wrap(
+          spacing: 5,
+          runSpacing: 4,
+          alignment:
+              widget.isOutgoing ? WrapAlignment.end : WrapAlignment.start,
+          children: entries.map((entry) {
+            final emoji = entry.key;
+            final list = entry.value;
+            final isMine = list.any((r) => r.userId == widget.myUserId);
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: isMine
+                    ? CupertinoColors.systemBlue.withValues(alpha: 0.16)
+                    : CupertinoColors.secondarySystemBackground
+                        .resolveFrom(context),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isMine
+                      ? CupertinoColors.systemBlue
+                      : CupertinoColors.separator.resolveFrom(context),
+                  width: 0.9,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(emoji, style: const TextStyle(fontSize: 14)),
+                  if (list.length > 1) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      '${list.length}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: isMine
+                            ? CupertinoColors.systemBlue
+                            : CupertinoColors.secondaryLabel
+                                .resolveFrom(context),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          }).toList(),
         ),
       ),
     );

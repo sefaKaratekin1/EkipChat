@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.7+7` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.8+8` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -46,6 +46,8 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
      - `003_call_signaling.sql`: `call_signals` tablosu ve atomik `join_call` / `leave_call` RPC'leri.
      - `004_device_registration_lock.sql`: `profiles.device_id` kısmi `UNIQUE` indeksi ve `can_register_device` RPC'si.
      - `005_profanity_moderation.sql`: `conversations.profanity_filter_enabled`, `group_moderation_states`, mesaj RLS kısıtı, `set_group_profanity_filter`, `record_profanity_violation`, `clear_member_moderation`.
+     - `006_security_hardening.sql`: `get_my_vault_salt()`, `profiles` sütun/immutability koruması, `conversation_members` rol yükseltme ve DM enjeksiyon engeli, admin-only `bump_conversation_epoch`, `conversation_key_envelopes` değişmezliği, `call_logs`/`call_signals`/`decline_call` sıkılaştırması, RPC boyut/varlık kontrolleri.
+     - `007_message_reactions.sql`: E2EE şifreli mesaj tepkileri (`message_reactions` tablosu, RLS, `REPLICA IDENTITY FULL` ve Realtime).
 3. **iOS Kurulum Aracı (Ücretsiz Apple ID):**
    - Ücretli Apple Developer hesabı olmadığı için `EkipChat-unsigned.ipa` üretilir; kullanıcılar **AltStore / SideStore / Sideloadly / TrollStore** ile kurar.
    - Kısıt: Ücretsiz hesapla APNs / VoIP PushKit çalışmadığından uygulama tamamen kapatıldığında uzak push gelmez; uygulama açıkken/arka planda yerel bildirimler (`flutter_local_notifications`) çalışır.
@@ -83,9 +85,11 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.7+7`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.8+8`)
 
-- `fc40495` ile `.github/workflows/build.yml` içinden eski varsayılan keystore şifresi kaldırıldı (artık `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS` secret'ları zorunlu).
-- **`v1.0.7+7` Kritik Güvenlik Güncellemesi Tamamlandı:**
+- **`v1.0.8+8` Güncellemesi:**
+  - WhatsApp tarzı basılı tutarak şifreli (E2EE) emoji tepki/ifade ekleme, değiştirme, kaldırma ve tepki detay sheet'i (`007_message_reactions.sql`, `CryptoService.encryptReaction`/`decryptReaction`, `ChatService.toggleReaction`, `MessageBubble`, `ChatRoomScreen`).
+  - Mesajı tutup sağa kaydırarak doğrudan yanıtlama (`Swipe-to-Reply` + dokunsal geri bildirim + otomatik klavye odaklama).
+- **`v1.0.7+7` Kritik Güvenlik Güncellemesi:**
   - `supabase/migrations/006_security_hardening.sql` (ve `001_init.sql` senkronu) ile RLS/RPC güvenlik açıkları kapatıldı.
   - İstemci tarafında PostgREST filtre enjeksiyonu temizliği (`ChatService.sanitizeSearchQuery`), HTTPS URL zorunluluğu (`AppConfig.isValidHttpsUrl`, `UpdateService.isAllowedDownloadUrl`), doğrulanmamış Ed25519 imza uyarısı (`MessageBubble`), dosya adı traversal koruması (`MessageBubble.sanitizeFileName`), `android:allowBackup="false"`, bellek önbellek temizliği ve regresyon testleri (`test/update_service_test.dart`, `test/security_hardening_test.dart`) eklendi.

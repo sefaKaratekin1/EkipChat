@@ -2,7 +2,6 @@
 -- Run this script once in your Supabase SQL Editor before releasing v1.0.6.
 
 -- 1. Remove unauthenticated vault_salt lookup RPC and replace with owner-only RPC
-REVOKE EXECUTE ON FUNCTION public.get_vault_salt(text) FROM anon, authenticated;
 DROP FUNCTION IF EXISTS public.get_vault_salt(text);
 
 CREATE OR REPLACE FUNCTION public.get_my_vault_salt()

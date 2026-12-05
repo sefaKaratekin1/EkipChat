@@ -183,5 +183,43 @@ void main() {
       expect(fpAB, equals(fpBA));
       expect(fpAB.replaceAll(RegExp(r'\s+'), '').length, 60);
     });
+
+    test('E2EE emoji reaction roundtrip and AAD binding', () async {
+      final epochKey = CryptoService.randomBytes(32);
+      final sealed = await CryptoService.encryptReaction(
+        emoji: '❤️',
+        epochKey: epochKey,
+        conversationId: 'conv-1',
+        messageId: 'msg-1',
+        userId: 'user-1',
+        epoch: 1,
+      );
+
+      final plain = await CryptoService.decryptReaction(
+        ciphertextB64: sealed.ciphertext,
+        nonceB64: sealed.nonce,
+        msgSaltB64: sealed.msgSalt,
+        epochKey: epochKey,
+        conversationId: 'conv-1',
+        messageId: 'msg-1',
+        userId: 'user-1',
+        epoch: 1,
+      );
+      expect(plain, equals('❤️'));
+
+      expect(
+        () => CryptoService.decryptReaction(
+          ciphertextB64: sealed.ciphertext,
+          nonceB64: sealed.nonce,
+          msgSaltB64: sealed.msgSalt,
+          epochKey: epochKey,
+          conversationId: 'conv-1',
+          messageId: 'msg-2',
+          userId: 'user-1',
+          epoch: 1,
+        ),
+        throwsA(anything),
+      );
+    });
   });
 }

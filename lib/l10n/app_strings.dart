@@ -125,6 +125,9 @@ class AppStrings {
       isTr ? 'İmza doğrulandı' : 'Signature verified';
   String get signatureUnverified =>
       isTr ? 'İmza doğrulanamadı' : 'Unverified signature';
+  String get reactionsTitle => isTr ? 'Tepkiler' : 'Reactions';
+  String get tapToRemove => isTr ? 'Kaldırmak için dokun' : 'Tap to remove';
+  String get chooseReaction => isTr ? 'Tepki Seç' : 'Choose Reaction';
   String get decryptionError =>
       isTr ? 'Mesaj çözülemedi (anahtar bekleniyor)' : 'Unable to decrypt (awaiting key)';
 

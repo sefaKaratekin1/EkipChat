@@ -412,6 +412,76 @@ class CryptoService {
     return Uint8List.fromList(clear);
   }
 
+  /// Encrypts an emoji reaction under the conversation epoch key using HKDF + AES-256-GCM.
+  static Future<({String ciphertext, String nonce, String msgSalt})>
+      encryptReaction({
+    required String emoji,
+    required Uint8List epochKey,
+    required String conversationId,
+    required String messageId,
+    required String userId,
+    required int epoch,
+  }) async {
+    final msgSaltBytes = randomBytes(16);
+    final reactionKey = await _hkdf.deriveKey(
+      secretKey: SecretKey(epochKey),
+      nonce: msgSaltBytes,
+      info: utf8.encode('ekipchat:reaction:v1:$conversationId:$epoch'),
+    );
+    final nonceBytes = randomBytes(12);
+    final aad = utf8.encode('$conversationId:$messageId:$userId:$epoch');
+    final plaintext = utf8.encode(jsonEncode({'emoji': emoji}));
+    final box = await _aesGcm.encrypt(
+      plaintext,
+      secretKey: reactionKey,
+      nonce: nonceBytes,
+      aad: aad,
+    );
+    return (
+      ciphertext:
+          base64Encode(Uint8List.fromList([...box.cipherText, ...box.mac.bytes])),
+      nonce: base64Encode(nonceBytes),
+      msgSalt: base64Encode(msgSaltBytes),
+    );
+  }
+
+  /// Decrypts an emoji reaction encrypted by [encryptReaction].
+  static Future<String> decryptReaction({
+    required String ciphertextB64,
+    required String nonceB64,
+    required String msgSaltB64,
+    required Uint8List epochKey,
+    required String conversationId,
+    required String messageId,
+    required String userId,
+    required int epoch,
+  }) async {
+    final msgSaltBytes = base64Decode(msgSaltB64);
+    final reactionKey = await _hkdf.deriveKey(
+      secretKey: SecretKey(epochKey),
+      nonce: msgSaltBytes,
+      info: utf8.encode('ekipchat:reaction:v1:$conversationId:$epoch'),
+    );
+    final raw = base64Decode(ciphertextB64);
+    final nonceBytes = base64Decode(nonceB64);
+    if (raw.length < 16) {
+      throw StateError('Malformed reaction ciphertext');
+    }
+    final box = SecretBox(
+      raw.sublist(0, raw.length - 16),
+      nonce: nonceBytes,
+      mac: Mac(raw.sublist(raw.length - 16)),
+    );
+    final aad = utf8.encode('$conversationId:$messageId:$userId:$epoch');
+    final clear = await _aesGcm.decrypt(box, secretKey: reactionKey, aad: aad);
+    final map = jsonDecode(utf8.decode(clear)) as Map<String, dynamic>;
+    final emoji = (map['emoji'] as String? ?? '').trim();
+    if (emoji.isEmpty) {
+      throw StateError('Empty emoji reaction');
+    }
+    return emoji;
+  }
+
   /// Computes a 60-digit human-verifiable safety number between two profiles
   /// (sorted canonically so both users see the exact same 60-digit code).
   static String computePairwiseSafetyNumber(UserProfile a, UserProfile b) {

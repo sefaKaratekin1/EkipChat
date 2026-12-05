@@ -36,7 +36,25 @@ class ChatRoomScreen extends StatefulWidget {
 }
 
 class _ChatRoomScreenState extends State<ChatRoomScreen> {
+  static const List<String> _quickReactionEmojis = [
+    '👍',
+    '❤️',
+    '😂',
+    '😮',
+    '😢',
+    '🙏',
+  ];
+
+  static const List<String> _extendedReactionEmojis = [
+    '👍', '❤️', '😂', '😮', '😢', '🙏',
+    '🔥', '👏', '🎉', '🥳', '😍', '🤔',
+    '😅', '😭', '🤯', '💯', '✅', '❌',
+    '👀', '🫶', '🫡', '🤝', '💪', '⚡',
+    '🌟', '🚀', '😎', '😡', '😴', '💔',
+  ];
+
   final TextEditingController _inputController = TextEditingController();
+  final FocusNode _inputFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
   final ImagePicker _imagePicker = ImagePicker();
   final AudioRecorder _audioRecorder = AudioRecorder();
@@ -86,6 +104,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     widget.chatService.removeListener(_onChatUpdated);
     widget.callService.removeListener(_onChatUpdated);
     _inputController.dispose();
+    _inputFocusNode.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -389,6 +408,214 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     }
   }
 
+  void _activateReply(ChatMessage msg) {
+    if (msg.isDeleted ||
+        msg.messageType == 'system' ||
+        msg.messageType == 'call') {
+      return;
+    }
+    setState(() {
+      _editingMessage = null;
+      _replyingTo = msg;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _inputFocusNode.requestFocus();
+    });
+  }
+
+  Future<void> _toggleReaction(ChatMessage msg, String emoji) async {
+    HapticFeedback.selectionClick();
+    try {
+      await widget.chatService.toggleReaction(message: msg, emoji: emoji);
+    } catch (e) {
+      if (mounted) {
+        _showError(e.toString());
+      }
+    }
+  }
+
+  void _openExtendedEmojiPicker(ChatMessage msg) {
+    final s = AppStrings.of(context);
+    final current = widget.chatService.myReactionFor(msg.id);
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          color: CupertinoColors.systemGroupedBackground.resolveFrom(ctx),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          14,
+          16,
+          16 + MediaQuery.of(ctx).padding.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Text(
+                  s.chooseReaction,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const Spacer(),
+                CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(32, 32),
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Icon(
+                    CupertinoIcons.xmark_circle_fill,
+                    color: CupertinoColors.systemGrey,
+                    size: 24,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: _extendedReactionEmojis.length,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 6,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+              ),
+              itemBuilder: (gCtx, index) {
+                final emoji = _extendedReactionEmojis[index];
+                final isSelected = current == emoji;
+                return GestureDetector(
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    unawaited(_toggleReaction(msg, emoji));
+                  },
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? CupertinoColors.systemBlue.withValues(alpha: 0.2)
+                          : CupertinoColors.secondarySystemGroupedBackground
+                              .resolveFrom(ctx),
+                      shape: BoxShape.circle,
+                      border: isSelected
+                          ? Border.all(
+                              color: CupertinoColors.systemBlue,
+                              width: 1.5,
+                            )
+                          : null,
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(emoji, style: const TextStyle(fontSize: 24)),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showReactionsSheet(ChatMessage msg) {
+    final reactions = widget.chatService.reactionsFor(msg.id);
+    if (reactions.isEmpty) return;
+
+    final s = AppStrings.of(context);
+    final conv = _conv;
+    final myId = widget.authService.currentProfile?.id ?? '';
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(ctx).size.height * 0.55,
+        ),
+        decoration: BoxDecoration(
+          color: CupertinoColors.systemGroupedBackground.resolveFrom(ctx),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).padding.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 14, 8),
+              child: Row(
+                children: [
+                  Text(
+                    '${s.reactionsTitle} (${reactions.length})',
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const Spacer(),
+                  CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(32, 32),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Icon(
+                      CupertinoIcons.xmark_circle_fill,
+                      color: CupertinoColors.systemGrey,
+                      size: 24,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: reactions.length,
+                itemBuilder: (lCtx, i) {
+                  final r = reactions[i];
+                  final isMe = r.userId == myId;
+                  UserProfile? profile;
+                  if (conv != null) {
+                    for (final m in conv.members) {
+                      if (m.userId == r.userId) {
+                        profile = m.profile;
+                        break;
+                      }
+                    }
+                  }
+                  final name = isMe
+                      ? (widget.authService.currentProfile?.displayName ?? 'Sen')
+                      : (profile?.displayName ?? 'Kullanıcı');
+                  return CupertinoListTile(
+                    leading: HigAvatar(
+                      initials: profile?.initials ??
+                          (name.isNotEmpty ? name[0].toUpperCase() : '?'),
+                      colorHex: profile?.avatarColor ?? '#007AFF',
+                      avatarUrl: profile?.avatarUrl,
+                      size: 36,
+                    ),
+                    title: Text(isMe ? '$name (Sen)' : name),
+                    subtitle: isMe ? Text(s.tapToRemove) : null,
+                    trailing: Text(
+                      r.emoji,
+                      style: const TextStyle(fontSize: 22),
+                    ),
+                    onTap: isMe
+                        ? () {
+                            Navigator.of(ctx).pop();
+                            unawaited(_toggleReaction(msg, r.emoji));
+                          }
+                        : null,
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _onMessageLongPress(ChatMessage msg) {
     if (msg.isDeleted ||
         msg.messageType == 'system' ||
@@ -398,56 +625,143 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     final s = AppStrings.of(context);
     final myId = widget.authService.currentProfile?.id ?? '';
     final isOwn = msg.senderId == myId;
+    final myReaction = widget.chatService.myReactionFor(msg.id);
+    final myMod = widget.chatService.moderationFor(widget.conversationId);
+    final canReact = !(myMod?.isRestricted ?? false);
     HapticFeedback.mediumImpact();
 
     showCupertinoModalPopup<void>(
       context: context,
-      builder: (ctx) => CupertinoActionSheet(
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              setState(() {
-                _editingMessage = null;
-                _replyingTo = msg;
-              });
-            },
-            child: Text(s.reply),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (canReact)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: CupertinoColors.systemBackground
+                        .resolveFrom(ctx)
+                        .withValues(alpha: 0.96),
+                    borderRadius: BorderRadius.circular(28),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x28000000),
+                        blurRadius: 16,
+                        offset: Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ..._quickReactionEmojis.map((emoji) {
+                        final selected = myReaction == emoji;
+                        return GestureDetector(
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            unawaited(_toggleReaction(msg, emoji));
+                          },
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            margin: const EdgeInsets.symmetric(horizontal: 2),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? CupertinoColors.systemBlue
+                                      .withValues(alpha: 0.2)
+                                  : null,
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              emoji,
+                              style: const TextStyle(fontSize: 25),
+                            ),
+                          ),
+                        );
+                      }),
+                      GestureDetector(
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          _openExtendedEmojiPicker(msg);
+                        },
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          margin: const EdgeInsets.only(left: 4),
+                          decoration: BoxDecoration(
+                            color: CupertinoColors.tertiarySystemFill
+                                .resolveFrom(ctx),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            CupertinoIcons.plus,
+                            size: 20,
+                            color: CupertinoColors.secondaryLabel
+                                .resolveFrom(ctx),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              CupertinoActionSheet(
+                actions: [
+                  CupertinoActionSheetAction(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      _activateReply(msg);
+                    },
+                    child: Text(s.reply),
+                  ),
+                  if ((msg.payload?.text ?? '').isNotEmpty)
+                    CupertinoActionSheetAction(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: msg.payload!.text));
+                        Navigator.of(ctx).pop();
+                      },
+                      child: Text(s.copy),
+                    ),
+                  if (isOwn && msg.messageType == 'text')
+                    CupertinoActionSheetAction(
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        setState(() {
+                          _replyingTo = null;
+                          _editingMessage = msg;
+                          _inputController.text = msg.payload?.text ?? '';
+                        });
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted) _inputFocusNode.requestFocus();
+                        });
+                      },
+                      child: Text(s.edit),
+                    ),
+                  if (isOwn)
+                    CupertinoActionSheetAction(
+                      isDestructiveAction: true,
+                      onPressed: () async {
+                        Navigator.of(ctx).pop();
+                        await widget.chatService.deleteMessage(msg);
+                      },
+                      child: Text(s.delete),
+                    ),
+                ],
+                cancelButton: CupertinoActionSheetAction(
+                  isDefaultAction: true,
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: Text(s.cancel),
+                ),
+              ),
+            ],
           ),
-          if ((msg.payload?.text ?? '').isNotEmpty)
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: msg.payload!.text));
-                Navigator.of(ctx).pop();
-              },
-              child: Text(s.copy),
-            ),
-          if (isOwn && msg.messageType == 'text')
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                setState(() {
-                  _replyingTo = null;
-                  _editingMessage = msg;
-                  _inputController.text = msg.payload?.text ?? '';
-                });
-              },
-              child: Text(s.edit),
-            ),
-          if (isOwn)
-            CupertinoActionSheetAction(
-              isDestructiveAction: true,
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                await widget.chatService.deleteMessage(msg);
-              },
-              child: Text(s.delete),
-            ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          isDefaultAction: true,
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: Text(s.cancel),
         ),
       ),
     );
@@ -852,7 +1166,13 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                           showSenderName: conv?.isGroup == true,
                           isOutgoing: msg.senderId == myId,
                           chatService: widget.chatService,
+                          reactions: widget.chatService.reactionsFor(msg.id),
+                          myUserId: myId,
                           onLongPress: () => _onMessageLongPress(msg),
+                          onSwipeReply: (isMuted || isBanned)
+                              ? null
+                              : () => _activateReply(msg),
+                          onReactionsTap: () => _showReactionsSheet(msg),
                         );
                       },
                     )),
@@ -1026,6 +1346,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                         Expanded(
                           child: CupertinoTextField(
                             controller: _inputController,
+                            focusNode: _inputFocusNode,
                             placeholder: s.messagePlaceholder,
                             minLines: 1,
                             maxLines: 5,

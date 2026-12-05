@@ -26,6 +26,7 @@ class ChatService extends ChangeNotifier {
   final Map<String, Set<String>> _typingUsersByConv = {};
   final Map<String, RealtimeChannel> _typingChannels = {};
   final Map<String, Map<String, GroupModerationState>> _moderationByConv = {};
+  final Map<String, Map<String, MessageReaction>> _reactionsByMessage = {};
 
   RealtimeChannel? _dbRealtimeChannel;
   String? _activeConversationId;
@@ -37,6 +38,20 @@ class ChatService extends ChangeNotifier {
 
   List<ChatMessage> messagesFor(String conversationId) =>
       _messagesByConv[conversationId] ?? const [];
+
+  List<MessageReaction> reactionsFor(String messageId) {
+    final map = _reactionsByMessage[messageId];
+    if (map == null || map.isEmpty) return const [];
+    final list = map.values.toList()
+      ..sort((a, b) => a.updatedAt.compareTo(b.updatedAt));
+    return list;
+  }
+
+  String? myReactionFor(String messageId) {
+    final uid = _myId;
+    if (uid == null) return null;
+    return _reactionsByMessage[messageId]?[uid]?.emoji;
+  }
 
   Set<String> typingUsersFor(String conversationId) =>
       _typingUsersByConv[conversationId] ?? const {};
@@ -118,6 +133,12 @@ class ChatService extends ChangeNotifier {
             }
           }
         },
+      )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'message_reactions',
+        callback: (payload) => unawaited(_handleReactionEvent(payload)),
       )
       ..subscribe();
   }
@@ -489,6 +510,7 @@ class ChatService extends ChangeNotifier {
     }
 
     await loadModerationStates(conversationId);
+    await loadReactions(conversationId);
 
     final rows = await _client
         .from('messages')
@@ -1158,6 +1180,197 @@ class ChatService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> loadReactions(String conversationId) async {
+    try {
+      final rows = await _client
+          .from('message_reactions')
+          .select()
+          .eq('conversation_id', conversationId);
+
+      // Clear stale reactions belonging to this conversation before repopulating
+      _reactionsByMessage.removeWhere(
+        (_, users) => users.values.any((r) => r.conversationId == conversationId),
+      );
+
+      for (final row in rows) {
+        final decrypted = await _decryptReactionRow(row);
+        if (decrypted != null) {
+          _reactionsByMessage.putIfAbsent(
+            decrypted.messageId,
+            () => {},
+          )[decrypted.userId] = decrypted;
+        }
+      }
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<MessageReaction?> _decryptReactionRow(Map<String, dynamic> row) async {
+    final msgId = row['message_id'] as String?;
+    final convId = row['conversation_id'] as String?;
+    final userId = row['user_id'] as String?;
+    final ciphertext = row['ciphertext'] as String?;
+    final nonce = row['nonce'] as String?;
+    final msgSalt = row['msg_salt'] as String?;
+    final epoch = (row['epoch'] as num?)?.toInt() ?? 1;
+    if (msgId == null ||
+        convId == null ||
+        userId == null ||
+        ciphertext == null ||
+        nonce == null ||
+        msgSalt == null) {
+      return null;
+    }
+
+    final epochKey = await getEpochKey(convId, epoch);
+    if (epochKey == null) return null;
+
+    try {
+      final emoji = await CryptoService.decryptReaction(
+        ciphertextB64: ciphertext,
+        nonceB64: nonce,
+        msgSaltB64: msgSalt,
+        epochKey: epochKey,
+        conversationId: convId,
+        messageId: msgId,
+        userId: userId,
+        epoch: epoch,
+      );
+      return MessageReaction(
+        messageId: msgId,
+        conversationId: convId,
+        userId: userId,
+        epoch: epoch,
+        emoji: emoji,
+        updatedAt: DateTime.tryParse(row['updated_at'] as String? ?? '') ??
+            DateTime.now(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _handleReactionEvent(PostgresChangePayload payload) async {
+    if (payload.eventType == PostgresChangeEvent.delete) {
+      final msgId = payload.oldRecord['message_id'] as String?;
+      final userId = payload.oldRecord['user_id'] as String?;
+      if (msgId != null && userId != null) {
+        _reactionsByMessage[msgId]?.remove(userId);
+        if (_reactionsByMessage[msgId]?.isEmpty == true) {
+          _reactionsByMessage.remove(msgId);
+        }
+        notifyListeners();
+      }
+      return;
+    }
+
+    if (payload.newRecord.isEmpty) return;
+    final decrypted = await _decryptReactionRow(payload.newRecord);
+    if (decrypted != null) {
+      _reactionsByMessage.putIfAbsent(
+        decrypted.messageId,
+        () => {},
+      )[decrypted.userId] = decrypted;
+      notifyListeners();
+    }
+  }
+
+  /// Toggles an E2EE emoji reaction on [message]: tapping the same emoji removes it,
+  /// while tapping a different emoji replaces the user's reaction.
+  Future<void> toggleReaction({
+    required ChatMessage message,
+    required String emoji,
+  }) async {
+    final myId = _myId;
+    if (myId == null ||
+        message.isDeleted ||
+        message.messageType == 'system' ||
+        message.messageType == 'call') {
+      return;
+    }
+    final cleanEmoji = emoji.trim();
+    if (cleanEmoji.isEmpty) return;
+
+    final existing = _reactionsByMessage[message.id]?[myId];
+    if (existing != null && existing.emoji == cleanEmoji) {
+      _reactionsByMessage[message.id]?.remove(myId);
+      if (_reactionsByMessage[message.id]?.isEmpty == true) {
+        _reactionsByMessage.remove(message.id);
+      }
+      notifyListeners();
+      try {
+        await _client
+            .from('message_reactions')
+            .delete()
+            .eq('message_id', message.id)
+            .eq('user_id', myId);
+      } catch (e) {
+        _reactionsByMessage.putIfAbsent(message.id, () => {})[myId] = existing;
+        notifyListeners();
+        rethrow;
+      }
+      return;
+    }
+
+    final convRow = await _client
+        .from('conversations')
+        .select('current_epoch')
+        .eq('id', message.conversationId)
+        .single();
+    final epoch = (convRow['current_epoch'] as num?)?.toInt() ?? message.epoch;
+    final epochKey = await getEpochKey(message.conversationId, epoch);
+    if (epochKey == null) {
+      throw StateError('Konuşma şifreleme anahtarı bulunamadı.');
+    }
+
+    final sealed = await CryptoService.encryptReaction(
+      emoji: cleanEmoji,
+      epochKey: epochKey,
+      conversationId: message.conversationId,
+      messageId: message.id,
+      userId: myId,
+      epoch: epoch,
+    );
+
+    final optimistic = MessageReaction(
+      messageId: message.id,
+      conversationId: message.conversationId,
+      userId: myId,
+      epoch: epoch,
+      emoji: cleanEmoji,
+      updatedAt: DateTime.now(),
+    );
+    _reactionsByMessage.putIfAbsent(message.id, () => {})[myId] = optimistic;
+    notifyListeners();
+
+    try {
+      await _client.from('message_reactions').upsert(
+        {
+          'message_id': message.id,
+          'conversation_id': message.conversationId,
+          'user_id': myId,
+          'epoch': epoch,
+          'ciphertext': sealed.ciphertext,
+          'nonce': sealed.nonce,
+          'msg_salt': sealed.msgSalt,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        onConflict: 'message_id,user_id',
+      );
+    } catch (e) {
+      if (existing != null) {
+        _reactionsByMessage.putIfAbsent(message.id, () => {})[myId] = existing;
+      } else {
+        _reactionsByMessage[message.id]?.remove(myId);
+        if (_reactionsByMessage[message.id]?.isEmpty == true) {
+          _reactionsByMessage.remove(message.id);
+        }
+      }
+      notifyListeners();
+      rethrow;
+    }
+  }
+
   @override
   void dispose() {
     _dbRealtimeChannel?.unsubscribe();
@@ -1170,6 +1383,7 @@ class ChatService extends ChangeNotifier {
     _messagesByConv.clear();
     _conversations.clear();
     _moderationByConv.clear();
+    _reactionsByMessage.clear();
     _signPubCache.clear();
     super.dispose();
   }
