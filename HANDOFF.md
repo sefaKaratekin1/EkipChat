@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.6+6` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.7+7` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -83,9 +83,9 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.6+6`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.7+7`)
 
 - `fc40495` ile `.github/workflows/build.yml` içinden eski varsayılan keystore şifresi kaldırıldı (artık `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS` secret'ları zorunlu).
-- **`v1.0.6+6` Kritik Güvenlik Güncellemesi Tamamlandı:**
+- **`v1.0.7+7` Kritik Güvenlik Güncellemesi Tamamlandı:**
   - `supabase/migrations/006_security_hardening.sql` (ve `001_init.sql` senkronu) ile RLS/RPC güvenlik açıkları kapatıldı.
   - İstemci tarafında PostgREST filtre enjeksiyonu temizliği (`ChatService.sanitizeSearchQuery`), HTTPS URL zorunluluğu (`AppConfig.isValidHttpsUrl`, `UpdateService.isAllowedDownloadUrl`), doğrulanmamış Ed25519 imza uyarısı (`MessageBubble`), dosya adı traversal koruması (`MessageBubble.sanitizeFileName`), `android:allowBackup="false"`, bellek önbellek temizliği ve regresyon testleri (`test/update_service_test.dart`, `test/security_hardening_test.dart`) eklendi.

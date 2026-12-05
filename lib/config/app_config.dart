@@ -8,8 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 class AppConfig {
   AppConfig._();
 
-  static const String appVersion = '1.0.6';
-  static const int appBuildNumber = 6;
+  static const String appVersion = '1.0.7';
+  static const int appBuildNumber = 7;
 
   static const String _envSupabaseUrl = String.fromEnvironment('SUPABASE_URL');
   static const String _envSupabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
@@ -38,8 +38,11 @@ class AppConfig {
 
   /// Validates that [rawUrl] uses HTTPS, has a non-empty host, and carries no userinfo.
   static bool isValidHttpsUrl(String rawUrl) {
+    if (RegExp(r'[\x00-\x1F\x7F]').hasMatch(rawUrl)) {
+      return false;
+    }
     final trimmed = rawUrl.trim();
-    if (trimmed.isEmpty || RegExp(r'[\s\x00-\x1F\x7F]').hasMatch(trimmed)) {
+    if (trimmed.isEmpty || RegExp(r'\s').hasMatch(trimmed)) {
       return false;
     }
     final uri = Uri.tryParse(trimmed);

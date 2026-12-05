@@ -16,8 +16,8 @@ void main() {
 
     test('detects newer version or newer build number', () {
       const newerVer = UpdateInfo(
-        latestVersion: '1.0.7',
-        buildNumber: 6,
+        latestVersion: '1.0.8',
+        buildNumber: 7,
         isCritical: true,
         title: 'Kritik',
         message: 'Güncelleyin',
@@ -26,8 +26,8 @@ void main() {
       expect(UpdateService.isNewerThanCurrent(newerVer), isTrue);
 
       const sameVerNewBuild = UpdateInfo(
-        latestVersion: '1.0.6',
-        buildNumber: 7,
+        latestVersion: '1.0.7',
+        buildNumber: 8,
         isCritical: false,
         title: 'Opsiyonel',
         message: 'Yeni build',
@@ -36,8 +36,8 @@ void main() {
       expect(UpdateService.isNewerThanCurrent(sameVerNewBuild), isTrue);
 
       const sameCurrent = UpdateInfo(
-        latestVersion: '1.0.6',
-        buildNumber: 6,
+        latestVersion: '1.0.7',
+        buildNumber: 7,
         isCritical: false,
         title: 'Aynı',
         message: 'Aynı',
@@ -51,7 +51,7 @@ void main() {
     test('allows only clean https URLs for download and server config', () {
       expect(
         UpdateService.isAllowedDownloadUrl(
-          'https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.6/EkipChat.apk',
+          'https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.7/EkipChat.apk',
         ),
         isTrue,
       );
