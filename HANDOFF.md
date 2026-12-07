@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.8+8` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.9+9` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -48,6 +48,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
      - `005_profanity_moderation.sql`: `conversations.profanity_filter_enabled`, `group_moderation_states`, mesaj RLS kısıtı, `set_group_profanity_filter`, `record_profanity_violation`, `clear_member_moderation`.
      - `006_security_hardening.sql`: `get_my_vault_salt()`, `profiles` sütun/immutability koruması, `conversation_members` rol yükseltme ve DM enjeksiyon engeli, admin-only `bump_conversation_epoch`, `conversation_key_envelopes` değişmezliği, `call_logs`/`call_signals`/`decline_call` sıkılaştırması, RPC boyut/varlık kontrolleri.
      - `007_message_reactions.sql`: E2EE şifreli mesaj tepkileri (`message_reactions` tablosu, RLS, `REPLICA IDENTITY FULL` ve Realtime).
+     - `008_delivery_receipts.sql`: `conversation_members.last_delivered_at`, sunucu zamanlı `mark_conversation_read` / `mark_conversations_delivered` RPC'leri.
 3. **iOS Kurulum Aracı (Ücretsiz Apple ID):**
    - Ücretli Apple Developer hesabı olmadığı için `EkipChat-unsigned.ipa` üretilir; kullanıcılar **AltStore / SideStore / Sideloadly / TrollStore** ile kurar.
    - Kısıt: Ücretsiz hesapla APNs / VoIP PushKit çalışmadığından uygulama tamamen kapatıldığında uzak push gelmez; uygulama açıkken/arka planda yerel bildirimler (`flutter_local_notifications`) çalışır.
@@ -85,8 +86,11 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.8+8`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.9+9`)
 
+- **`v1.0.9+9` Güncellemesi:**
+  - Mesajlarda daire/küre tabanlı gönderildi (gri içi boş daire), iletildi (içi dolu gri daire) ve görüldü (içi dolu mavi küre) durumu (`008_delivery_receipts.sql`, `DeliveryStatusDot`, `ChatsListScreen` ve `ChatRoomScreen`).
+  - Sohbet ekranında mesaj barının üstünde animasyonlu üç noktalı yazıyor balonu (`TypingIndicatorBubble`) + sohbet listesinde canlı `yazıyor...` göstergesi.
 - **`v1.0.8+8` Güncellemesi:**
   - WhatsApp tarzı basılı tutarak şifreli (E2EE) emoji tepki/ifade ekleme, değiştirme, kaldırma ve tepki detay sheet'i (`007_message_reactions.sql`, `CryptoService.encryptReaction`/`decryptReaction`, `ChatService.toggleReaction`, `MessageBubble`, `ChatRoomScreen`).
   - Mesajı tutup sağa kaydırarak doğrudan yanıtlama (`Swipe-to-Reply` + dokunsal geri bildirim + otomatik klavye odaklama).

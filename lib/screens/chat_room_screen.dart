@@ -15,6 +15,7 @@ import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/message_bubble.dart';
+import '../widgets/typing_indicator_bubble.dart';
 import 'chat_info_screen.dart';
 
 class ChatRoomScreen extends StatefulWidget {
@@ -69,6 +70,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   Timer? _typingDebounce;
   Timer? _restrictionTickTimer;
   bool _sentTypingTrue = false;
+  DateTime? _lastTypingSentAt;
 
   ChatMessage? _replyingTo;
   ChatMessage? _editingMessage;
@@ -146,23 +148,41 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   void _onTextChanged(String text) {
     setState(() {});
     final hasText = text.trim().isNotEmpty;
-    if (hasText && !_sentTypingTrue) {
-      _sentTypingTrue = true;
-      unawaited(widget.chatService.sendTypingIndicator(
-        widget.conversationId,
-        isTyping: true,
-      ));
-    }
-    _typingDebounce?.cancel();
-    _typingDebounce = Timer(const Duration(seconds: 2), () {
+    final now = DateTime.now();
+    if (hasText) {
+      final shouldSend = !_sentTypingTrue ||
+          _lastTypingSentAt == null ||
+          now.difference(_lastTypingSentAt!) > const Duration(milliseconds: 1500);
+      if (shouldSend) {
+        _sentTypingTrue = true;
+        _lastTypingSentAt = now;
+        unawaited(widget.chatService.sendTypingIndicator(
+          widget.conversationId,
+          isTyping: true,
+        ));
+      }
+      _typingDebounce?.cancel();
+      _typingDebounce = Timer(const Duration(milliseconds: 2500), () {
+        if (_sentTypingTrue) {
+          _sentTypingTrue = false;
+          _lastTypingSentAt = null;
+          unawaited(widget.chatService.sendTypingIndicator(
+            widget.conversationId,
+            isTyping: false,
+          ));
+        }
+      });
+    } else {
+      _typingDebounce?.cancel();
       if (_sentTypingTrue) {
         _sentTypingTrue = false;
+        _lastTypingSentAt = null;
         unawaited(widget.chatService.sendTypingIndicator(
           widget.conversationId,
           isTyping: false,
         ));
       }
-    });
+    }
   }
 
   Future<void> _sendText() async {
@@ -173,6 +193,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     _typingDebounce?.cancel();
     if (_sentTypingTrue) {
       _sentTypingTrue = false;
+      _lastTypingSentAt = null;
       unawaited(widget.chatService.sendTypingIndicator(
         widget.conversationId,
         isTyping: false,
@@ -851,6 +872,18 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     return '';
   }
 
+  String? _typingLabel(ConversationItem? conv, Set<String> typingIds) {
+    if (conv == null || !conv.isGroup || typingIds.isEmpty) return null;
+    final names = typingIds
+        .map((uid) => _senderName(conv, uid))
+        .where((n) => n.isNotEmpty)
+        .toList();
+    if (names.isEmpty) return null;
+    if (names.length == 1) return names.first;
+    if (names.length == 2) return '${names[0]}, ${names[1]}';
+    return '${names[0]} +${names.length - 1}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
@@ -1156,6 +1189,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                         }
 
                         final msg = messages[index - 1];
+                        final isOutgoing = msg.senderId == myId;
+                        final deliveryStatus = (isOutgoing &&
+                                conv != null &&
+                                !msg.isDeleted &&
+                                msg.messageType != 'system' &&
+                                msg.messageType != 'call')
+                            ? conv.deliveryStatusFor(msg, myId)
+                            : null;
                         return MessageBubble(
                           key: ValueKey(msg.id),
                           message: msg,
@@ -1164,10 +1205,11 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                               : null,
                           senderName: _senderName(conv, msg.senderId),
                           showSenderName: conv?.isGroup == true,
-                          isOutgoing: msg.senderId == myId,
+                          isOutgoing: isOutgoing,
                           chatService: widget.chatService,
                           reactions: widget.chatService.reactionsFor(msg.id),
                           myUserId: myId,
+                          deliveryStatus: deliveryStatus,
                           onLongPress: () => _onMessageLongPress(msg),
                           onSwipeReply: (isMuted || isBanned)
                               ? null
@@ -1177,6 +1219,10 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                       },
                     )),
             ),
+            if (!isBanned && typingIds.isNotEmpty)
+              TypingIndicatorBubble(
+                typingLabel: _typingLabel(conv, typingIds),
+              ),
             if (_replyingTo != null || _editingMessage != null)
               Container(
                 padding:

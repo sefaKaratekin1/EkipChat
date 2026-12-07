@@ -105,11 +105,14 @@ class PrivateKeyBundle {
   }
 }
 
+enum MessageDeliveryStatus { sent, delivered, read }
+
 class ConversationMember {
   final String conversationId;
   final String userId;
   final String role;
   final DateTime lastReadAt;
+  final DateTime? lastDeliveredAt;
   final UserProfile? profile;
 
   const ConversationMember({
@@ -117,10 +120,27 @@ class ConversationMember {
     required this.userId,
     required this.role,
     required this.lastReadAt,
+    this.lastDeliveredAt,
     this.profile,
   });
 
   bool get isAdmin => role == 'admin';
+
+  ConversationMember copyWith({
+    String? role,
+    DateTime? lastReadAt,
+    DateTime? lastDeliveredAt,
+    UserProfile? profile,
+  }) {
+    return ConversationMember(
+      conversationId: conversationId,
+      userId: userId,
+      role: role ?? this.role,
+      lastReadAt: lastReadAt ?? this.lastReadAt,
+      lastDeliveredAt: lastDeliveredAt ?? this.lastDeliveredAt,
+      profile: profile ?? this.profile,
+    );
+  }
 
   factory ConversationMember.fromMap(Map<String, dynamic> map) {
     final profileRaw = map['profiles'];
@@ -130,6 +150,9 @@ class ConversationMember {
       role: map['role'] as String? ?? 'member',
       lastReadAt: DateTime.tryParse(map['last_read_at'] as String? ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0),
+      lastDeliveredAt: map['last_delivered_at'] != null
+          ? DateTime.tryParse(map['last_delivered_at'] as String)
+          : null,
       profile: profileRaw is Map<String, dynamic>
           ? UserProfile.fromMap(profileRaw)
           : null,
@@ -369,6 +392,24 @@ class ConversationItem {
       if (m.userId == myUserId) return m.isAdmin;
     }
     return false;
+  }
+
+  MessageDeliveryStatus deliveryStatusFor(ChatMessage msg, String myUserId) {
+    final others = members.where((m) => m.userId != myUserId).toList();
+    if (others.isEmpty) return MessageDeliveryStatus.sent;
+
+    final allRead = others.every((m) => !m.lastReadAt.isBefore(msg.createdAt));
+    if (allRead) return MessageDeliveryStatus.read;
+
+    final anyDelivered = others.any(
+      (m) =>
+          !m.lastReadAt.isBefore(msg.createdAt) ||
+          (m.lastDeliveredAt != null &&
+              !m.lastDeliveredAt!.isBefore(msg.createdAt)),
+    );
+    if (anyDelivered) return MessageDeliveryStatus.delivered;
+
+    return MessageDeliveryStatus.sent;
   }
 
   ConversationItem copyWith({

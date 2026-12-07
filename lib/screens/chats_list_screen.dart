@@ -8,6 +8,7 @@ import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/message_bubble.dart';
 import 'chat_room_screen.dart';
 import 'create_group_screen.dart';
 import 'new_chat_screen.dart';
@@ -220,7 +221,28 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                 (context, index) {
                   final conv = filtered[index];
                   final title = conv.displayTitle(myId);
-                  final preview = _formatPreview(conv, s);
+                  final typingIds = widget.chatService.typingUsersFor(conv.id);
+                  final isTypingNow = typingIds.isNotEmpty;
+                  String preview = _formatPreview(conv, s);
+                  if (isTypingNow) {
+                    if (conv.isGroup) {
+                      final typerName = _senderShortName(conv, typingIds.first);
+                      preview = typerName.isNotEmpty
+                          ? '$typerName ${s.typingText}'
+                          : s.typingText;
+                    } else {
+                      preview = s.typingText;
+                    }
+                  }
+                  final lastMsg = conv.lastMessage;
+                  final MessageDeliveryStatus? lastReceipt = (!isTypingNow &&
+                          lastMsg != null &&
+                          lastMsg.senderId == myId &&
+                          !lastMsg.isDeleted &&
+                          lastMsg.messageType != 'system' &&
+                          lastMsg.messageType != 'call')
+                      ? conv.deliveryStatusFor(lastMsg, myId)
+                      : null;
                   final timeText =
                       _formatTime(conv.lastMessage?.createdAt ?? conv.updatedAt);
 
@@ -300,13 +322,22 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                 const SizedBox(height: 4),
                                 Row(
                                   children: [
-                                    Icon(
-                                      CupertinoIcons.lock_fill,
-                                      size: 12,
-                                      color: CupertinoColors.tertiaryLabel
-                                          .resolveFrom(context),
-                                    ),
-                                    const SizedBox(width: 4),
+                                    if (lastReceipt != null) ...[
+                                      DeliveryStatusDot(
+                                        status: lastReceipt,
+                                        onBlueBubble: false,
+                                        size: 9,
+                                      ),
+                                      const SizedBox(width: 6),
+                                    ] else if (!isTypingNow) ...[
+                                      Icon(
+                                        CupertinoIcons.lock_fill,
+                                        size: 12,
+                                        color: CupertinoColors.tertiaryLabel
+                                            .resolveFrom(context),
+                                      ),
+                                      const SizedBox(width: 4),
+                                    ],
                                     Expanded(
                                       child: Text(
                                         preview,
@@ -314,8 +345,13 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           fontSize: 15,
-                                          color: CupertinoColors.secondaryLabel
-                                              .resolveFrom(context),
+                                          fontWeight: isTypingNow
+                                              ? FontWeight.w500
+                                              : FontWeight.w400,
+                                          color: isTypingNow
+                                              ? CupertinoColors.systemBlue
+                                              : CupertinoColors.secondaryLabel
+                                                  .resolveFrom(context),
                                         ),
                                       ),
                                     ),

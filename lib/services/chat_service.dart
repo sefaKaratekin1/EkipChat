@@ -24,6 +24,7 @@ class ChatService extends ChangeNotifier {
   final Map<String, Uint8List> _epochKeyMemoryCache = {};
   final Map<String, Uint8List> _mediaMemoryCache = {};
   final Map<String, Set<String>> _typingUsersByConv = {};
+  final Map<String, Timer> _typingExpiryTimers = {};
   final Map<String, RealtimeChannel> _typingChannels = {};
   final Map<String, Map<String, GroupModerationState>> _moderationByConv = {};
   final Map<String, Map<String, MessageReaction>> _reactionsByMessage = {};
@@ -101,7 +102,7 @@ class ChatService extends ChangeNotifier {
         event: PostgresChangeEvent.all,
         schema: 'public',
         table: 'conversation_members',
-        callback: (_) => refreshConversations(),
+        callback: (payload) => unawaited(_handleMemberChangeEvent(payload)),
       )
       ..onPostgresChanges(
         event: PostgresChangeEvent.update,
@@ -155,10 +156,26 @@ class ChatService extends ChangeNotifier {
           final uid = payload['user_id'] as String?;
           final isTyping = payload['is_typing'] as bool? ?? false;
           if (uid == null || uid == _myId) return;
+
+          final timerKey = '${conversationId}_$uid';
+          _typingExpiryTimers.remove(timerKey)?.cancel();
+
           final current =
               Set<String>.from(_typingUsersByConv[conversationId] ?? {});
           if (isTyping) {
             current.add(uid);
+            _typingExpiryTimers[timerKey] = Timer(
+              const Duration(seconds: 5),
+              () {
+                _typingExpiryTimers.remove(timerKey);
+                final updated =
+                    Set<String>.from(_typingUsersByConv[conversationId] ?? {});
+                if (updated.remove(uid)) {
+                  _typingUsersByConv[conversationId] = updated;
+                  notifyListeners();
+                }
+              },
+            );
           } else {
             current.remove(uid);
           }
@@ -282,6 +299,10 @@ class ChatService extends ChangeNotifier {
 
       built.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       _conversations = built;
+      for (final c in built) {
+        _subscribeTypingChannel(c.id);
+      }
+      unawaited(markConversationsDelivered(convIds));
     } finally {
       _isLoadingConversations = false;
       notifyListeners();
@@ -765,6 +786,15 @@ class ChatService extends ChangeNotifier {
       signatureVerified: true,
     );
     _upsertLocalMessage(msg);
+    final convIdx = _conversations.indexWhere((c) => c.id == conversationId);
+    if (convIdx != -1) {
+      _conversations[convIdx] = _conversations[convIdx].copyWith(
+        lastMessage: msg,
+        updatedAt: msg.createdAt,
+      );
+      _conversations.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      notifyListeners();
+    }
     await markConversationRead(conversationId);
 
     if (hasProfanity) {
@@ -960,11 +990,18 @@ class ChatService extends ChangeNotifier {
     final myId = _myId;
     if (myId == null) return;
     try {
-      await _client
-          .from('conversation_members')
-          .update({'last_read_at': DateTime.now().toUtc().toIso8601String()})
-          .eq('conversation_id', conversationId)
-          .eq('user_id', myId);
+      try {
+        await _client.rpc<void>(
+          'mark_conversation_read',
+          params: {'p_conv_id': conversationId},
+        );
+      } catch (_) {
+        await _client
+            .from('conversation_members')
+            .update({'last_read_at': DateTime.now().toUtc().toIso8601String()})
+            .eq('conversation_id', conversationId)
+            .eq('user_id', myId);
+      }
 
       final idx = _conversations.indexWhere((c) => c.id == conversationId);
       if (idx != -1 && _conversations[idx].unreadCount > 0) {
@@ -972,6 +1009,55 @@ class ChatService extends ChangeNotifier {
         notifyListeners();
       }
     } catch (_) {}
+  }
+
+  Future<void> markConversationsDelivered(List<String> conversationIds) async {
+    final myId = _myId;
+    if (myId == null || conversationIds.isEmpty) return;
+    try {
+      await _client.rpc<void>(
+        'mark_conversations_delivered',
+        params: {'p_conv_ids': conversationIds},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _handleMemberChangeEvent(PostgresChangePayload payload) async {
+    if (payload.eventType == PostgresChangeEvent.update &&
+        payload.newRecord.isNotEmpty) {
+      final convId = payload.newRecord['conversation_id'] as String?;
+      final userId = payload.newRecord['user_id'] as String?;
+      if (convId != null && userId != null) {
+        final convIdx = _conversations.indexWhere((c) => c.id == convId);
+        if (convIdx != -1) {
+          final conv = _conversations[convIdx];
+          final memberIdx =
+              conv.members.indexWhere((m) => m.userId == userId);
+          if (memberIdx != -1) {
+            final existing = conv.members[memberIdx];
+            final newRead = DateTime.tryParse(
+              payload.newRecord['last_read_at'] as String? ?? '',
+            );
+            final newDelivered = payload.newRecord['last_delivered_at'] != null
+                ? DateTime.tryParse(
+                    payload.newRecord['last_delivered_at'] as String,
+                  )
+                : null;
+            final newRole = payload.newRecord['role'] as String?;
+            final updatedMembers = List<ConversationMember>.from(conv.members);
+            updatedMembers[memberIdx] = existing.copyWith(
+              role: newRole,
+              lastReadAt: newRead,
+              lastDeliveredAt: newDelivered,
+            );
+            _conversations[convIdx] = conv.copyWith(members: updatedMembers);
+            notifyListeners();
+            return;
+          }
+        }
+      }
+    }
+    await refreshConversations();
   }
 
   // Group Management Operations with Epoch Rotation
@@ -1129,7 +1215,20 @@ class ChatService extends ChangeNotifier {
     final decrypted = await _decryptMessageRow(raw, members);
     _upsertLocalMessage(decrypted);
 
-    if (raw.senderId != _myId && _activeConversationId != raw.conversationId) {
+    if (raw.senderId != _myId) {
+      final timerKey = '${raw.conversationId}_${raw.senderId}';
+      _typingExpiryTimers.remove(timerKey)?.cancel();
+      final typingSet = _typingUsersByConv[raw.conversationId];
+      if (typingSet != null && typingSet.remove(raw.senderId)) {
+        notifyListeners();
+      }
+    }
+
+    if (raw.senderId != _myId && _activeConversationId == raw.conversationId) {
+      unawaited(markConversationRead(raw.conversationId));
+    } else if (raw.senderId != _myId &&
+        _activeConversationId != raw.conversationId) {
+      unawaited(markConversationsDelivered([raw.conversationId]));
       final senderName = members
               .cast<ConversationMember?>()
               .firstWhere((m) => m?.userId == raw.senderId, orElse: () => null)
@@ -1374,6 +1473,10 @@ class ChatService extends ChangeNotifier {
   @override
   void dispose() {
     _dbRealtimeChannel?.unsubscribe();
+    for (final t in _typingExpiryTimers.values) {
+      t.cancel();
+    }
+    _typingExpiryTimers.clear();
     for (final ch in _typingChannels.values) {
       ch.unsubscribe();
     }

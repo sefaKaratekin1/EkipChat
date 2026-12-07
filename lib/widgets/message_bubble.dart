@@ -11,6 +11,87 @@ import '../services/chat_service.dart';
 import '../theme/hig_theme.dart';
 import 'voice_note_player.dart';
 
+/// Displays message delivery/read state using circles/sphere instead of checkmarks:
+/// - sent: hollow gray circle
+/// - delivered: filled gray circle
+/// - read: filled blue 3D sphere
+class DeliveryStatusDot extends StatelessWidget {
+  final MessageDeliveryStatus status;
+  final bool onBlueBubble;
+  final double size;
+
+  const DeliveryStatusDot({
+    super.key,
+    required this.status,
+    this.onBlueBubble = true,
+    this.size = 10,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    switch (status) {
+      case MessageDeliveryStatus.sent:
+        return Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: onBlueBubble
+                  ? const Color(0xFFE5E5EA)
+                  : CupertinoColors.systemGrey.resolveFrom(context),
+              width: 1.5,
+            ),
+          ),
+        );
+      case MessageDeliveryStatus.delivered:
+        return Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: onBlueBubble
+                ? const Color(0xFFD1D1D6)
+                : CupertinoColors.systemGrey.resolveFrom(context),
+            border: onBlueBubble
+                ? Border.all(color: const Color(0x33000000), width: 0.6)
+                : null,
+          ),
+        );
+      case MessageDeliveryStatus.read:
+        return Container(
+          width: size + 1,
+          height: size + 1,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: const RadialGradient(
+              center: Alignment(-0.32, -0.35),
+              radius: 0.85,
+              colors: [
+                Color(0xFF7CE0FF),
+                Color(0xFF0A84FF),
+                Color(0xFF0040DD),
+              ],
+            ),
+            border: Border.all(
+              color: onBlueBubble
+                  ? const Color(0xE6FFFFFF)
+                  : const Color(0x55007AFF),
+              width: onBlueBubble ? 1.0 : 0.6,
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x400A84FF),
+                blurRadius: 3,
+                offset: Offset(0, 1),
+              ),
+            ],
+          ),
+        );
+    }
+  }
+}
+
 class MessageBubble extends StatefulWidget {
   final ChatMessage message;
   final ChatMessage? repliedMessage;
@@ -20,6 +101,7 @@ class MessageBubble extends StatefulWidget {
   final ChatService chatService;
   final List<MessageReaction> reactions;
   final String myUserId;
+  final MessageDeliveryStatus? deliveryStatus;
   final VoidCallback onLongPress;
   final VoidCallback? onSwipeReply;
   final VoidCallback? onReactionsTap;
@@ -50,6 +132,7 @@ class MessageBubble extends StatefulWidget {
     required this.chatService,
     this.reactions = const [],
     this.myUserId = '',
+    this.deliveryStatus,
     required this.onLongPress,
     this.onSwipeReply,
     this.onReactionsTap,
@@ -558,6 +641,15 @@ class _MessageBubbleState extends State<MessageBubble>
                       color: metaColor,
                     ),
                   ),
+                  if (widget.isOutgoing &&
+                      !msg.isDeleted &&
+                      widget.deliveryStatus != null) ...[
+                    const SizedBox(width: 5),
+                    DeliveryStatusDot(
+                      status: widget.deliveryStatus!,
+                      onBlueBubble: true,
+                    ),
+                  ],
                 ],
               ),
             ],
