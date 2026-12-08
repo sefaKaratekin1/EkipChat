@@ -367,9 +367,11 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
     if (isBlocked) {
       try {
         await widget.chatService.unblockUser(user.id);
-      } catch (_) {
+      } catch (e) {
         if (!mounted) return;
-        _showBlockError('Engel kaldırılamadı.');
+        _showBlockError(
+          ChatService.formatBlockError(e, fallback: 'Engel kaldırılamadı.'),
+        );
       }
       return;
     }
@@ -398,9 +400,11 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
 
     try {
       await widget.chatService.blockUser(user.id);
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
-      _showBlockError('Kullanıcı engellenemedi.');
+      _showBlockError(
+        ChatService.formatBlockError(e, fallback: 'Kullanıcı engellenemedi.'),
+      );
     }
   }
 

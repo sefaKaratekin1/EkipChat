@@ -911,13 +911,15 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
   Future<void> _unblockPeer(UserProfile peer) async {
     try {
       await widget.chatService.unblockUser(peer.id);
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       showCupertinoDialog<void>(
         context: context,
         builder: (ctx) => CupertinoAlertDialog(
           title: const Text('Hata'),
-          content: const Text('Engel kaldırılamadı.'),
+          content: Text(
+            ChatService.formatBlockError(e, fallback: 'Engel kaldırılamadı.'),
+          ),
           actions: [
             CupertinoDialogAction(
               onPressed: () => Navigator.of(ctx).pop(),

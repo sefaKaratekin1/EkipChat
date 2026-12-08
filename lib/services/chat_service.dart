@@ -214,22 +214,30 @@ class ChatService extends ChangeNotifier {
   }
 
   Future<void> blockUser(String targetUserId) async {
-    final myId = _myId;
-    if (myId == null || targetUserId == myId) return;
-    await _client.from('user_blocks').upsert(
-      {
+    final myId = _client.auth.currentUser?.id ?? _myId;
+    if (myId == null) {
+      throw StateError('Oturum bulunamadı.');
+    }
+    if (targetUserId == myId) return;
+    try {
+      await _client.from('user_blocks').insert({
         'blocker_id': myId,
         'blocked_id': targetUserId,
-      },
-      onConflict: 'blocker_id,blocked_id',
-    );
+      });
+    } on PostgrestException catch (e) {
+      // 23505 = unique_violation (user is already blocked)
+      if (e.code != '23505') rethrow;
+    }
     _blockedByMe.add(targetUserId);
     notifyListeners();
   }
 
   Future<void> unblockUser(String targetUserId) async {
-    final myId = _myId;
-    if (myId == null || targetUserId == myId) return;
+    final myId = _client.auth.currentUser?.id ?? _myId;
+    if (myId == null) {
+      throw StateError('Oturum bulunamadı.');
+    }
+    if (targetUserId == myId) return;
     await _client
         .from('user_blocks')
         .delete()
@@ -237,6 +245,22 @@ class ChatService extends ChangeNotifier {
         .eq('blocked_id', targetUserId);
     _blockedByMe.remove(targetUserId);
     notifyListeners();
+  }
+
+  static String formatBlockError(Object error, {required String fallback}) {
+    if (error is PostgrestException) {
+      final code = error.code;
+      if (code == '42P01' || code == 'PGRST205') {
+        return '$fallback (Veritabanı tablosu eksik: 009_user_blocks.sql çalıştırılmalı)';
+      }
+      if (code == '42501') {
+        return '$fallback (Yetki reddedildi: 009_user_blocks.sql RLS/izinlerini kontrol edin)';
+      }
+      if (error.message.isNotEmpty) {
+        return '$fallback (${error.message})';
+      }
+    }
+    return fallback;
   }
 
   void _subscribeTypingChannel(String conversationId) {
