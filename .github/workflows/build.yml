@@ -141,6 +141,48 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Prepare Android NDK (free disk & retry on download failure)
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc || true
+          df -h /
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          FLUTTER_ROOT="$(dirname "$(dirname "$(which flutter)")")"
+          NDK_VER="$(grep -h 'ndkVersion' \
+            "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt" \
+            "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/groovy/flutter.groovy" 2>/dev/null \
+            | grep -oE '[0-9]+\.[0-9]+\.[0-9]{7,}' | head -n 1 || true)"
+          echo "Detected Flutter NDK version: ${NDK_VER:-unknown}"
+          ls -la "$SDK_ROOT/ndk" || true
+
+          if [ -n "$NDK_VER" ] && [ ! -f "$SDK_ROOT/ndk/$NDK_VER/source.properties" ] && [ -x "$SDKMANAGER" ]; then
+            INSTALLED=false
+            for attempt in 1 2 3; do
+              echo "Installing NDK $NDK_VER (attempt $attempt/3)..."
+              rm -rf "$SDK_ROOT/.downloadIntermediates" "$SDK_ROOT/ndk/$NDK_VER" || true
+              yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+              if "$SDKMANAGER" --install "ndk;$NDK_VER"; then
+                INSTALLED=true
+                break
+              fi
+              echo "NDK install attempt $attempt failed; retrying in 5s..."
+              sleep 5
+            done
+
+            if [ "$INSTALLED" != "true" ]; then
+              FALLBACK_NDK="$(ls -1 "$SDK_ROOT/ndk" 2>/dev/null | sort -V | tail -n 1 || true)"
+              if [ -n "$FALLBACK_NDK" ]; then
+                echo "WARNING: Using preinstalled NDK $FALLBACK_NDK instead of $NDK_VER"
+                echo "EKIP_NDK_VERSION=$FALLBACK_NDK" >> "$GITHUB_ENV"
+              else
+                echo "ERROR: Failed to install NDK $NDK_VER and no fallback NDK found."
+                exit 1
+              fi
+            fi
+          fi
+
       - name: Configure permanent Android release keystore (if secrets set)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

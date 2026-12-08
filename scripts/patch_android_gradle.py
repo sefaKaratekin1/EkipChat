@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Ensure Android Gradle build config sets compileSdk >= 37, minSdk >= 24, and coreLibraryDesugaring."""
 from pathlib import Path
+import os
 import re
 
 
@@ -46,6 +47,14 @@ def patch_kts(path: Path) -> None:
         lambda m: "targetSdk = 36" if int(m.group(0).split("=")[1].strip()) < 36 else m.group(0),
         text,
     )
+
+    fallback_ndk = os.environ.get("EKIP_NDK_VERSION", "").strip()
+    if fallback_ndk:
+        text = re.sub(
+            r"ndkVersion\s*=\s*flutter\.ndkVersion",
+            f'ndkVersion = "{fallback_ndk}"',
+            text,
+        )
 
     # Configure permanent release keystore if android/key.properties is present
     if "keystorePropertiesFile" not in text:
@@ -117,6 +126,11 @@ def patch_groovy(path: Path) -> None:
     text = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", text)
     text = re.sub(r"targetSdkVersion\s+flutter\.targetSdkVersion", "targetSdkVersion 36", text)
     text = re.sub(r"targetSdk\s*=\s*flutter\.targetSdkVersion", "targetSdk = 36", text)
+
+    fallback_ndk = os.environ.get("EKIP_NDK_VERSION", "").strip()
+    if fallback_ndk:
+        text = re.sub(r"ndkVersion\s+flutter\.ndkVersion", f'ndkVersion "{fallback_ndk}"', text)
+        text = re.sub(r"ndkVersion\s*=\s*flutter\.ndkVersion", f'ndkVersion = "{fallback_ndk}"', text)
 
     if "coreLibraryDesugaringEnabled" not in text:
         text = re.sub(
