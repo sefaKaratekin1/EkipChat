@@ -200,20 +200,16 @@ jobs:
           if [ -n "$TURN_CREDENTIAL" ]; then
             DART_DEFINES="$DART_DEFINES --dart-define=TURN_CREDENTIAL=$TURN_CREDENTIAL"
           fi
+          flutter build apk --release $DART_DEFINES
           mkdir -p build/apk_out
-          flutter build apk --release --target-platform android-arm $DART_DEFINES
-          cp build/app/outputs/flutter-apk/app-release.apk build/apk_out/EkipChat-armeabi-v7a.apk
-          flutter build apk --release --target-platform android-arm64 $DART_DEFINES
-          cp build/app/outputs/flutter-apk/app-release.apk build/apk_out/EkipChat-arm64-v8a.apk
-          flutter build apk --release --target-platform android-x64 $DART_DEFINES
-          cp build/app/outputs/flutter-apk/app-release.apk build/apk_out/EkipChat-x86_64.apk
-          ls -lh build/apk_out/
+          cp build/app/outputs/flutter-apk/app-release.apk build/apk_out/EkipChat.apk
+          ls -lh build/apk_out/EkipChat.apk
 
-      - name: Upload APK artifacts
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: EkipChat-apk
-          path: build/apk_out/*.apk
+          path: build/apk_out/EkipChat.apk
 
   release:
     name: Publish GitHub Release
@@ -240,6 +236,4 @@ jobs:
         with:
           files: |
             artifacts/ipa/EkipChat-unsigned.ipa
-            artifacts/apk/EkipChat-armeabi-v7a.apk
-            artifacts/apk/EkipChat-arm64-v8a.apk
-            artifacts/apk/EkipChat-x86_64.apk
+            artifacts/apk/EkipChat.apk

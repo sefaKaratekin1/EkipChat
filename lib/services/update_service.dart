@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -15,7 +14,6 @@ class UpdateInfo {
   final String title;
   final String message;
   final String downloadUrl;
-  final String? targetAbi;
 
   const UpdateInfo({
     required this.latestVersion,
@@ -24,7 +22,6 @@ class UpdateInfo {
     required this.title,
     required this.message,
     required this.downloadUrl,
-    this.targetAbi,
   });
 
   factory UpdateInfo.fromMap(Map<String, dynamic> map) {
@@ -49,13 +46,6 @@ class UpdateService {
   UpdateService._();
 
   static const String _prefSkippedVersion = 'ekipchat_skipped_update_version';
-  static const MethodChannel _deviceChannel =
-      MethodChannel('com.ekipchat/device_id');
-  static const Set<String> supportedAndroidAbis = {
-    'arm64-v8a',
-    'armeabi-v7a',
-    'x86_64',
-  };
   static bool _checkedThisLaunch = false;
 
   /// Compares two semantic version strings (e.g. "1.0.2" vs "1.0.0").
@@ -77,33 +67,6 @@ class UpdateService {
   /// Only allow safe HTTPS download URLs without embedded credentials/control chars.
   static bool isAllowedDownloadUrl(String rawUrl) =>
       AppConfig.isValidHttpsUrl(rawUrl);
-
-  /// Rewrites a generic or ABI-tagged APK release URL to match [abi] when possible.
-  static String resolveDownloadUrlForAbi(String rawUrl, String? abi) {
-    final trimmed = rawUrl.trim();
-    if (abi == null || !supportedAndroidAbis.contains(abi)) {
-      return trimmed;
-    }
-    final pattern = RegExp(
-      r'/EkipChat(?:-(?:arm64-v8a|armeabi-v7a|x86_64))?\.apk$',
-    );
-    if (!pattern.hasMatch(trimmed)) {
-      return trimmed;
-    }
-    final rewritten = trimmed.replaceFirst(pattern, '/EkipChat-$abi.apk');
-    return isAllowedDownloadUrl(rewritten) ? rewritten : trimmed;
-  }
-
-  static Future<String?> getAndroidAbi() async {
-    if (!Platform.isAndroid) return null;
-    try {
-      final res = await _deviceChannel.invokeMethod<String>('getSupportedAbi');
-      if (res != null && supportedAndroidAbis.contains(res.trim())) {
-        return res.trim();
-      }
-    } catch (_) {}
-    return null;
-  }
 
   static bool isNewerThanCurrent(UpdateInfo info) {
     final cmp = compareVersions(info.latestVersion, AppConfig.appVersion);
@@ -143,10 +106,6 @@ class UpdateService {
 
       final newest = candidates.first;
       final anyCritical = candidates.any((u) => u.isCritical);
-      final abi = await getAndroidAbi();
-      final resolvedUrl = Platform.isAndroid
-          ? resolveDownloadUrlForAbi(newest.downloadUrl, abi)
-          : newest.downloadUrl;
 
       final effective = UpdateInfo(
         latestVersion: newest.latestVersion,
@@ -154,8 +113,7 @@ class UpdateService {
         isCritical: anyCritical || newest.isCritical,
         title: newest.title,
         message: newest.message,
-        downloadUrl: resolvedUrl,
-        targetAbi: abi,
+        downloadUrl: newest.downloadUrl,
       );
 
       if (!effective.isCritical) {
@@ -200,9 +158,7 @@ class UpdateService {
                 Text(info.message),
                 const SizedBox(height: 8),
                 Text(
-                  info.targetAbi != null
-                      ? 'Sürüm: v${info.latestVersion} (${info.buildNumber}) · ${info.targetAbi}'
-                      : 'Sürüm: v${info.latestVersion} (${info.buildNumber})',
+                  'Sürüm: v${info.latestVersion} (${info.buildNumber})',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -224,12 +180,8 @@ class UpdateService {
             CupertinoDialogAction(
               isDefaultAction: true,
               onPressed: () async {
-                final abi = info.targetAbi ?? await getAndroidAbi();
-                final finalUrl = Platform.isAndroid
-                    ? resolveDownloadUrlForAbi(info.downloadUrl, abi)
-                    : info.downloadUrl;
-                if (isAllowedDownloadUrl(finalUrl)) {
-                  final uri = Uri.parse(finalUrl.trim());
+                if (isAllowedDownloadUrl(info.downloadUrl)) {
+                  final uri = Uri.parse(info.downloadUrl.trim());
                   await launchUrl(uri, mode: LaunchMode.externalApplication);
                 }
                 if (!info.isCritical && ctx.mounted) {

@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.13+13` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.14+14` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -87,8 +87,10 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.13+13`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.14+14`)
 
+- **`v1.0.14+14` Güncellemesi:**
+  - APK boyutu küçültme (ABI ayırma) sistemi çalışmadığı için şimdilik geri alındı (daha sonra tekrar denenecek); Android derlemesi tek evrensel `EkipChat.apk` dosyasına geri döndürüldü (`build.yml`, `MainActivity.kt`, `UpdateService`).
 - **`v1.0.13+13` Güncellemesi:**
   - Kişi engelleme sistemi (`009_user_blocks.sql` + `001_init.sql` senkronu, `ChatService`, `CallService`, `ChatInfoScreen`, `ChatRoomScreen`): DM sohbetlerinde ve grup üye menüsünden engelleme/engel kaldırma, sunucu tarafı RLS/RPC mesaj/tepki/medya/arama engeli, canlı Realtime güncellemesi ve engellenen kişiye sohbet altında uyarı metni.
 - **`v1.0.12+12` Güncellemesi:**
