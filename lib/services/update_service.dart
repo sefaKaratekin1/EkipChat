@@ -15,6 +15,7 @@ class UpdateInfo {
   final String title;
   final String message;
   final String downloadUrl;
+  final String? targetAbi;
 
   const UpdateInfo({
     required this.latestVersion,
@@ -23,6 +24,7 @@ class UpdateInfo {
     required this.title,
     required this.message,
     required this.downloadUrl,
+    this.targetAbi,
   });
 
   factory UpdateInfo.fromMap(Map<String, dynamic> map) {
@@ -153,6 +155,7 @@ class UpdateService {
         title: newest.title,
         message: newest.message,
         downloadUrl: resolvedUrl,
+        targetAbi: abi,
       );
 
       if (!effective.isCritical) {
@@ -197,7 +200,9 @@ class UpdateService {
                 Text(info.message),
                 const SizedBox(height: 8),
                 Text(
-                  'Sürüm: v${info.latestVersion} (${info.buildNumber})',
+                  info.targetAbi != null
+                      ? 'Sürüm: v${info.latestVersion} (${info.buildNumber}) · ${info.targetAbi}'
+                      : 'Sürüm: v${info.latestVersion} (${info.buildNumber})',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -219,8 +224,12 @@ class UpdateService {
             CupertinoDialogAction(
               isDefaultAction: true,
               onPressed: () async {
-                if (isAllowedDownloadUrl(info.downloadUrl)) {
-                  final uri = Uri.parse(info.downloadUrl.trim());
+                final abi = info.targetAbi ?? await getAndroidAbi();
+                final finalUrl = Platform.isAndroid
+                    ? resolveDownloadUrlForAbi(info.downloadUrl, abi)
+                    : info.downloadUrl;
+                if (isAllowedDownloadUrl(finalUrl)) {
+                  final uri = Uri.parse(finalUrl.trim());
                   await launchUrl(uri, mode: LaunchMode.externalApplication);
                 }
                 if (!info.isCritical && ctx.mounted) {

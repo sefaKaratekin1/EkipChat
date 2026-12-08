@@ -35,6 +35,18 @@ def patch_kts(path: Path) -> None:
         text,
     )
 
+    # Ensure targetSdk = 36
+    text = re.sub(
+        r"targetSdk\s*=\s*flutter\.targetSdkVersion",
+        "targetSdk = 36",
+        text,
+    )
+    text = re.sub(
+        r"targetSdk\s*=\s*\d+",
+        lambda m: "targetSdk = 36" if int(m.group(0).split("=")[1].strip()) < 36 else m.group(0),
+        text,
+    )
+
     # Configure permanent release keystore if android/key.properties is present
     if "keystorePropertiesFile" not in text:
         keystore_loader = (
@@ -98,6 +110,8 @@ def patch_groovy(path: Path) -> None:
     text = re.sub(r"compileSdk\s*=\s*flutter\.compileSdkVersion", "compileSdk = 37", text)
     text = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 24", text)
     text = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", text)
+    text = re.sub(r"targetSdkVersion\s+flutter\.targetSdkVersion", "targetSdkVersion 36", text)
+    text = re.sub(r"targetSdk\s*=\s*flutter\.targetSdkVersion", "targetSdk = 36", text)
 
     if "coreLibraryDesugaringEnabled" not in text:
         text = re.sub(

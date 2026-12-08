@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.10+10` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.11+11` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -86,8 +86,10 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.10+10`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.11+11`)
 
+- **`v1.0.11+11` Güncellemesi:**
+  - `scripts/patch_android_gradle.py` içine açık `targetSdk = 36` yaması eklendi; `UpdateService` güncelleme penceresinde algılanan cihaz mimarisini (`arm64-v8a` / `armeabi-v7a` / `x86_64`) gösterip indirmeden önce mimari URL'sini tekrar doğrular.
 - **`v1.0.10+10` Güncellemesi:**
   - Android ABI'ye göre ayrılmış 3 APK üretimi (`--split-per-abi`: `EkipChat-armeabi-v7a.apk`, `EkipChat-arm64-v8a.apk`, `EkipChat-x86_64.apk`) ve `MainActivity.kt` + `UpdateService` ile cihaz mimarisine otomatik APK seçimi.
   - Teslim/Okundu bilgisi gerçek zamanlı + lifecycle + periyodik senkronizasyonu (`loadMessages`, `refreshConversationMembers`, `WidgetsBindingObserver`), ve `görüldü` göstergesinin düz 2D içi dolu yeşil daireye dönüştürülmesi (`DeliveryStatusDot`).
