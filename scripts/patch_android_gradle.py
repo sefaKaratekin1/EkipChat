@@ -69,6 +69,11 @@ def patch_kts(path: Path) -> None:
             '                storePassword = keystoreProperties.getProperty("storePassword")\n'
             "            }\n"
             "        }\n"
+            "    }\n\n"
+            "    packaging {\n"
+            "        jniLibs {\n"
+            "            useLegacyPackaging = true\n"
+            "        }\n"
             "    }\n\n    buildTypes {"
         )
         text = text.replace("buildTypes {", signing_block, 1)

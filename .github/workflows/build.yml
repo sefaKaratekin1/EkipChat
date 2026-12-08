@@ -200,11 +200,13 @@ jobs:
           if [ -n "$TURN_CREDENTIAL" ]; then
             DART_DEFINES="$DART_DEFINES --dart-define=TURN_CREDENTIAL=$TURN_CREDENTIAL"
           fi
-          flutter build apk --release --split-per-abi $DART_DEFINES
           mkdir -p build/apk_out
-          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk build/apk_out/EkipChat-armeabi-v7a.apk
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk build/apk_out/EkipChat-arm64-v8a.apk
-          cp build/app/outputs/flutter-apk/app-x86_64-release.apk build/apk_out/EkipChat-x86_64.apk
+          flutter build apk --release --target-platform android-arm $DART_DEFINES
+          cp build/app/outputs/flutter-apk/app-release.apk build/apk_out/EkipChat-armeabi-v7a.apk
+          flutter build apk --release --target-platform android-arm64 $DART_DEFINES
+          cp build/app/outputs/flutter-apk/app-release.apk build/apk_out/EkipChat-arm64-v8a.apk
+          flutter build apk --release --target-platform android-x64 $DART_DEFINES
+          cp build/app/outputs/flutter-apk/app-release.apk build/apk_out/EkipChat-x86_64.apk
           ls -lh build/apk_out/
 
       - name: Upload APK artifacts
