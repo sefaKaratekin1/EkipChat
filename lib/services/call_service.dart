@@ -245,6 +245,20 @@ class CallService extends ChangeNotifier {
     final myId = _myId;
     if (myId == null || _phase != CallPhase.idle) return;
 
+    for (final conv in chatService.conversations) {
+      if (conv.id == conversationId && !conv.isGroup) {
+        final peer = conv.peerProfile(myId);
+        if (peer != null && chatService.isDmBlocked(peer.id)) {
+          _callStatusNote = chatService.isBlockedByMe(peer.id)
+              ? 'Engellediğiniz kişiyi arayamazsınız.'
+              : 'Bu kişi sizi engellediği için arama başlatılamıyor.';
+          notifyListeners();
+          return;
+        }
+        break;
+      }
+    }
+
     final granted = await _ensurePermissions(needVideo: isVideo);
     if (!granted) {
       _callStatusNote = 'Mikrofon veya kamera izni verilmedi.';

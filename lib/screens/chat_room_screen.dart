@@ -664,11 +664,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
       return;
     }
     final s = AppStrings.of(context);
+    final conv = _conv;
     final myId = widget.authService.currentProfile?.id ?? '';
+    final peer = conv != null && !conv.isGroup ? conv.peerProfile(myId) : null;
+    final isDmBlocked = peer != null && widget.chatService.isDmBlocked(peer.id);
     final isOwn = msg.senderId == myId;
     final myReaction = widget.chatService.myReactionFor(msg.id);
     final myMod = widget.chatService.moderationFor(widget.conversationId);
-    final canReact = !(myMod?.isRestricted ?? false);
+    final canReact = !(myMod?.isRestricted ?? false) && !isDmBlocked;
     HapticFeedback.mediumImpact();
 
     showCupertinoModalPopup<void>(
@@ -755,13 +758,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                 ),
               CupertinoActionSheet(
                 actions: [
-                  CupertinoActionSheetAction(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      _activateReply(msg);
-                    },
-                    child: Text(s.reply),
-                  ),
+                  if (!(myMod?.isRestricted ?? false) && !isDmBlocked)
+                    CupertinoActionSheetAction(
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        _activateReply(msg);
+                      },
+                      child: Text(s.reply),
+                    ),
                   if ((msg.payload?.text ?? '').isNotEmpty)
                     CupertinoActionSheetAction(
                       onPressed: () {
@@ -770,7 +774,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                       },
                       child: Text(s.copy),
                     ),
-                  if (isOwn && msg.messageType == 'text')
+                  if (isOwn && msg.messageType == 'text' && !isDmBlocked)
                     CupertinoActionSheetAction(
                       onPressed: () {
                         Navigator.of(ctx).pop();
@@ -785,7 +789,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                       },
                       child: Text(s.edit),
                     ),
-                  if (isOwn)
+                  if (isOwn && !isDmBlocked)
                     CupertinoActionSheetAction(
                       isDestructiveAction: true,
                       onPressed: () async {
@@ -904,6 +908,86 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     return '${names[0]} +${names.length - 1}';
   }
 
+  Future<void> _unblockPeer(UserProfile peer) async {
+    try {
+      await widget.chatService.unblockUser(peer.id);
+    } catch (_) {
+      if (!mounted) return;
+      showCupertinoDialog<void>(
+        context: context,
+        builder: (ctx) => CupertinoAlertDialog(
+          title: const Text('Hata'),
+          content: const Text('Engel kaldırılamadı.'),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Tamam'),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  Widget _buildDmBlockedBanner(
+    BuildContext context, {
+    required UserProfile peer,
+    required bool blockedMe,
+    required bool iBlocked,
+  }) {
+    final text = blockedMe
+        ? 'Bu kişi sizi engelledi, boşuna yazıp da zamanınızı harcamayın diye bunu size söylüyoruz.'
+        : 'Bu kişiyi engellediniz.';
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(
+                CupertinoIcons.nosign,
+                color: CupertinoColors.systemRed,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  text,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                    color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (iBlocked) ...[
+            const SizedBox(height: 6),
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              minimumSize: const Size(0, 30),
+              color: CupertinoColors.tertiarySystemFill.resolveFrom(context),
+              borderRadius: BorderRadius.circular(16),
+              onPressed: () => _unblockPeer(peer),
+              child: const Text(
+                'Engeli Kaldır',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: CupertinoColors.systemBlue,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
@@ -924,6 +1008,10 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     final myMod = widget.chatService.moderationFor(widget.conversationId);
     final isBanned = myMod?.isBanned ?? false;
     final isMuted = myMod?.isMuted ?? false;
+    final peer = conv != null && !conv.isGroup ? conv.peerProfile(myId) : null;
+    final iBlocked = peer != null && widget.chatService.isBlockedByMe(peer.id);
+    final blockedMe = peer != null && widget.chatService.hasBlockedMe(peer.id);
+    final isDmBlocked = iBlocked || blockedMe;
 
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
@@ -992,7 +1080,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
             CupertinoButton(
               padding: const EdgeInsets.symmetric(horizontal: 6),
               minimumSize: const Size(36, 36),
-              onPressed: isBanned
+              onPressed: (isBanned || isDmBlocked)
                   ? null
                   : () {
                       HapticFeedback.lightImpact();
@@ -1006,7 +1094,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
             CupertinoButton(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               minimumSize: const Size(36, 36),
-              onPressed: isBanned
+              onPressed: (isBanned || isDmBlocked)
                   ? null
                   : () {
                       HapticFeedback.lightImpact();
@@ -1231,7 +1319,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                           myUserId: myId,
                           deliveryStatus: deliveryStatus,
                           onLongPress: () => _onMessageLongPress(msg),
-                          onSwipeReply: (isMuted || isBanned)
+                          onSwipeReply: (isMuted || isBanned || isDmBlocked)
                               ? null
                               : () => _activateReply(msg),
                           onReactionsTap: () => _showReactionsSheet(msg),
@@ -1239,11 +1327,11 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                       },
                     )),
             ),
-            if (!isBanned && typingIds.isNotEmpty)
+            if (!isBanned && !isDmBlocked && typingIds.isNotEmpty)
               TypingIndicatorBubble(
                 typingLabel: _typingLabel(conv, typingIds),
               ),
-            if (_replyingTo != null || _editingMessage != null)
+            if (!isDmBlocked && (_replyingTo != null || _editingMessage != null))
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -1326,7 +1414,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                     ),
                   ),
                 ),
-                child: isMuted
+                child: isDmBlocked
+                    ? _buildDmBlockedBanner(
+                        context,
+                        peer: peer,
+                        blockedMe: blockedMe,
+                        iBlocked: iBlocked,
+                      )
+                    : (isMuted
                     ? Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -1459,7 +1554,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                             ),
                           ),
                       ],
-                    )),
+                    ))),
               ),
           ],
         ),

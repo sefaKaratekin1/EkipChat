@@ -305,6 +305,19 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
             },
             child: Text(s.safetyNumbers),
           ),
+          CupertinoActionSheetAction(
+            isDestructiveAction:
+                !widget.chatService.isBlockedByMe(profile.id),
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _toggleBlockUser(profile);
+            },
+            child: Text(
+              widget.chatService.isBlockedByMe(profile.id)
+                  ? 'Engeli Kaldır'
+                  : 'Kişiyi Engelle',
+            ),
+          ),
           if (conv.isGroup &&
               amIAdmin &&
               modState != null &&
@@ -345,6 +358,64 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
           onPressed: () => Navigator.of(ctx).pop(),
           child: Text(s.cancel),
         ),
+      ),
+    );
+  }
+
+  Future<void> _toggleBlockUser(UserProfile user) async {
+    final isBlocked = widget.chatService.isBlockedByMe(user.id);
+    if (isBlocked) {
+      try {
+        await widget.chatService.unblockUser(user.id);
+      } catch (_) {
+        if (!mounted) return;
+        _showBlockError('Engel kaldırılamadı.');
+      }
+      return;
+    }
+
+    final confirmed = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text('${user.displayName} Engellensin mi?'),
+        content: const Text(
+          'Engellediğiniz kişi size doğrudan mesaj gönderemez, tepki bırakamaz ve sizi arayamaz.',
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(AppStrings.of(ctx).cancel),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Engelle'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await widget.chatService.blockUser(user.id);
+    } catch (_) {
+      if (!mounted) return;
+      _showBlockError('Kullanıcı engellenemedi.');
+    }
+  }
+
+  void _showBlockError(String message) {
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: const Text('Hata'),
+        content: Text(message),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Tamam'),
+          ),
+        ],
       ),
     );
   }
@@ -498,13 +569,17 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     child: CupertinoButton(
                       color: HigTheme.groupedCardColor(context),
                       padding: const EdgeInsets.symmetric(vertical: 12),
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                        widget.callService.startCall(
-                          conversationId: conv.id,
-                          isVideo: false,
-                        );
-                      },
+                      onPressed: (!conv.isGroup &&
+                              peer != null &&
+                              widget.chatService.isDmBlocked(peer.id))
+                          ? null
+                          : () {
+                              Navigator.of(context).pop();
+                              widget.callService.startCall(
+                                conversationId: conv.id,
+                                isVideo: false,
+                              );
+                            },
                       child: Column(
                         children: [
                           const Icon(CupertinoIcons.phone_fill),
@@ -519,13 +594,17 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     child: CupertinoButton(
                       color: HigTheme.groupedCardColor(context),
                       padding: const EdgeInsets.symmetric(vertical: 12),
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                        widget.callService.startCall(
-                          conversationId: conv.id,
-                          isVideo: true,
-                        );
-                      },
+                      onPressed: (!conv.isGroup &&
+                              peer != null &&
+                              widget.chatService.isDmBlocked(peer.id))
+                          ? null
+                          : () {
+                              Navigator.of(context).pop();
+                              widget.callService.startCall(
+                                conversationId: conv.id,
+                                isVideo: true,
+                              );
+                            },
                       child: Column(
                         children: [
                           const Icon(CupertinoIcons.video_camera_solid),
@@ -540,6 +619,9 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
             ),
             if (!conv.isGroup && peer != null)
               CupertinoListSection.insetGrouped(
+                footer: widget.chatService.hasBlockedMe(peer.id)
+                    ? const Text('Bu kişi sizi engelledi.')
+                    : null,
                 children: [
                   CupertinoListTile(
                     leading: const Icon(
@@ -549,6 +631,27 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     title: Text(s.safetyNumbers),
                     trailing: const CupertinoListTileChevron(),
                     onTap: () => _showSafetyNumberDialog(peer),
+                  ),
+                  CupertinoListTile(
+                    leading: Icon(
+                      widget.chatService.isBlockedByMe(peer.id)
+                          ? CupertinoIcons.check_mark_circled
+                          : CupertinoIcons.nosign,
+                      color: widget.chatService.isBlockedByMe(peer.id)
+                          ? CupertinoColors.systemBlue
+                          : CupertinoColors.systemRed,
+                    ),
+                    title: Text(
+                      widget.chatService.isBlockedByMe(peer.id)
+                          ? 'Engeli Kaldır'
+                          : 'Kişiyi Engelle',
+                      style: TextStyle(
+                        color: widget.chatService.isBlockedByMe(peer.id)
+                            ? CupertinoColors.systemBlue
+                            : CupertinoColors.systemRed,
+                      ),
+                    ),
+                    onTap: () => _toggleBlockUser(peer),
                   ),
                 ],
               ),

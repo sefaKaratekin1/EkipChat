@@ -28,6 +28,8 @@ class ChatService extends ChangeNotifier {
   final Map<String, RealtimeChannel> _typingChannels = {};
   final Map<String, Map<String, GroupModerationState>> _moderationByConv = {};
   final Map<String, Map<String, MessageReaction>> _reactionsByMessage = {};
+  final Set<String> _blockedByMe = {};
+  final Set<String> _blockedMe = {};
 
   RealtimeChannel? _dbRealtimeChannel;
   String? _activeConversationId;
@@ -63,6 +65,11 @@ class ChatService extends ChangeNotifier {
     return _moderationByConv[conversationId]?[uid];
   }
 
+  bool isBlockedByMe(String userId) => _blockedByMe.contains(userId);
+  bool hasBlockedMe(String userId) => _blockedMe.contains(userId);
+  bool isDmBlocked(String peerUserId) =>
+      _blockedByMe.contains(peerUserId) || _blockedMe.contains(peerUserId);
+
   String? get _myId => authService.currentProfile?.id;
   PrivateKeyBundle? get _myBundle => authService.identityBundle;
 
@@ -78,6 +85,7 @@ class ChatService extends ChangeNotifier {
   /// Starts realtime listeners and loads all conversations.
   Future<void> initialize() async {
     await refreshConversations();
+    await loadUserBlocks();
     _startRealtimeListeners();
   }
 
@@ -142,7 +150,93 @@ class ChatService extends ChangeNotifier {
         table: 'message_reactions',
         callback: (payload) => unawaited(_handleReactionEvent(payload)),
       )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'user_blocks',
+        callback: _handleUserBlockEvent,
+      )
       ..subscribe();
+  }
+
+  Future<void> loadUserBlocks() async {
+    final myId = _myId;
+    if (myId == null) return;
+    try {
+      final rows = await _client
+          .from('user_blocks')
+          .select('blocker_id, blocked_id');
+      final byMe = <String>{};
+      final blockedMe = <String>{};
+      for (final row in rows) {
+        final blockerId = row['blocker_id'] as String?;
+        final blockedId = row['blocked_id'] as String?;
+        if (blockerId == myId && blockedId != null) {
+          byMe.add(blockedId);
+        } else if (blockedId == myId && blockerId != null) {
+          blockedMe.add(blockerId);
+        }
+      }
+      _blockedByMe
+        ..clear()
+        ..addAll(byMe);
+      _blockedMe
+        ..clear()
+        ..addAll(blockedMe);
+      notifyListeners();
+    } catch (_) {
+      // user_blocks table may not exist until migration 009 is applied.
+    }
+  }
+
+  void _handleUserBlockEvent(PostgresChangePayload payload) {
+    final myId = _myId;
+    if (myId == null) return;
+    if (payload.eventType == PostgresChangeEvent.delete) {
+      final blockerId = payload.oldRecord['blocker_id'] as String?;
+      final blockedId = payload.oldRecord['blocked_id'] as String?;
+      if (blockerId == myId && blockedId != null) {
+        if (_blockedByMe.remove(blockedId)) notifyListeners();
+      } else if (blockedId == myId && blockerId != null) {
+        if (_blockedMe.remove(blockerId)) notifyListeners();
+      } else {
+        unawaited(loadUserBlocks());
+      }
+      return;
+    }
+    final blockerId = payload.newRecord['blocker_id'] as String?;
+    final blockedId = payload.newRecord['blocked_id'] as String?;
+    if (blockerId == myId && blockedId != null) {
+      if (_blockedByMe.add(blockedId)) notifyListeners();
+    } else if (blockedId == myId && blockerId != null) {
+      if (_blockedMe.add(blockerId)) notifyListeners();
+    }
+  }
+
+  Future<void> blockUser(String targetUserId) async {
+    final myId = _myId;
+    if (myId == null || targetUserId == myId) return;
+    await _client.from('user_blocks').upsert(
+      {
+        'blocker_id': myId,
+        'blocked_id': targetUserId,
+      },
+      onConflict: 'blocker_id,blocked_id',
+    );
+    _blockedByMe.add(targetUserId);
+    notifyListeners();
+  }
+
+  Future<void> unblockUser(String targetUserId) async {
+    final myId = _myId;
+    if (myId == null || targetUserId == myId) return;
+    await _client
+        .from('user_blocks')
+        .delete()
+        .eq('blocker_id', myId)
+        .eq('blocked_id', targetUserId);
+    _blockedByMe.remove(targetUserId);
+    notifyListeners();
   }
 
   void _subscribeTypingChannel(String conversationId) {
@@ -1552,6 +1646,8 @@ class ChatService extends ChangeNotifier {
     _conversations.clear();
     _moderationByConv.clear();
     _reactionsByMessage.clear();
+    _blockedByMe.clear();
+    _blockedMe.clear();
     _signPubCache.clear();
     super.dispose();
   }

@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.12+12` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.13+13` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -49,6 +49,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
      - `006_security_hardening.sql`: `get_my_vault_salt()`, `profiles` sütun/immutability koruması, `conversation_members` rol yükseltme ve DM enjeksiyon engeli, admin-only `bump_conversation_epoch`, `conversation_key_envelopes` değişmezliği, `call_logs`/`call_signals`/`decline_call` sıkılaştırması, RPC boyut/varlık kontrolleri.
      - `007_message_reactions.sql`: E2EE şifreli mesaj tepkileri (`message_reactions` tablosu, RLS, `REPLICA IDENTITY FULL` ve Realtime).
      - `008_delivery_receipts.sql`: `conversation_members.last_delivered_at`, sunucu zamanlı `mark_conversation_read` / `mark_conversations_delivered` RPC'leri.
+     - `009_user_blocks.sql`: `user_blocks` tablosu, `is_dm_blocked` fonksiyonu, DM mesaj/tepki/medya/arama engeli RLS & RPC zorlaması ve Realtime yayını.
 3. **iOS Kurulum Aracı (Ücretsiz Apple ID):**
    - Ücretli Apple Developer hesabı olmadığı için `EkipChat-unsigned.ipa` üretilir; kullanıcılar **AltStore / SideStore / Sideloadly / TrollStore** ile kurar.
    - Kısıt: Ücretsiz hesapla APNs / VoIP PushKit çalışmadığından uygulama tamamen kapatıldığında uzak push gelmez; uygulama açıkken/arka planda yerel bildirimler (`flutter_local_notifications`) çalışır.
@@ -86,8 +87,10 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.12+12`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.13+13`)
 
+- **`v1.0.13+13` Güncellemesi:**
+  - Kişi engelleme sistemi (`009_user_blocks.sql` + `001_init.sql` senkronu, `ChatService`, `CallService`, `ChatInfoScreen`, `ChatRoomScreen`): DM sohbetlerinde ve grup üye menüsünden engelleme/engel kaldırma, sunucu tarafı RLS/RPC mesaj/tepki/medya/arama engeli, canlı Realtime güncellemesi ve engellenen kişiye sohbet altında uyarı metni.
 - **`v1.0.12+12` Güncellemesi:**
   - `.github/workflows/build.yml` içinde 3 ABI (`android-arm`, `android-arm64`, `android-x64`) için ayrı `--target-platform` APK derlemesi, `scripts/patch_android_gradle.py` içinde Android 15/16 `arm64-v8a` kurulum hatasını önlemek için `packaging { jniLibs { useLegacyPackaging = true } }`.
 - **`v1.0.11+11` Güncellemesi:**
