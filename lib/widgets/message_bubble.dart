@@ -11,10 +11,10 @@ import '../services/chat_service.dart';
 import '../theme/hig_theme.dart';
 import 'voice_note_player.dart';
 
-/// Displays message delivery/read state using circles/sphere instead of checkmarks:
+/// Displays message delivery/read state using flat 2D circles:
 /// - sent: hollow gray circle
 /// - delivered: filled gray circle
-/// - read: filled blue 3D sphere
+/// - read: flat filled 2D green circle
 class DeliveryStatusDot extends StatelessWidget {
   final MessageDeliveryStatus status;
   final bool onBlueBubble;
@@ -60,32 +60,14 @@ class DeliveryStatusDot extends StatelessWidget {
         );
       case MessageDeliveryStatus.read:
         return Container(
-          width: size + 1,
-          height: size + 1,
+          width: size,
+          height: size,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            gradient: const RadialGradient(
-              center: Alignment(-0.32, -0.35),
-              radius: 0.85,
-              colors: [
-                Color(0xFF7CE0FF),
-                Color(0xFF0A84FF),
-                Color(0xFF0040DD),
-              ],
-            ),
-            border: Border.all(
-              color: onBlueBubble
-                  ? const Color(0xE6FFFFFF)
-                  : const Color(0x55007AFF),
-              width: onBlueBubble ? 1.0 : 0.6,
-            ),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x400A84FF),
-                blurRadius: 3,
-                offset: Offset(0, 1),
-              ),
-            ],
+            color: const Color(0xFF34C759),
+            border: onBlueBubble
+                ? Border.all(color: const Color(0xD9FFFFFF), width: 0.9)
+                : null,
           ),
         );
     }

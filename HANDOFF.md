@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.9+9` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.10+10` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -86,8 +86,11 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.9+9`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.10+10`)
 
+- **`v1.0.10+10` Güncellemesi:**
+  - Android ABI'ye göre ayrılmış 3 APK üretimi (`--split-per-abi`: `EkipChat-armeabi-v7a.apk`, `EkipChat-arm64-v8a.apk`, `EkipChat-x86_64.apk`) ve `MainActivity.kt` + `UpdateService` ile cihaz mimarisine otomatik APK seçimi.
+  - Teslim/Okundu bilgisi gerçek zamanlı + lifecycle + periyodik senkronizasyonu (`loadMessages`, `refreshConversationMembers`, `WidgetsBindingObserver`), ve `görüldü` göstergesinin düz 2D içi dolu yeşil daireye dönüştürülmesi (`DeliveryStatusDot`).
 - **`v1.0.9+9` Güncellemesi:**
   - Mesajlarda daire/küre tabanlı gönderildi (gri içi boş daire), iletildi (içi dolu gri daire) ve görüldü (içi dolu mavi küre) durumu (`008_delivery_receipts.sql`, `DeliveryStatusDot`, `ChatsListScreen` ve `ChatRoomScreen`).
   - Sohbet ekranında mesaj barının üstünde animasyonlu üç noktalı yazıyor balonu (`TypingIndicatorBubble`) + sohbet listesinde canlı `yazıyor...` göstergesi.

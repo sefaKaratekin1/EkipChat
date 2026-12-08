@@ -36,7 +36,8 @@ class ChatRoomScreen extends StatefulWidget {
   State<ChatRoomScreen> createState() => _ChatRoomScreenState();
 }
 
-class _ChatRoomScreenState extends State<ChatRoomScreen> {
+class _ChatRoomScreenState extends State<ChatRoomScreen>
+    with WidgetsBindingObserver {
   static const List<String> _quickReactionEmojis = [
     '👍',
     '❤️',
@@ -69,6 +70,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   Duration _recordingDuration = Duration.zero;
   Timer? _typingDebounce;
   Timer? _restrictionTickTimer;
+  Timer? _receiptSyncTimer;
   bool _sentTypingTrue = false;
   DateTime? _lastTypingSentAt;
 
@@ -78,6 +80,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.chatService.addListener(_onChatUpdated);
     widget.callService.addListener(_onChatUpdated);
     widget.chatService.setActiveConversation(widget.conversationId);
@@ -88,10 +91,26 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
         setState(() {});
       }
     });
+    _receiptSyncTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (mounted) {
+        unawaited(
+          widget.chatService.refreshConversationMembers(widget.conversationId),
+        );
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(widget.chatService.markConversationRead(widget.conversationId));
+      unawaited(widget.chatService.loadMessages(widget.conversationId));
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (_sentTypingTrue) {
       unawaited(widget.chatService.sendTypingIndicator(
         widget.conversationId,
@@ -101,6 +120,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
     _typingDebounce?.cancel();
     _recordingTimer?.cancel();
     _restrictionTickTimer?.cancel();
+    _receiptSyncTimer?.cancel();
     _audioRecorder.dispose();
     widget.chatService.setActiveConversation(null);
     widget.chatService.removeListener(_onChatUpdated);

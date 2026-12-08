@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 
 import '../l10n/app_strings.dart';
@@ -26,13 +28,15 @@ class HomeTabsScreen extends StatefulWidget {
   State<HomeTabsScreen> createState() => _HomeTabsScreenState();
 }
 
-class _HomeTabsScreenState extends State<HomeTabsScreen> {
+class _HomeTabsScreenState extends State<HomeTabsScreen>
+    with WidgetsBindingObserver {
   late final ChatService _chatService;
   late final CallService _callService;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _chatService = ChatService(authService: widget.authService);
     _callService = CallService(
       authService: widget.authService,
@@ -41,6 +45,13 @@ class _HomeTabsScreenState extends State<HomeTabsScreen> {
     _chatService.addListener(_onStateChanged);
     _callService.addListener(_onStateChanged);
     _boot();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(_chatService.refreshConversations());
+    }
   }
 
   Future<void> _boot() async {
@@ -54,6 +65,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _chatService.removeListener(_onStateChanged);
     _callService.removeListener(_onStateChanged);
     _callService.dispose();

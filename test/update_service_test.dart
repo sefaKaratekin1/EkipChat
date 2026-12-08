@@ -16,8 +16,8 @@ void main() {
 
     test('detects newer version or newer build number', () {
       const newerVer = UpdateInfo(
-        latestVersion: '1.0.10',
-        buildNumber: 9,
+        latestVersion: '1.0.11',
+        buildNumber: 10,
         isCritical: true,
         title: 'Kritik',
         message: 'Güncelleyin',
@@ -26,8 +26,8 @@ void main() {
       expect(UpdateService.isNewerThanCurrent(newerVer), isTrue);
 
       const sameVerNewBuild = UpdateInfo(
-        latestVersion: '1.0.9',
-        buildNumber: 10,
+        latestVersion: '1.0.10',
+        buildNumber: 11,
         isCritical: false,
         title: 'Opsiyonel',
         message: 'Yeni build',
@@ -36,14 +36,38 @@ void main() {
       expect(UpdateService.isNewerThanCurrent(sameVerNewBuild), isTrue);
 
       const sameCurrent = UpdateInfo(
-        latestVersion: '1.0.9',
-        buildNumber: 9,
+        latestVersion: '1.0.10',
+        buildNumber: 10,
         isCritical: false,
         title: 'Aynı',
         message: 'Aynı',
         downloadUrl: 'https://example.com',
       );
       expect(UpdateService.isNewerThanCurrent(sameCurrent), isFalse);
+    });
+
+    test('resolves ABI-specific Android APK download URLs', () {
+      const genericUrl =
+          'https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.10/EkipChat.apk';
+      const arm64Url =
+          'https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.10/EkipChat-arm64-v8a.apk';
+
+      expect(
+        UpdateService.resolveDownloadUrlForAbi(genericUrl, 'arm64-v8a'),
+        arm64Url,
+      );
+      expect(
+        UpdateService.resolveDownloadUrlForAbi(arm64Url, 'armeabi-v7a'),
+        'https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.10/EkipChat-armeabi-v7a.apk',
+      );
+      expect(
+        UpdateService.resolveDownloadUrlForAbi(arm64Url, 'x86_64'),
+        'https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.10/EkipChat-x86_64.apk',
+      );
+      expect(
+        UpdateService.resolveDownloadUrlForAbi(arm64Url, 'unknown-abi'),
+        arm64Url,
+      );
     });
   });
 

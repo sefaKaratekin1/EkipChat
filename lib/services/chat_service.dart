@@ -69,7 +69,8 @@ class ChatService extends ChangeNotifier {
   void setActiveConversation(String? conversationId) {
     _activeConversationId = conversationId;
     if (conversationId != null) {
-      markConversationRead(conversationId);
+      unawaited(markConversationRead(conversationId));
+      unawaited(refreshConversationMembers(conversationId));
       _subscribeTypingChannel(conversationId);
     }
   }
@@ -517,17 +518,17 @@ class ChatService extends ChangeNotifier {
   }
 
   Future<List<ChatMessage>> loadMessages(String conversationId) async {
-    final conv = _conversations.cast<ConversationItem?>().firstWhere(
-          (c) => c?.id == conversationId,
-          orElse: () => null,
-        );
-    var members = conv?.members ?? const <ConversationMember>[];
-    if (members.isEmpty) {
-      final memberRows = await _client
-          .from('conversation_members')
-          .select('*, profiles(${AuthService.publicProfileColumns})')
-          .eq('conversation_id', conversationId);
-      members = memberRows.map((m) => ConversationMember.fromMap(m)).toList();
+    final memberRows = await _client
+        .from('conversation_members')
+        .select('*, profiles(${AuthService.publicProfileColumns})')
+        .eq('conversation_id', conversationId);
+    final members =
+        memberRows.map((m) => ConversationMember.fromMap(m)).toList();
+
+    final convIdx = _conversations.indexWhere((c) => c.id == conversationId);
+    if (convIdx != -1) {
+      _conversations[convIdx] =
+          _conversations[convIdx].copyWith(members: members);
     }
 
     await loadModerationStates(conversationId);
@@ -547,6 +548,9 @@ class ChatService extends ChangeNotifier {
 
     _messagesByConv[conversationId] = decrypted;
     notifyListeners();
+    if (_activeConversationId == conversationId) {
+      unawaited(markConversationRead(conversationId));
+    }
     return decrypted;
   }
 
@@ -1004,8 +1008,69 @@ class ChatService extends ChangeNotifier {
       }
 
       final idx = _conversations.indexWhere((c) => c.id == conversationId);
-      if (idx != -1 && _conversations[idx].unreadCount > 0) {
-        _conversations[idx] = _conversations[idx].copyWith(unreadCount: 0);
+      if (idx != -1) {
+        final conv = _conversations[idx];
+        final nowUtc = DateTime.now().toUtc();
+        final updatedMembers = conv.members.map((m) {
+          if (m.userId == myId) {
+            return m.copyWith(
+              lastReadAt: m.lastReadAt.isBefore(nowUtc) ? nowUtc : m.lastReadAt,
+              lastDeliveredAt: m.lastDeliveredAt == null ||
+                      m.lastDeliveredAt!.isBefore(nowUtc)
+                  ? nowUtc
+                  : m.lastDeliveredAt,
+            );
+          }
+          return m;
+        }).toList();
+        _conversations[idx] = conv.copyWith(
+          unreadCount: 0,
+          members: updatedMembers,
+        );
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> refreshConversationMembers(String conversationId) async {
+    final myId = _myId;
+    if (myId == null) return;
+    try {
+      final rows = await _client
+          .from('conversation_members')
+          .select('user_id, role, last_read_at, last_delivered_at')
+          .eq('conversation_id', conversationId);
+      final convIdx = _conversations.indexWhere((c) => c.id == conversationId);
+      if (convIdx == -1) return;
+
+      final conv = _conversations[convIdx];
+      final byUser = <String, Map<String, dynamic>>{
+        for (final r in rows) (r['user_id'] as String): r,
+      };
+      var changed = false;
+      final updatedMembers = conv.members.map((m) {
+        final row = byUser[m.userId];
+        if (row == null) return m;
+        final newRead = DateTime.tryParse(row['last_read_at'] as String? ?? '');
+        final newDelivered = row['last_delivered_at'] != null
+            ? DateTime.tryParse(row['last_delivered_at'] as String)
+            : null;
+        final newRole = row['role'] as String?;
+        if (newRead != m.lastReadAt ||
+            newDelivered != m.lastDeliveredAt ||
+            (newRole != null && newRole != m.role)) {
+          changed = true;
+          return m.copyWith(
+            role: newRole,
+            lastReadAt: newRead,
+            lastDeliveredAt: newDelivered,
+          );
+        }
+        return m;
+      }).toList();
+
+      if (changed) {
+        _conversations[convIdx] = conv.copyWith(members: updatedMembers);
         notifyListeners();
       }
     } catch (_) {}
