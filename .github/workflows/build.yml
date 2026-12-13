@@ -310,7 +310,7 @@ jobs:
           if [ -n "$TURN_CREDENTIAL" ]; then
             DART_DEFINES="$DART_DEFINES --dart-define=TURN_CREDENTIAL=$TURN_CREDENTIAL"
           fi
-          flutter build web --release $DART_DEFINES
+          flutter build web --release --pwa-strategy=none --no-web-resources-cdn $DART_DEFINES
 
       - name: Upload Web PWA artifact
         uses: actions/upload-artifact@v4

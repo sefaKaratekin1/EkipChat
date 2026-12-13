@@ -14,26 +14,57 @@ import 'theme/hig_theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await AppConfig.load();
-  await NotificationService.initialize();
+
+  try {
+    await AppConfig.load();
+  } catch (_) {}
+
+  try {
+    await NotificationService.initialize();
+  } catch (_) {}
 
   final appState = AppState();
-  await appState.load();
+  try {
+    await appState.load();
+  } catch (_) {}
 
-  if (AppConfig.isConfigured) {
-    await Supabase.initialize(
-      url: AppConfig.supabaseUrl,
-      publishableKey: AppConfig.supabaseAnonKey,
-    );
+  var supabaseReady = false;
+  String? startupError;
+
+  if (AppConfig.isConfigured &&
+      AppConfig.isValidHttpsUrl(AppConfig.supabaseUrl) &&
+      !AppConfig.isForbiddenSecretKey(AppConfig.supabaseAnonKey)) {
+    try {
+      await Supabase.initialize(
+        url: AppConfig.supabaseUrl.trim(),
+        publishableKey: AppConfig.supabaseAnonKey.trim(),
+      );
+      supabaseReady = true;
+    } catch (e) {
+      startupError = e.toString();
+    }
   }
 
-  runApp(EkipChatApp(appState: appState));
+  runApp(
+    EkipChatApp(
+      appState: appState,
+      startupError: startupError,
+      supabaseInitialized: supabaseReady,
+    ),
+  );
 }
 
 class EkipChatApp extends StatefulWidget {
   final AppState appState;
+  final String? startupError;
+  final bool supabaseInitialized;
 
-  const EkipChatApp({super.key, required this.appState});
+  const EkipChatApp({
+    super.key,
+    required this.appState,
+    this.startupError,
+    this.supabaseInitialized = true,
+  });
 
   @override
   State<EkipChatApp> createState() => _EkipChatAppState();
@@ -43,7 +74,8 @@ class _EkipChatAppState extends State<EkipChatApp> {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final AuthService _authService = AuthService();
   bool _checkingSession = true;
-  bool _serverReady = AppConfig.isConfigured;
+  late bool _serverReady =
+      widget.supabaseInitialized && AppConfig.isConfigured;
 
   @override
   void initState() {
@@ -93,7 +125,45 @@ class _EkipChatAppState extends State<EkipChatApp> {
         widget.appState.forcedBrightness ?? platformBrightness;
 
     Widget home;
-    if (!_serverReady) {
+    if (widget.startupError != null && !_serverReady) {
+      home = CupertinoPageScaffold(
+        child: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    CupertinoIcons.exclamationmark_triangle_fill,
+                    size: 44,
+                    color: CupertinoColors.systemRed,
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Bağlantı Başlatılamadı',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    widget.startupError!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: CupertinoColors.secondaryLabel,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    } else if (!_serverReady) {
       home = SetupServerScreen(
         onConfigured: () {
           setState(() {

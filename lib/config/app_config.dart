@@ -72,24 +72,49 @@ class AppConfig {
   }
 
   static Future<void> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (_envSupabaseUrl.isEmpty) {
-      final storedUrl = prefs.getString(_prefSupabaseUrl) ?? '';
-      supabaseUrl = isValidHttpsUrl(storedUrl) ? storedUrl.trim() : '';
+    final envUrl = _envSupabaseUrl.trim();
+    if (envUrl.isNotEmpty) {
+      supabaseUrl = isValidHttpsUrl(envUrl) ? envUrl : '';
     }
-    if (_envSupabaseAnonKey.isEmpty) {
-      final storedKey = prefs.getString(_prefSupabaseAnonKey) ?? '';
-      supabaseAnonKey =
-          isForbiddenSecretKey(storedKey) ? '' : storedKey.trim();
+    final envKey = _envSupabaseAnonKey.trim();
+    if (envKey.isNotEmpty) {
+      supabaseAnonKey = isForbiddenSecretKey(envKey) ? '' : envKey;
     }
-    if (_envTurnUrl.isEmpty) {
-      turnUrl = prefs.getString(_prefTurnUrl) ?? '';
+    final envTurnUrl = _envTurnUrl.trim();
+    if (envTurnUrl.isNotEmpty) {
+      turnUrl = envTurnUrl;
     }
-    if (_envTurnUsername.isEmpty) {
-      turnUsername = prefs.getString(_prefTurnUsername) ?? '';
+    final envTurnUsername = _envTurnUsername.trim();
+    if (envTurnUsername.isNotEmpty) {
+      turnUsername = envTurnUsername;
     }
-    if (_envTurnCredential.isEmpty) {
-      turnCredential = prefs.getString(_prefTurnCredential) ?? '';
+    final envTurnCredential = _envTurnCredential.trim();
+    if (envTurnCredential.isNotEmpty) {
+      turnCredential = envTurnCredential;
+    }
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (envUrl.isEmpty) {
+        final storedUrl = prefs.getString(_prefSupabaseUrl) ?? '';
+        supabaseUrl = isValidHttpsUrl(storedUrl) ? storedUrl.trim() : '';
+      }
+      if (envKey.isEmpty) {
+        final storedKey = prefs.getString(_prefSupabaseAnonKey) ?? '';
+        supabaseAnonKey =
+            isForbiddenSecretKey(storedKey) ? '' : storedKey.trim();
+      }
+      if (envTurnUrl.isEmpty) {
+        turnUrl = (prefs.getString(_prefTurnUrl) ?? '').trim();
+      }
+      if (envTurnUsername.isEmpty) {
+        turnUsername = (prefs.getString(_prefTurnUsername) ?? '').trim();
+      }
+      if (envTurnCredential.isEmpty) {
+        turnCredential = (prefs.getString(_prefTurnCredential) ?? '').trim();
+      }
+    } catch (_) {
+      // Restricted browser storage modes must not abort startup before runApp().
     }
   }
 

@@ -20,13 +20,103 @@
 
   <title>EkipChat</title>
 
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #0b141a;
+      color: #e9edef;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    @media (prefers-color-scheme: light) {
+      html, body {
+        background-color: #ffffff;
+        color: #111b21;
+      }
+    }
+    #ekip-boot-loader {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 24px;
+      text-align: center;
+    }
+    #ekip-boot-loader img {
+      width: 72px;
+      height: 72px;
+      border-radius: 18px;
+    }
+    #ekip-boot-spinner {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: 3px solid rgba(0, 122, 255, 0.25);
+      border-top-color: #007AFF;
+      animation: ekipSpin 0.85s linear infinite;
+    }
+    @keyframes ekipSpin {
+      to { transform: rotate(360deg); }
+    }
+    #ekip-boot-error {
+      display: none;
+      max-width: 480px;
+      margin-top: 8px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: rgba(255, 59, 48, 0.14);
+      border: 1px solid rgba(255, 59, 48, 0.45);
+      font-size: 13px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    #ekip-boot-reload {
+      margin-top: 10px;
+      padding: 8px 14px;
+      border: 0;
+      border-radius: 8px;
+      background: #007AFF;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+  </style>
+
   <script>
     (function () {
       let swRegPromise = null;
       if ('serviceWorker' in navigator) {
-        swRegPromise = navigator.serviceWorker.register('ekip_sw.js').catch(function () {
-          return null;
-        });
+        swRegPromise = navigator.serviceWorker
+          .getRegistrations()
+          .then(function (regs) {
+            return Promise.all(
+              regs.map(function (r) {
+                var url =
+                  (r.active && r.active.scriptURL) ||
+                  (r.installing && r.installing.scriptURL) ||
+                  (r.waiting && r.waiting.scriptURL) ||
+                  '';
+                if (url.indexOf('flutter_service_worker.js') !== -1) {
+                  return r.unregister().catch(function () {});
+                }
+                return Promise.resolve();
+              })
+            );
+          })
+          .catch(function () {})
+          .then(function () {
+            return navigator.serviceWorker.register('ekip_sw.js');
+          })
+          .catch(function () {
+            return null;
+          });
       }
 
       window.ekipGetNotifPerm = function () {
@@ -134,6 +224,52 @@
   </script>
 </head>
 <body>
+  <div id="ekip-boot-loader">
+    <img src="icons/Icon-192.png" alt="EkipChat">
+    <div id="ekip-boot-spinner"></div>
+    <div id="ekip-boot-status" style="font-size: 15px; font-weight: 500;">EkipChat yükleniyor...</div>
+    <div id="ekip-boot-error">
+      <div style="font-weight: 600; margin-bottom: 6px;">Uygulama başlatılırken bir hata oluştu</div>
+      <div id="ekip-boot-error-text"></div>
+      <button id="ekip-boot-reload" type="button" onclick="window.location.reload()">Sayfayı Yenile</button>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var firstFrameRendered = false;
+      function showBootError(msg) {
+        if (firstFrameRendered) return;
+        var loader = document.getElementById('ekip-boot-loader');
+        var spinner = document.getElementById('ekip-boot-spinner');
+        var status = document.getElementById('ekip-boot-status');
+        var errBox = document.getElementById('ekip-boot-error');
+        var errText = document.getElementById('ekip-boot-error-text');
+        if (loader) loader.style.display = 'flex';
+        if (spinner) spinner.style.display = 'none';
+        if (status) status.style.display = 'none';
+        if (errText && msg && !errText.textContent) {
+          errText.textContent = String(msg);
+        }
+        if (errBox) errBox.style.display = 'block';
+      }
+      window.addEventListener('flutter-first-frame', function () {
+        firstFrameRendered = true;
+        var loader = document.getElementById('ekip-boot-loader');
+        if (loader && loader.parentNode) {
+          loader.parentNode.removeChild(loader);
+        }
+      });
+      window.addEventListener('error', function (event) {
+        var msg = (event && event.message) || 'Bilinmeyen betik hatası';
+        showBootError(msg);
+      });
+      window.addEventListener('unhandledrejection', function (event) {
+        var reason = event && event.reason;
+        var msg = reason && (reason.message || String(reason));
+        showBootError(msg || 'Başlatma sırasında beklenmeyen hata');
+      });
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
