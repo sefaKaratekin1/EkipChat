@@ -9,6 +9,7 @@ class UserProfile {
   final String avatarColor;
   final String? avatarUrl;
   final int? memberNumber;
+  final bool isModerator;
   final String identityDhPub;
   final String identitySignPub;
   final DateTime lastSeenAt;
@@ -21,6 +22,7 @@ class UserProfile {
     required this.avatarColor,
     this.avatarUrl,
     this.memberNumber,
+    this.isModerator = false,
     required this.identityDhPub,
     required this.identitySignPub,
     required this.lastSeenAt,
@@ -36,6 +38,7 @@ class UserProfile {
       avatarColor: map['avatar_color'] as String? ?? '#007AFF',
       avatarUrl: map['avatar_url'] as String?,
       memberNumber: (map['member_number'] as num?)?.toInt(),
+      isModerator: map['is_moderator'] as bool? ?? false,
       identityDhPub: map['identity_dh_pub'] as String? ?? '',
       identitySignPub: map['identity_sign_pub'] as String? ?? '',
       lastSeenAt: DateTime.tryParse(map['last_seen_at'] as String? ?? '') ??
@@ -50,6 +53,7 @@ class UserProfile {
     String? avatarUrl,
     bool clearAvatar = false,
     int? memberNumber,
+    bool? isModerator,
     DateTime? lastSeenAt,
   }) {
     return UserProfile(
@@ -60,6 +64,7 @@ class UserProfile {
       avatarColor: avatarColor ?? this.avatarColor,
       avatarUrl: clearAvatar ? null : (avatarUrl ?? this.avatarUrl),
       memberNumber: memberNumber ?? this.memberNumber,
+      isModerator: isModerator ?? this.isModerator,
       identityDhPub: identityDhPub,
       identitySignPub: identitySignPub,
       lastSeenAt: lastSeenAt ?? this.lastSeenAt,
@@ -580,5 +585,156 @@ class MessageReaction {
     required this.epoch,
     required this.emoji,
     required this.updatedAt,
+  });
+}
+
+enum TicketCategory {
+  webAccount('web_account', 'Web Hesap Oluşturma'),
+  connection('connection', 'Bağlantı'),
+  accountAccess('account_access', 'Hesap & Giriş'),
+  bugReport('bug_report', 'Hata Bildirimi'),
+  callMedia('call_media', 'Arama & Medya'),
+  other('other', 'Diğer');
+
+  final String dbValue;
+  final String label;
+
+  const TicketCategory(this.dbValue, this.label);
+
+  String get prefixBadge => '[$label]';
+
+  static TicketCategory fromDb(String? raw) {
+    final normalized = (raw ?? '').trim().toLowerCase();
+    for (final cat in TicketCategory.values) {
+      if (cat.dbValue == normalized) return cat;
+    }
+    return TicketCategory.other;
+  }
+}
+
+class SupportTicketMessage {
+  final String id;
+  final String? senderUserId;
+  final String senderName;
+  final bool isModReply;
+  final String body;
+  final DateTime createdAt;
+
+  const SupportTicketMessage({
+    required this.id,
+    this.senderUserId,
+    required this.senderName,
+    required this.isModReply,
+    required this.body,
+    required this.createdAt,
+  });
+
+  factory SupportTicketMessage.fromMap(Map<String, dynamic> map) {
+    return SupportTicketMessage(
+      id: map['id'] as String? ?? '',
+      senderUserId: map['sender_user_id'] as String?,
+      senderName: map['sender_name'] as String? ?? 'Kullanıcı',
+      isModReply: map['is_mod_reply'] as bool? ?? false,
+      body: map['body'] as String? ?? '',
+      createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
+          DateTime.now(),
+    );
+  }
+}
+
+class SupportTicket {
+  final String id;
+  final int ticketNumber;
+  final String ticketCode;
+  final TicketCategory category;
+  final String status;
+  final String subject;
+  final String description;
+  final String? requestedUsername;
+  final String contactName;
+  final String? userId;
+  final String? assignedModId;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final List<SupportTicketMessage> messages;
+
+  const SupportTicket({
+    required this.id,
+    required this.ticketNumber,
+    required this.ticketCode,
+    required this.category,
+    required this.status,
+    required this.subject,
+    required this.description,
+    this.requestedUsername,
+    required this.contactName,
+    this.userId,
+    this.assignedModId,
+    required this.createdAt,
+    required this.updatedAt,
+    this.messages = const [],
+  });
+
+  String get statusLabel {
+    switch (status) {
+      case 'answered':
+        return 'Yanıtlandı';
+      case 'closed':
+        return 'Kapalı';
+      default:
+        return 'Açık';
+    }
+  }
+
+  factory SupportTicket.fromMap(Map<String, dynamic> map) {
+    final rawMsgs = map['messages'];
+    final msgs = rawMsgs is List
+        ? rawMsgs
+            .whereType<Map>()
+            .map((m) =>
+                SupportTicketMessage.fromMap(Map<String, dynamic>.from(m)))
+            .toList()
+        : const <SupportTicketMessage>[];
+
+    return SupportTicket(
+      id: map['id'] as String? ?? '',
+      ticketNumber: (map['ticket_number'] as num?)?.toInt() ?? 0,
+      ticketCode: map['ticket_code'] as String? ?? '',
+      category: TicketCategory.fromDb(map['category'] as String?),
+      status: map['status'] as String? ?? 'open',
+      subject: map['subject'] as String? ?? '',
+      description: map['description'] as String? ?? '',
+      requestedUsername: map['requested_username'] as String?,
+      contactName: map['contact_name'] as String? ?? '',
+      userId: map['user_id'] as String?,
+      assignedModId: map['assigned_mod_id'] as String?,
+      createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
+          DateTime.now(),
+      updatedAt: DateTime.tryParse(map['updated_at'] as String? ?? '') ??
+          DateTime.now(),
+      messages: msgs,
+    );
+  }
+}
+
+class CreatedTicketResult {
+  final SupportTicket ticket;
+  final String accessCode;
+
+  const CreatedTicketResult({
+    required this.ticket,
+    required this.accessCode,
+  });
+}
+
+class IssuedInviteResult {
+  final String inviteCode;
+  final String? allowedUsername;
+  final SupportTicket ticket;
+
+  const IssuedInviteResult({
+    required this.inviteCode,
+    this.allowedUsername,
+    required this.ticket,
   });
 }

@@ -1,0 +1,763 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+
+import '../models/models.dart';
+import '../services/auth_service.dart';
+import '../services/support_service.dart';
+import '../widgets/member_tag_badge.dart';
+
+class ModTicketsScreen extends StatefulWidget {
+  final AuthService authService;
+  final bool embedded;
+
+  const ModTicketsScreen({
+    super.key,
+    required this.authService,
+    this.embedded = false,
+  });
+
+  @override
+  State<ModTicketsScreen> createState() => _ModTicketsScreenState();
+}
+
+class _ModTicketsScreenState extends State<ModTicketsScreen> {
+  String? _statusFilter; // null = Tümü, 'open', 'answered', 'closed'
+  TicketCategory? _categoryFilter;
+  bool _loading = false;
+  String? _error;
+  List<SupportTicket> _tickets = [];
+
+  bool get _isMod => widget.authService.currentProfile?.isModerator == true;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isMod) {
+      _loadTickets();
+    }
+  }
+
+  Future<void> _loadTickets() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final rows = await SupportService.modListTickets(
+        status: _statusFilter,
+        category: _categoryFilter,
+      );
+      if (mounted) setState(() => _tickets = rows);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _openDetail(SupportTicket ticket) {
+    Navigator.of(context).push(
+      CupertinoPageRoute(
+        builder: (_) => _ModTicketDetailScreen(
+          initialTicket: ticket,
+          onUpdated: _loadTickets,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_isMod) {
+      return CupertinoPageScaffold(
+        navigationBar: CupertinoNavigationBar(
+          automaticallyImplyLeading: !widget.embedded,
+          middle: const Text('Mod Ticket Paneli'),
+        ),
+        child: const SafeArea(
+          child: Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'Bu panel yalnızca yetkili moderatörler (osman, afsin, sefa) içindir.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        automaticallyImplyLeading: !widget.embedded,
+        middle: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Mod Ticket Paneli'),
+            SizedBox(width: 8),
+            ModBadge(fontSize: 10),
+          ],
+        ),
+        trailing: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: _loading ? null : _loadTickets,
+          child: const Icon(CupertinoIcons.refresh),
+        ),
+      ),
+      child: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: CupertinoSlidingSegmentedControl<String>(
+                      groupValue: _statusFilter ?? 'all',
+                      onValueChanged: (v) {
+                        if (v == null) return;
+                        setState(() => _statusFilter = v == 'all' ? null : v);
+                        _loadTickets();
+                      },
+                      children: const {
+                        'all': Padding(
+                          padding: EdgeInsets.symmetric(vertical: 6),
+                          child: Text('Tümü', style: TextStyle(fontSize: 13)),
+                        ),
+                        'open': Padding(
+                          padding: EdgeInsets.symmetric(vertical: 6),
+                          child: Text('Açık', style: TextStyle(fontSize: 13)),
+                        ),
+                        'answered': Padding(
+                          padding: EdgeInsets.symmetric(vertical: 6),
+                          child:
+                              Text('Yanıtlandı', style: TextStyle(fontSize: 13)),
+                        ),
+                        'closed': Padding(
+                          padding: EdgeInsets.symmetric(vertical: 6),
+                          child: Text('Kapalı', style: TextStyle(fontSize: 13)),
+                        ),
+                      },
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  height: 42,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    children: [
+                      _filterChip(
+                        label: 'Tüm Konular',
+                        selected: _categoryFilter == null,
+                        onTap: () {
+                          setState(() => _categoryFilter = null);
+                          _loadTickets();
+                        },
+                      ),
+                      ...TicketCategory.values.map(
+                        (cat) => _filterChip(
+                          label: cat.label,
+                          selected: _categoryFilter == cat,
+                          onTap: () {
+                            setState(() => _categoryFilter = cat);
+                            _loadTickets();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(
+                        color: CupertinoColors.systemRed,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: _loading
+                      ? const Center(child: CupertinoActivityIndicator())
+                      : _tickets.isEmpty
+                          ? Center(
+                              child: Text(
+                                'Seçili filtrede ticket bulunamadı.',
+                                style: TextStyle(
+                                  color: CupertinoColors.secondaryLabel
+                                      .resolveFrom(context),
+                                ),
+                              ),
+                            )
+                          : ListView.builder(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                              itemCount: _tickets.length,
+                              itemBuilder: (ctx, i) {
+                                final t = _tickets[i];
+                                return _ModTicketRow(
+                                  ticket: t,
+                                  onTap: () => _openDetail(t),
+                                );
+                              },
+                            ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _filterChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8, top: 4, bottom: 4),
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected
+                ? CupertinoColors.systemPurple
+                : CupertinoColors.secondarySystemGroupedBackground
+                    .resolveFrom(context),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: selected
+                  ? CupertinoColors.white
+                  : CupertinoColors.label.resolveFrom(context),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ModTicketRow extends StatelessWidget {
+  final SupportTicket ticket;
+  final VoidCallback onTap;
+
+  const _ModTicketRow({required this.ticket, required this.onTap});
+
+  Color _statusColor() {
+    switch (ticket.status) {
+      case 'answered':
+        return CupertinoColors.systemGreen;
+      case 'closed':
+        return CupertinoColors.systemGrey;
+      default:
+        return CupertinoColors.systemOrange;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final statusColor = _statusColor();
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: CupertinoColors.secondarySystemGroupedBackground
+              .resolveFrom(context),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: CupertinoColors.systemBlue.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    ticket.category.prefixBadge,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: CupertinoColors.systemBlue,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '${ticket.ticketCode} · ${ticket.contactName}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    ticket.statusLabel,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: statusColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              ticket.subject,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+            if (ticket.requestedUsername != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'İstenen Kullanıcı Adı: @${ticket.requestedUsername}',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: CupertinoColors.systemPurple,
+                ),
+              ),
+            ],
+            const SizedBox(height: 4),
+            Text(
+              ticket.description,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13.5,
+                color: CupertinoColors.secondaryLabel.resolveFrom(context),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ModTicketDetailScreen extends StatefulWidget {
+  final SupportTicket initialTicket;
+  final VoidCallback onUpdated;
+
+  const _ModTicketDetailScreen({
+    required this.initialTicket,
+    required this.onUpdated,
+  });
+
+  @override
+  State<_ModTicketDetailScreen> createState() => _ModTicketDetailScreenState();
+}
+
+class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
+  late SupportTicket _ticket;
+  final _replyCtrl = TextEditingController();
+  late final TextEditingController _inviteUserCtrl;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticket = widget.initialTicket;
+    _inviteUserCtrl =
+        TextEditingController(text: _ticket.requestedUsername ?? '');
+  }
+
+  @override
+  void dispose() {
+    _replyCtrl.dispose();
+    _inviteUserCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendModReply() async {
+    final text = _replyCtrl.text.trim();
+    if (text.isEmpty || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final updated = await SupportService.modReplyTicket(
+        ticketId: _ticket.id,
+        body: text,
+      );
+      _replyCtrl.clear();
+      if (mounted) {
+        setState(() => _ticket = updated);
+        widget.onUpdated();
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _setStatus(String status) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final updated = await SupportService.modUpdateTicketStatus(
+        ticketId: _ticket.id,
+        status: status,
+      );
+      if (mounted) {
+        setState(() => _ticket = updated);
+        widget.onUpdated();
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _issueWebInvite() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await SupportService.modIssueWebInvite(
+        ticketId: _ticket.id,
+        allowedUsername: _inviteUserCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      setState(() => _ticket = res.ticket);
+      widget.onUpdated();
+
+      await Clipboard.setData(ClipboardData(text: res.inviteCode));
+      if (!mounted) return;
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (ctx) => CupertinoAlertDialog(
+          title: const Text('Web Hesap Davet Kodu Üretildi'),
+          content: Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+              children: [
+                Text(
+                  res.inviteCode,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: CupertinoColors.systemBlue,
+                  ),
+                ),
+                if (res.allowedUsername != null) ...[
+                  const SizedBox(height: 6),
+                  Text('Kullanıcı Adı: @${res.allowedUsername}'),
+                ],
+                const SizedBox(height: 8),
+                const Text(
+                  'Kod panoya kopyalandı ve ticket yanıtı olarak kullanıcıya otomatik iletildi.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Tamam'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: Text('${_ticket.ticketCode} · ${_ticket.statusLabel}'),
+      ),
+      child: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: Column(
+              children: [
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: CupertinoColors
+                              .secondarySystemGroupedBackground
+                              .resolveFrom(context),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${_ticket.category.prefixBadge} ${_ticket.subject}',
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Gönderen: ${_ticket.contactName}',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: CupertinoColors.secondaryLabel
+                                    .resolveFrom(context),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(_ticket.description),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                CupertinoButton(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  minimumSize: const Size(0, 28),
+                                  color: CupertinoColors.systemOrange
+                                      .withValues(alpha: 0.16),
+                                  onPressed:
+                                      _busy ? null : () => _setStatus('open'),
+                                  child: const Text(
+                                    'Açık Yap',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: CupertinoColors.systemOrange,
+                                    ),
+                                  ),
+                                ),
+                                CupertinoButton(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  minimumSize: const Size(0, 28),
+                                  color: CupertinoColors.systemGreen
+                                      .withValues(alpha: 0.16),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _setStatus('answered'),
+                                  child: const Text(
+                                    'Yanıtlandı',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: CupertinoColors.systemGreen,
+                                    ),
+                                  ),
+                                ),
+                                CupertinoButton(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  minimumSize: const Size(0, 28),
+                                  color: CupertinoColors.systemGrey
+                                      .withValues(alpha: 0.2),
+                                  onPressed:
+                                      _busy ? null : () => _setStatus('closed'),
+                                  child: const Text(
+                                    'Kapat',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: CupertinoColors.systemGrey,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_ticket.category == TicketCategory.webAccount &&
+                          _ticket.status != 'closed') ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: CupertinoColors.systemPurple
+                                .withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Web Hesap Oluşturma Onayı',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: CupertinoColors.systemPurple,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              CupertinoTextField(
+                                controller: _inviteUserCtrl,
+                                placeholder:
+                                    'Kullanıcı adı (boşsa kullanıcı seçer)',
+                              ),
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                width: double.infinity,
+                                child: CupertinoButton.filled(
+                                  onPressed: _busy ? null : _issueWebInvite,
+                                  child: const Text(
+                                    'Tek Kullanımlık Davet Kodu Üret',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      ..._ticket.messages.map(
+                        (m) => Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: m.isModReply
+                                ? CupertinoColors.systemPurple
+                                    .withValues(alpha: 0.1)
+                                : CupertinoColors
+                                    .secondarySystemGroupedBackground
+                                    .resolveFrom(context),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    m.senderName,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                  if (m.isModReply) ...[
+                                    const SizedBox(width: 6),
+                                    const ModBadge(fontSize: 10),
+                                  ],
+                                  const Spacer(),
+                                  Text(
+                                    DateFormat('dd.MM HH:mm')
+                                        .format(m.createdAt.toLocal()),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: CupertinoColors.tertiaryLabel
+                                          .resolveFrom(context),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(m.body, style: const TextStyle(fontSize: 14)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(
+                        color: CupertinoColors.systemRed,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                        color: CupertinoColors.separator.resolveFrom(context),
+                        width: 0.5,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: CupertinoTextField(
+                          controller: _replyCtrl,
+                          placeholder: 'MOD olarak yanıt yazın...',
+                          minLines: 1,
+                          maxLines: 4,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      CupertinoButton.filled(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        onPressed: _busy ? null : _sendModReply,
+                        child: _busy
+                            ? const CupertinoActivityIndicator(
+                                color: CupertinoColors.white,
+                              )
+                            : const Text('Yanıtla'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

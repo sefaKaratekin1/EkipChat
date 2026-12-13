@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
@@ -51,7 +52,11 @@ class DeviceIdService {
     final storedPref = prefs.getString(_prefDeviceToken);
 
     String resolved;
-    if (Platform.isAndroid) {
+    if (kIsWeb) {
+      resolved = storedSecure ??
+          storedPref ??
+          hashNativeId('web', const Uuid().v4());
+    } else if (Platform.isAndroid) {
       final androidId = await _getNativeId();
       if (androidId != null &&
           androidId.isNotEmpty &&

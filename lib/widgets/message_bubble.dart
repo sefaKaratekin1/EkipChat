@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
@@ -8,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/chat_service.dart';
+import '../services/web_bridge.dart';
 import '../theme/hig_theme.dart';
 import 'voice_note_player.dart';
 
@@ -211,6 +213,19 @@ class _MessageBubbleState extends State<MessageBubble>
     try {
       final bytes = await widget.chatService.downloadAndDecryptMedia(payload);
       final safeName = MessageBubble.sanitizeFileName(payload.fileName);
+      if (kIsWeb) {
+        final ok = await downloadWebBytes(
+          bytes: bytes,
+          fileName: safeName,
+          mimeType: payload.mimeType ?? 'application/octet-stream',
+        );
+        if (mounted) {
+          setState(() => _savedInfo = ok
+              ? 'İndirme başlatıldı: $safeName'
+              : 'Tarayıcı indirmesi başlatılamadı.');
+        }
+        return;
+      }
       Directory targetDir;
       String friendlyLocation;
 

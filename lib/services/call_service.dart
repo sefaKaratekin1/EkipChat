@@ -211,6 +211,7 @@ class CallService extends ChangeNotifier {
   }
 
   Future<bool> _ensurePermissions({required bool needVideo}) async {
+    if (kIsWeb) return true;
     final perms = <Permission>[Permission.microphone];
     if (needVideo) perms.add(Permission.camera);
     final statuses = await perms.request();
@@ -220,6 +221,7 @@ class CallService extends ChangeNotifier {
   }
 
   Future<void> _configureAudioRouting() async {
+    if (kIsWeb) return;
     if (Platform.isIOS) {
       await Helper.setAppleAudioConfiguration(
         AppleAudioConfiguration(

@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -107,16 +109,25 @@ class _VoiceNotePlayerState extends State<VoiceNotePlayer> {
       try {
         final bytes =
             await widget.chatService.downloadAndDecryptMedia(widget.payload);
-        final dir = await getTemporaryDirectory();
         final ext = _resolveExtension();
-        final safeHash = (widget.payload.storagePath ??
-                '${DateTime.now().millisecondsSinceEpoch}')
-            .hashCode
-            .abs();
-        final file = File('${dir.path}/audio_$safeHash.$ext');
-        await file.writeAsBytes(bytes, flush: true);
-        _localFilePath = file.path;
-        await _player.setFilePath(file.path);
+        if (kIsWeb) {
+          final mime = widget.payload.mimeType?.trim().isNotEmpty == true
+              ? widget.payload.mimeType!.trim()
+              : 'audio/${ext == 'mp3' ? 'mpeg' : ext}';
+          final dataUri = 'data:$mime;base64,${base64Encode(bytes)}';
+          _localFilePath = dataUri;
+          await _player.setUrl(dataUri);
+        } else {
+          final dir = await getTemporaryDirectory();
+          final safeHash = (widget.payload.storagePath ??
+                  '${DateTime.now().millisecondsSinceEpoch}')
+              .hashCode
+              .abs();
+          final file = File('${dir.path}/audio_$safeHash.$ext');
+          await file.writeAsBytes(bytes, flush: true);
+          _localFilePath = file.path;
+          await _player.setFilePath(file.path);
+        }
       } catch (_) {
         if (mounted) {
           setState(() => _errorText = 'Ses dosyası oynatılamadı');

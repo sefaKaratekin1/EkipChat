@@ -1,0 +1,81 @@
+import 'package:ekip_chat/models/models.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('Support tickets, categories, and moderator badges', () {
+    test('maps ticket category prefixes cleanly', () {
+      expect(TicketCategory.webAccount.dbValue, equals('web_account'));
+      expect(TicketCategory.webAccount.label, equals('Web Hesap Oluşturma'));
+      expect(
+        TicketCategory.webAccount.prefixBadge,
+        equals('[Web Hesap Oluşturma]'),
+      );
+      expect(TicketCategory.connection.prefixBadge, equals('[Bağlantı]'));
+      expect(TicketCategory.other.prefixBadge, equals('[Diğer]'));
+
+      expect(
+        TicketCategory.fromDb('web_account'),
+        equals(TicketCategory.webAccount),
+      );
+      expect(
+        TicketCategory.fromDb('connection'),
+        equals(TicketCategory.connection),
+      );
+      expect(
+        TicketCategory.fromDb('unknown_prefix'),
+        equals(TicketCategory.other),
+      );
+    });
+
+    test('parses SupportTicket and SupportTicketMessage from RPC JSON', () {
+      final ticket = SupportTicket.fromMap({
+        'id': 't-1',
+        'ticket_number': 4,
+        'ticket_code': 'TKT-0004',
+        'category': 'web_account',
+        'status': 'answered',
+        'subject': 'Web hesabı istiyorum',
+        'description': 'iOS ana ekrandan gireceğim.',
+        'requested_username': 'ali_can',
+        'contact_name': 'Ali',
+        'created_at': '2026-12-13T20:00:00Z',
+        'updated_at': '2026-12-13T20:05:00Z',
+        'messages': [
+          {
+            'id': 'm-1',
+            'sender_name': 'Sefa',
+            'is_mod_reply': true,
+            'body': 'Davet kodunuz: EKIP-ABCD1234',
+            'created_at': '2026-12-13T20:05:00Z',
+          },
+        ],
+      });
+
+      expect(ticket.ticketCode, equals('TKT-0004'));
+      expect(ticket.category, equals(TicketCategory.webAccount));
+      expect(ticket.statusLabel, equals('Yanıtlandı'));
+      expect(ticket.requestedUsername, equals('ali_can'));
+      expect(ticket.messages.length, equals(1));
+      expect(ticket.messages.first.isModReply, isTrue);
+      expect(ticket.messages.first.senderName, equals('Sefa'));
+    });
+
+    test('parses and preserves UserProfile.isModerator', () {
+      final mod = UserProfile.fromMap({
+        'id': 'u-1',
+        'username': 'sefa',
+        'display_name': 'Sefa',
+        'is_moderator': true,
+        'member_number': 1,
+      });
+      expect(mod.isModerator, isTrue);
+      expect(mod.copyWith(displayName: 'Sefa K.').isModerator, isTrue);
+
+      final regular = UserProfile.fromMap({
+        'id': 'u-2',
+        'username': 'mehmet',
+      });
+      expect(regular.isModerator, isFalse);
+    });
+  });
+}

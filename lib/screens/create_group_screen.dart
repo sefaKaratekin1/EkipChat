@@ -8,6 +8,7 @@ import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../theme/hig_theme.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/member_tag_badge.dart';
 import 'chat_room_screen.dart';
 
 class CreateGroupScreen extends StatefulWidget {
@@ -232,7 +233,20 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                     avatarUrl: u.avatarUrl,
                     size: 40,
                   ),
-                  title: Text(u.displayName),
+                  title: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          u.displayName,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (u.isModerator) ...[
+                        const SizedBox(width: 6),
+                        const ModBadge(fontSize: 10),
+                      ],
+                    ],
+                  ),
                   subtitle: Text(u.handleWithTag),
                   trailing: Icon(
                     isSelected

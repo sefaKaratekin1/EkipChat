@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="description" content="EkipChat — Uçtan Uca Şifreli Sohbet, Arama ve Destek Platformu">
+
+  <!-- iOS Home Screen PWA ("Ana Ekrana Ekle") -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="EkipChat">
+  <meta name="theme-color" content="#007AFF">
+
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+
+  <title>EkipChat</title>
+
+  <script>
+    (function () {
+      let swRegPromise = null;
+      if ('serviceWorker' in navigator) {
+        swRegPromise = navigator.serviceWorker.register('ekip_sw.js').catch(function () {
+          return null;
+        });
+      }
+
+      window.ekipGetNotifPerm = function () {
+        if (!('Notification' in window)) return 'unsupported';
+        return Notification.permission || 'default';
+      };
+
+      window.ekipRequestNotifPerm = async function () {
+        if (!('Notification' in window)) return 'unsupported';
+        try {
+          return await Notification.requestPermission();
+        } catch (e) {
+          return 'denied';
+        }
+      };
+
+      window.ekipShowNotification = async function (title, body, tag) {
+        if (!('Notification' in window)) return;
+        if (Notification.permission !== 'granted') return;
+        const opts = {
+          body: String(body || ''),
+          icon: 'icons/Icon-192.png',
+          badge: 'icons/Icon-192.png',
+          tag: String(tag || 'ekipchat'),
+          renotify: true
+        };
+        try {
+          if (swRegPromise) {
+            const reg = await swRegPromise;
+            if (reg && typeof reg.showNotification === 'function') {
+              await reg.showNotification(String(title || 'EkipChat'), opts);
+              return;
+            }
+          }
+        } catch (_) {}
+        try {
+          new Notification(String(title || 'EkipChat'), opts);
+        } catch (_) {}
+      };
+
+      window.ekipIsPageHidden = function () {
+        try {
+          return document.visibilityState === 'hidden' || !document.hasFocus();
+        } catch (_) {
+          return false;
+        }
+      };
+
+      window.ekipIsStandalonePwa = function () {
+        try {
+          return window.matchMedia('(display-mode: standalone)').matches ||
+            window.navigator.standalone === true;
+        } catch (_) {
+          return false;
+        }
+      };
+
+      window.ekipIsIosSafari = function () {
+        try {
+          const ua = navigator.userAgent || '';
+          const isIos = /iPad|iPhone|iPod/.test(ua) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+          return isIos && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua);
+        } catch (_) {
+          return false;
+        }
+      };
+
+      window.ekipDownloadBase64 = function (b64, fileName, mimeType) {
+        try {
+          const raw = atob(b64);
+          const arr = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+          const blob = new Blob([arr], { type: mimeType || 'application/octet-stream' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = fileName || 'dosya';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+          return true;
+        } catch (_) {
+          return false;
+        }
+      };
+
+      window.ekipFetchBlobBase64 = async function (blobUrl) {
+        try {
+          const res = await fetch(blobUrl);
+          const buf = await res.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let bin = '';
+          const chunk = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunk) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+          }
+          return btoa(bin);
+        } catch (_) {
+          return null;
+        }
+      };
+    })();
+  </script>
+</head>
+<body>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

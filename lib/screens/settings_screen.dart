@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -8,10 +9,13 @@ import '../services/app_state.dart';
 import '../services/auth_service.dart';
 import '../services/crypto_service.dart';
 import '../services/notification_service.dart';
+import '../services/web_bridge.dart';
 import '../theme/hig_theme.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/member_tag_badge.dart';
+import 'mod_tickets_screen.dart';
 import 'setup_server_screen.dart';
+import 'support_tickets_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final AppState appState;
@@ -221,7 +225,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                   ),
-                  if (profile.memberTag != null)
+                  if (profile.memberTag != null || profile.isModerator)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: Row(
@@ -236,8 +240,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   .resolveFrom(ctx),
                             ),
                           ),
-                          const SizedBox(width: 6),
-                          MemberTagBadge(tag: profile.memberTag!),
+                          if (profile.memberTag != null) ...[
+                            const SizedBox(width: 6),
+                            MemberTagBadge(tag: profile.memberTag!),
+                          ],
+                          if (profile.isModerator) ...[
+                            const SizedBox(width: 6),
+                            const ModBadge(),
+                          ],
                         ],
                       ),
                     ),
@@ -545,6 +555,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               const SizedBox(width: 8),
                               MemberTagBadge(tag: profile.memberTag!),
                             ],
+                            if (profile.isModerator) ...[
+                              const SizedBox(width: 6),
+                              const ModBadge(),
+                            ],
                           ],
                         ),
                         subtitle: Text(
@@ -640,14 +654,79 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         color: CupertinoColors.systemRed,
                       ),
                       title: Text(s.notificationsLabel),
+                      subtitle: kIsWeb
+                          ? Text(
+                              switch (NotificationService.webPermissionStatus) {
+                                'granted' => 'Tarayıcı izni açık',
+                                'denied' => 'Tarayıcı bildirimleri engellendi',
+                                'default' =>
+                                  isWebIosSafari() && !isWebStandalonePwa()
+                                      ? 'iOS için Ana Ekrana Ekle gerekli'
+                                      : 'İzin istemek için açın',
+                                _ => 'Bu tarayıcıda desteklenmiyor',
+                              },
+                              style: const TextStyle(fontSize: 12),
+                            )
+                          : null,
                       trailing: CupertinoSwitch(
                         value: _notificationsEnabled,
                         onChanged: (val) async {
                           await NotificationService.setEnabled(val);
-                          setState(() => _notificationsEnabled = val);
+                          if (val && kIsWeb) {
+                            await NotificationService.requestWebPermission();
+                          }
+                          if (mounted) {
+                            setState(() => _notificationsEnabled = val);
+                          }
                         },
                       ),
                     ),
+                  ],
+                ),
+                CupertinoListSection.insetGrouped(
+                  header: const Text('DESTEK VE MODERASYON'),
+                  children: [
+                    CupertinoListTile(
+                      leading: const Icon(
+                        CupertinoIcons.tickets_fill,
+                        color: CupertinoColors.systemBlue,
+                      ),
+                      title: const Text('Destek & Ticket Sistemi'),
+                      trailing: const CupertinoListTileChevron(),
+                      onTap: () {
+                        Navigator.of(context, rootNavigator: true).push(
+                          CupertinoPageRoute(
+                            builder: (_) => SupportTicketsScreen(
+                              authService: widget.authService,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    if (profile?.isModerator == true)
+                      CupertinoListTile(
+                        leading: const Icon(
+                          CupertinoIcons.shield_fill,
+                          color: CupertinoColors.systemPurple,
+                        ),
+                        title: const Row(
+                          children: [
+                            Text('Mod Ticket Paneli'),
+                            SizedBox(width: 8),
+                            ModBadge(fontSize: 10),
+                          ],
+                        ),
+                        trailing: const CupertinoListTileChevron(),
+                        onTap: () {
+                          Navigator.of(context, rootNavigator: true).push(
+                            CupertinoPageRoute(
+                              builder: (_) => ModTicketsScreen(
+                                authService: widget.authService,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                   ],
                 ),
                 CupertinoListSection.insetGrouped(

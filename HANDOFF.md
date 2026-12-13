@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.17+17` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.18+18` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -53,6 +53,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
      - `009_user_blocks.sql`: `user_blocks` tablosu, `is_dm_blocked` fonksiyonu, DM mesaj/tepki/medya/arama engeli RLS & RPC zorlaması ve Realtime yayını.
      - `010_profile_member_numbers.sql`: `profiles.member_number` sırası/kolonu, mevcut kullanıcıların kayıt sırasına göre `#001, #002, ...` doldurulması, sunucu tarafı `BEFORE INSERT` atama ve değiştirilemezlik koruması.
      - `011_android_push_tokens.sql`: Android FCM push token tablosu (`user_push_tokens`) ve `register_push_token` / `unregister_push_token` RPC'leri.
+     - `012_web_tickets_and_mods.sql`: `profiles.is_moderator` (`osman`, `afsin`, `sefa`), değişmezlik koruması, parametreli RPC tabanlı `support_tickets` / `support_ticket_messages` ve tek kullanımlık `web_account_invites` sistemi.
 3. **iOS Kurulum Aracı (Ücretsiz Apple ID):**
    - Ücretli Apple Developer hesabı olmadığı için `EkipChat-unsigned.ipa` üretilir; kullanıcılar **AltStore / SideStore / Sideloadly / TrollStore** ile kurar.
    - Kısıt: Ücretsiz hesapla APNs / VoIP PushKit çalışmadığından uygulama tamamen kapatıldığında uzak push gelmez; uygulama açıkken/arka planda yerel bildirimler (`flutter_local_notifications`) çalışır.
@@ -90,8 +91,11 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.17+17`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.18+18`)
 
+- **`v1.0.18+18` Güncellemesi:**
+  - **Web Sürümü (PWA + Vercel):** Masaüstü (`width >= 820` sol ray + split-pane sohbet) ve Mobil/iOS "Ana Ekrana Ekle" duyarlı arayüz, tarayıcı/PWA bildirimleri (`web_bridge`, `ekip_sw.js`), Web üzerinde doğrudan kayıt kapalı + Mod davet kodlu kayıt (`signUpWithWebInvite`), Web dosya indirme/ses oynatma/kayıt uyumluluğu (`vercel.json`, `scripts/build_vercel.sh`, CI `build_web`).
+  - **Moderatör Rozetleri (`MOD`) & Destek Ticket Sistemi:** `osman`, `afsin`, `sefa` için sunucu korumalı `is_moderator` rolü ve profil rozeti (`ModBadge`), parametreli RPC ile SQL injection korumalı ticket sistemi (`[Web Hesap Oluşturma]`, `[Bağlantı]`, `[Hesap & Giriş]`, `[Hata Bildirimi]`, `[Arama & Medya]`, `[Diğer]`) ve Mod Ticket Paneli (`ModTicketsScreen`).
 - **`v1.0.17+17` Güncellemesi:**
   - Yalnızca Android için anlık push bildirimleri (`011_android_push_tokens.sql`, `supabase/functions/send-android-push/index.ts`, `EkipChatFirebaseMessagingService.kt`, `MainActivity.kt`, `PushService`): E2EE gizliliğini bozmadan mesaj ve arama bildirimleri (uygulama kapalıyken dahil). iOS tarafına dokunulmadı.
 - **`v1.0.16+16` Güncellemesi:**

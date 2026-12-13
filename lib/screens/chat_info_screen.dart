@@ -557,6 +557,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     ),
                     if (peer?.memberTag != null)
                       MemberTagBadge(tag: peer!.memberTag!),
+                    if (peer?.isModerator == true) const ModBadge(),
                   ],
                 ),
               ),
@@ -755,7 +756,20 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                         avatarUrl: p.avatarUrl,
                         size: 38,
                       ),
-                      title: Text(isMe ? '${p.displayName} (Sen)' : p.displayName),
+                      title: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              isMe ? '${p.displayName} (Sen)' : p.displayName,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (p.isModerator) ...[
+                            const SizedBox(width: 6),
+                            const ModBadge(fontSize: 10),
+                          ],
+                        ],
+                      ),
                       subtitle: Text(p.handleWithTag),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,

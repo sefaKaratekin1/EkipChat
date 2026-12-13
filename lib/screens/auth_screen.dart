@@ -1,9 +1,13 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/models.dart';
 import '../services/auth_service.dart';
+import '../services/web_bridge.dart';
 import 'setup_server_screen.dart';
+import 'support_tickets_screen.dart';
 
 class AuthScreen extends StatefulWidget {
   final AuthService authService;
@@ -43,14 +47,14 @@ class _AuthScreenState extends State<AuthScreen> {
     final username = _usernameController.text;
     final password = _passwordController.text;
 
-    if (_mode == 1 && password != _confirmController.text) {
+    if (!kIsWeb && _mode == 1 && password != _confirmController.text) {
       setState(() => _errorText = 'Şifreler birbiriyle eşleşmiyor.');
       return;
     }
 
     try {
       await HapticFeedback.lightImpact();
-      if (_mode == 0) {
+      if (kIsWeb || _mode == 0) {
         await widget.authService.signInWithUsername(
           username: username,
           password: password,
@@ -73,10 +77,150 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  void _openSupportTickets({TicketCategory initial = TicketCategory.connection}) {
+    Navigator.of(context).push(
+      CupertinoPageRoute(
+        builder: (_) => SupportTicketsScreen(
+          authService: widget.authService,
+          initialCategory: initial,
+        ),
+      ),
+    );
+  }
+
+  void _openInviteSignUpSheet() {
+    final s = AppStrings.of(context);
+    final codeCtrl = TextEditingController();
+    final userCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    String? modalError;
+    bool busy = false;
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => CupertinoPageScaffold(
+          navigationBar: CupertinoNavigationBar(
+            middle: const Text('Web Davet Kodu ile Kayıt'),
+            leading: CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: busy ? null : () => Navigator.of(ctx).pop(),
+              child: Text(s.cancel),
+            ),
+          ),
+          child: SafeArea(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: ListView(
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    CupertinoListSection.insetGrouped(
+                      margin: EdgeInsets.zero,
+                      footer: const Text(
+                        'Moderatörden (osman, afsin, sefa) aldığınız tek kullanımlık davet kodunu girin ve kendi E2EE şifrenizi belirleyin.',
+                      ),
+                      children: [
+                        CupertinoTextFormFieldRow(
+                          controller: codeCtrl,
+                          prefix: const Text('Davet Kodu'),
+                          placeholder: 'EKIP-XXXXXXXX',
+                          autocorrect: false,
+                          textAlign: TextAlign.end,
+                        ),
+                        CupertinoTextFormFieldRow(
+                          controller: userCtrl,
+                          prefix: const Text('Kullanıcı Adı'),
+                          placeholder: 'ornek_kullanici',
+                          autocorrect: false,
+                          textAlign: TextAlign.end,
+                        ),
+                        CupertinoTextFormFieldRow(
+                          controller: passCtrl,
+                          prefix: Text(s.password),
+                          placeholder: 'En az 6 karakter',
+                          obscureText: true,
+                          textAlign: TextAlign.end,
+                        ),
+                        CupertinoTextFormFieldRow(
+                          controller: confirmCtrl,
+                          prefix: Text(s.passwordConfirm),
+                          placeholder: 'Tekrar şifre',
+                          obscureText: true,
+                          textAlign: TextAlign.end,
+                        ),
+                      ],
+                    ),
+                    if (modalError != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        modalError!,
+                        style: const TextStyle(
+                          color: CupertinoColors.systemRed,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    CupertinoButton.filled(
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              if (passCtrl.text != confirmCtrl.text) {
+                                setModalState(() =>
+                                    modalError = 'Şifreler birbiriyle eşleşmiyor.');
+                                return;
+                              }
+                              setModalState(() {
+                                busy = true;
+                                modalError = null;
+                              });
+                              try {
+                                await widget.authService.signUpWithWebInvite(
+                                  inviteCode: codeCtrl.text,
+                                  username: userCtrl.text,
+                                  password: passCtrl.text,
+                                  creatingKeysLabel: s.creatingKeys,
+                                );
+                                if (!ctx.mounted) return;
+                                Navigator.of(ctx).pop();
+                                if (mounted) widget.onAuthenticated();
+                              } on AuthExceptionFriendly catch (e) {
+                                if (ctx.mounted) {
+                                  setModalState(() => modalError = e.message);
+                                }
+                              } catch (e) {
+                                if (ctx.mounted) {
+                                  setModalState(() => modalError = e.toString());
+                                }
+                              } finally {
+                                if (ctx.mounted) {
+                                  setModalState(() => busy = false);
+                                }
+                              }
+                            },
+                      child: busy
+                          ? const CupertinoActivityIndicator(
+                              color: CupertinoColors.white,
+                            )
+                          : const Text('Hesabı Oluştur ve Giriş Yap'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final isBusy = widget.authService.isBusy;
+    final showSignUpTab = !kIsWeb;
 
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
@@ -97,9 +241,12 @@ class _AuthScreenState extends State<AuthScreen> {
         ),
       ),
       child: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-          children: [
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+              children: [
             const SizedBox(height: 12),
             Center(
               child: Container(
@@ -143,33 +290,53 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
             ),
             const SizedBox(height: 24),
-            CupertinoSlidingSegmentedControl<int>(
-              groupValue: _mode,
-              onValueChanged: isBusy
-                  ? (_) {}
-                  : (v) {
-                      if (v != null) {
-                        setState(() {
-                          _mode = v;
-                          _errorText = null;
-                        });
-                      }
-                    },
-              children: {
-                0: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(s.signIn),
+            if (showSignUpTab) ...[
+              CupertinoSlidingSegmentedControl<int>(
+                groupValue: _mode,
+                onValueChanged: isBusy
+                    ? (_) {}
+                    : (v) {
+                        if (v != null) {
+                          setState(() {
+                            _mode = v;
+                            _errorText = null;
+                          });
+                        }
+                      },
+                children: {
+                  0: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(s.signIn),
+                  ),
+                  1: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(s.signUp),
+                  ),
+                },
+              ),
+              const SizedBox(height: 20),
+            ] else ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: CupertinoColors.systemBlue.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                1: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(s.signUp),
+                child: const Text(
+                  'EkipChat Web sürümünde doğrudan kayıt kapalıdır. Hesabınız yoksa aşağıdan Web Hesap Oluşturma ticketı açabilirsiniz.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13),
                 ),
-              },
-            ),
-            const SizedBox(height: 20),
+              ),
+              const SizedBox(height: 16),
+            ],
             CupertinoListSection.insetGrouped(
               margin: EdgeInsets.zero,
-              footer: Text(_mode == 1 ? '${s.usernameRules}\n${s.passwordRules}' : s.passwordRules),
+              footer: Text(
+                (showSignUpTab && _mode == 1)
+                    ? '${s.usernameRules}\n${s.passwordRules}'
+                    : s.passwordRules,
+              ),
               children: [
                 CupertinoTextFormFieldRow(
                   controller: _usernameController,
@@ -189,10 +356,12 @@ class _AuthScreenState extends State<AuthScreen> {
                           placeholder: s.password,
                           obscureText: _obscurePassword,
                           enabled: !isBusy,
-                          textInputAction: _mode == 1
+                          textInputAction: (showSignUpTab && _mode == 1)
                               ? TextInputAction.next
                               : TextInputAction.done,
-                          onSubmitted: _mode == 0 ? (_) => _submit() : null,
+                          onSubmitted: (!showSignUpTab || _mode == 0)
+                              ? (_) => _submit()
+                              : null,
                         ),
                       ),
                       CupertinoButton(
@@ -213,7 +382,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     ],
                   ),
                 ),
-                if (_mode == 1)
+                if (showSignUpTab && _mode == 1)
                   CupertinoFormRow(
                     prefix: const Icon(CupertinoIcons.lock_fill, size: 20),
                     child: CupertinoTextField.borderless(
@@ -263,8 +432,52 @@ class _AuthScreenState extends State<AuthScreen> {
                         ),
                       ],
                     )
-                  : Text(_mode == 0 ? s.signIn : s.signUp),
+                  : Text((!showSignUpTab || _mode == 0) ? s.signIn : s.signUp),
             ),
+            const SizedBox(height: 12),
+            CupertinoButton(
+              color: CupertinoColors.secondarySystemGroupedBackground
+                  .resolveFrom(context),
+              onPressed: () => _openSupportTickets(
+                initial: kIsWeb
+                    ? TicketCategory.webAccount
+                    : TicketCategory.connection,
+              ),
+              child: Text(
+                kIsWeb
+                    ? 'Web Hesabı Talep Et / Destek Ticket'
+                    : 'Destek & Ticket Aç',
+                style: const TextStyle(
+                  color: CupertinoColors.systemBlue,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (kIsWeb) ...[
+              const SizedBox(height: 8),
+              CupertinoButton(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                onPressed: _openInviteSignUpSheet,
+                child: const Text(
+                  'Mod Davet Kodun Var mı? Hesap Oluştur',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+              ),
+              if (isWebIosSafari() && !isWebStandalonePwa())
+                Container(
+                  margin: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: CupertinoColors.systemIndigo.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    'iOS Safari ipucu: Tam ekran ve bildirimler için Paylaş → Ana Ekrana Ekle seçeneğini kullanın.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+            ],
             const SizedBox(height: 20),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -287,7 +500,9 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
               ],
             ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );

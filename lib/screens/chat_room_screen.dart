@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -13,7 +14,9 @@ import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
+import '../services/web_bridge.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/member_tag_badge.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/typing_indicator_bubble.dart';
 import 'chat_info_screen.dart';
@@ -23,6 +26,7 @@ class ChatRoomScreen extends StatefulWidget {
   final AuthService authService;
   final ChatService chatService;
   final CallService callService;
+  final bool embedded;
 
   const ChatRoomScreen({
     super.key,
@@ -30,6 +34,7 @@ class ChatRoomScreen extends StatefulWidget {
     required this.authService,
     required this.chatService,
     required this.callService,
+    this.embedded = false,
   });
 
   @override
@@ -266,13 +271,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
             },
             child: Text(s.sendPhotoGallery),
           ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              _pickImage(ImageSource.camera);
-            },
-            child: Text(s.takePhotoCamera),
-          ),
+          if (!kIsWeb)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _pickImage(ImageSource.camera);
+              },
+              child: Text(s.takePhotoCamera),
+            ),
           CupertinoActionSheetAction(
             onPressed: () {
               Navigator.of(ctx).pop();
@@ -373,17 +379,24 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
         if (mounted) _showError('Mikrofon izni gereklidir.');
         return;
       }
-      final tempDir = await getTemporaryDirectory();
-      final outPath =
-          '${tempDir.path}/ekip_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
-      await _audioRecorder.start(
-        const RecordConfig(
-          encoder: AudioEncoder.aacLc,
-          bitRate: 64000,
-          sampleRate: 44100,
-        ),
-        path: outPath,
-      );
+      if (kIsWeb) {
+        await _audioRecorder.start(
+          const RecordConfig(encoder: AudioEncoder.opus),
+          path: '',
+        );
+      } else {
+        final tempDir = await getTemporaryDirectory();
+        final outPath =
+            '${tempDir.path}/ekip_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+        await _audioRecorder.start(
+          const RecordConfig(
+            encoder: AudioEncoder.aacLc,
+            bitRate: 64000,
+            sampleRate: 44100,
+          ),
+          path: outPath,
+        );
+      }
       await HapticFeedback.mediumImpact();
       _recordingStartedAt = DateTime.now();
       _recordingDuration = Duration.zero;
@@ -429,14 +442,20 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
 
     if (path == null) return;
     try {
-      final bytes = await File(path).readAsBytes();
+      final bytes = kIsWeb
+          ? await fetchWebBlobBytes(path)
+          : await File(path).readAsBytes();
+      if (bytes == null || bytes.isEmpty) {
+        if (mounted) _showError('Ses kaydı okunamadı.');
+        return;
+      }
       setState(() => _uploadingMedia = true);
       await widget.chatService.sendEncryptedMedia(
         conversationId: widget.conversationId,
         plainBytes: bytes,
         messageType: 'audio',
-        fileName: 'sesli_mesaj.m4a',
-        mimeType: 'audio/mp4',
+        fileName: kIsWeb ? 'sesli_mesaj.webm' : 'sesli_mesaj.m4a',
+        mimeType: kIsWeb ? 'audio/webm' : 'audio/mp4',
         durationMs: durationMs,
         replyToId: _replyingTo?.id,
       );
@@ -1017,6 +1036,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
 
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
+        automaticallyImplyLeading: !widget.embedded,
         middle: GestureDetector(
           onTap: () {
             Navigator.of(context).push(
@@ -1048,14 +1068,25 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (peer?.isModerator == true) ...[
+                          const SizedBox(width: 6),
+                          const ModBadge(fontSize: 10),
+                        ],
+                      ],
                     ),
                     Text(
                       subtitle,

@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'web_bridge.dart';
+
 /// Local notifications service (works free on both iOS and Android without APNs).
 class NotificationService {
   NotificationService._();
@@ -45,6 +47,11 @@ class NotificationService {
     _initialized = true;
   }
 
+  static Future<String> requestWebPermission() =>
+      requestWebNotificationPermission();
+
+  static String get webPermissionStatus => getWebNotificationPermission();
+
   static Future<void> setEnabled(bool value) async {
     enabled = value;
     final prefs = await SharedPreferences.getInstance();
@@ -56,7 +63,16 @@ class NotificationService {
     required String body,
     required String conversationId,
   }) async {
-    if (!enabled || !_initialized || kIsWeb) return;
+    if (!enabled) return;
+    if (kIsWeb) {
+      await showWebNotification(
+        title: title,
+        body: body,
+        tag: 'msg:$conversationId',
+      );
+      return;
+    }
+    if (!_initialized) return;
 
     const androidDetails = AndroidNotificationDetails(
       'ekipchat_messages',
@@ -88,7 +104,17 @@ class NotificationService {
     required bool isVideo,
     required String callId,
   }) async {
-    if (!enabled || !_initialized || kIsWeb) return;
+    if (!enabled) return;
+    final callBody = isVideo ? 'Gelen görüntülü arama...' : 'Gelen sesli arama...';
+    if (kIsWeb) {
+      await showWebNotification(
+        title: callerName,
+        body: callBody,
+        tag: 'call:$callId',
+      );
+      return;
+    }
+    if (!_initialized) return;
 
     const androidDetails = AndroidNotificationDetails(
       'ekipchat_calls',

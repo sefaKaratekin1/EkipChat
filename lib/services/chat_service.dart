@@ -10,6 +10,7 @@ import 'crypto_service.dart';
 import 'notification_service.dart';
 import 'profanity_filter_service.dart';
 import 'secure_key_store.dart';
+import 'web_bridge.dart';
 
 class ChatService extends ChangeNotifier {
   final AuthService authService;
@@ -1413,10 +1414,13 @@ class ChatService extends ChangeNotifier {
       }
     }
 
-    if (raw.senderId != _myId && _activeConversationId == raw.conversationId) {
+    final hiddenOnWeb = kIsWeb && isWebPageHidden();
+    if (raw.senderId != _myId &&
+        _activeConversationId == raw.conversationId &&
+        !hiddenOnWeb) {
       unawaited(markConversationRead(raw.conversationId));
     } else if (raw.senderId != _myId &&
-        _activeConversationId != raw.conversationId) {
+        (_activeConversationId != raw.conversationId || hiddenOnWeb)) {
       unawaited(markConversationsDelivered([raw.conversationId]));
       final senderName = members
               .cast<ConversationMember?>()

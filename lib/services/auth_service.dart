@@ -40,7 +40,7 @@ class AuthService extends ChangeNotifier {
   static const int maxAvatarBytes = 5 * 1024 * 1024;
   static const String publicProfileColumns =
       'id, username, display_name, bio, avatar_color, avatar_url, '
-      'member_number, identity_dh_pub, identity_sign_pub, last_seen_at, created_at';
+      'member_number, is_moderator, identity_dh_pub, identity_sign_pub, last_seen_at, created_at';
 
   String _pickRandomAvatarColor() {
     const list = HigTheme.avatarPaletteHex;
@@ -85,6 +85,32 @@ class AuthService extends ChangeNotifier {
     required String username,
     required String password,
     required String creatingKeysLabel,
+  }) =>
+      _createEncryptedAccount(
+        username: username,
+        password: password,
+        creatingKeysLabel: creatingKeysLabel,
+      );
+
+  /// Registers a Web account using a moderator-approved one-time invite code.
+  Future<void> signUpWithWebInvite({
+    required String inviteCode,
+    required String username,
+    required String password,
+    required String creatingKeysLabel,
+  }) =>
+      _createEncryptedAccount(
+        username: username,
+        password: password,
+        creatingKeysLabel: creatingKeysLabel,
+        inviteCode: inviteCode,
+      );
+
+  Future<void> _createEncryptedAccount({
+    required String username,
+    required String password,
+    required String creatingKeysLabel,
+    String? inviteCode,
   }) async {
     final normalized = CryptoService.normalizeUsername(username);
     if (!usernameRegex.hasMatch(normalized)) {
@@ -97,12 +123,28 @@ class AuthService extends ChangeNotifier {
         'Şifre en az 6 karakter olmalıdır.',
       );
     }
+    final cleanInvite = inviteCode?.trim().toUpperCase();
+    if (inviteCode != null && (cleanInvite == null || cleanInvite.isEmpty)) {
+      throw const AuthExceptionFriendly('Geçerli bir davet kodu girin.');
+    }
 
     _isBusy = true;
     _statusMessage = creatingKeysLabel;
     notifyListeners();
 
     try {
+      if (cleanInvite != null) {
+        final inviteOk = await _client.rpc<bool>(
+          'validate_web_invite',
+          params: {'p_code': cleanInvite, 'p_username': normalized},
+        );
+        if (inviteOk != true) {
+          throw const AuthExceptionFriendly(
+            'Davet kodu geçersiz, süresi dolmuş veya bu kullanıcı adına tanımlı değil.',
+          );
+        }
+      }
+
       final available = await _client.rpc<bool>(
         'is_username_available',
         params: {'p_username': normalized},
@@ -113,16 +155,18 @@ class AuthService extends ChangeNotifier {
         );
       }
 
-      // Enforce 1 account created per device before creating auth.users record
       final deviceId = await DeviceIdService.getDeviceId();
-      final canRegister = await _client.rpc<bool>(
-        'can_register_device',
-        params: {'p_device_id': deviceId},
-      );
-      if (canRegister != true) {
-        throw const AuthExceptionFriendly(
-          'Bu cihazda daha önce bir hesap oluşturulmuş. Her cihazdan yalnızca 1 hesap açılabilir.',
+      if (cleanInvite == null) {
+        // Enforce 1 account created per device before creating auth.users record
+        final canRegister = await _client.rpc<bool>(
+          'can_register_device',
+          params: {'p_device_id': deviceId},
         );
+        if (canRegister != true) {
+          throw const AuthExceptionFriendly(
+            'Bu cihazda daha önce bir hesap oluşturulmuş. Her cihazdan yalnızca 1 hesap açılabilir.',
+          );
+        }
       }
 
       final authPassword = await CryptoService.deriveAuthPassword(
@@ -175,6 +219,13 @@ class AuthService extends ChangeNotifier {
         'kdf_iterations': CryptoService.vaultKdfIterations,
         'version': 1,
       });
+
+      if (cleanInvite != null) {
+        await _client.rpc<bool>(
+          'consume_web_invite',
+          params: {'p_code': cleanInvite},
+        );
+      }
 
       await SecureKeyStore.saveIdentityBundle(user.id, bundle);
 

@@ -8,6 +8,7 @@ import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/member_tag_badge.dart';
 import '../widgets/message_bubble.dart';
 import 'chat_room_screen.dart';
 import 'create_group_screen.dart';
@@ -17,12 +18,16 @@ class ChatsListScreen extends StatefulWidget {
   final AuthService authService;
   final ChatService chatService;
   final CallService callService;
+  final String? selectedConversationId;
+  final ValueChanged<ConversationItem>? onSelectConversation;
 
   const ChatsListScreen({
     super.key,
     required this.authService,
     required this.chatService,
     required this.callService,
+    this.selectedConversationId,
+    this.onSelectConversation,
   });
 
   @override
@@ -245,10 +250,18 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                       : null;
                   final timeText =
                       _formatTime(conv.lastMessage?.createdAt ?? conv.updatedAt);
+                  final isSelected =
+                      widget.selectedConversationId == conv.id;
+                  final peerMod =
+                      !conv.isGroup && (conv.peerProfile(myId)?.isModerator ?? false);
 
                   return GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () {
+                      if (widget.onSelectConversation != null) {
+                        widget.onSelectConversation!(conv);
+                        return;
+                      }
                       Navigator.of(context, rootNavigator: true).push(
                         CupertinoPageRoute(
                           builder: (_) => ChatRoomScreen(
@@ -266,8 +279,10 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                         vertical: 10,
                       ),
                       decoration: BoxDecoration(
-                        color: CupertinoColors.systemBackground
-                            .resolveFrom(context),
+                        color: isSelected
+                            ? CupertinoColors.systemBlue.withValues(alpha: 0.12)
+                            : CupertinoColors.systemBackground
+                                .resolveFrom(context),
                         border: Border(
                           bottom: BorderSide(
                             color: CupertinoColors.separator
@@ -293,14 +308,24 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                 Row(
                                   children: [
                                     Expanded(
-                                      child: Text(
-                                        title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 17,
-                                          fontWeight: FontWeight.w600,
-                                        ),
+                                      child: Row(
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 17,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                          if (peerMod) ...[
+                                            const SizedBox(width: 6),
+                                            const ModBadge(fontSize: 10),
+                                          ],
+                                        ],
                                       ),
                                     ),
                                     const SizedBox(width: 8),

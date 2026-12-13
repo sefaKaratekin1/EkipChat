@@ -6,6 +6,7 @@ import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/member_tag_badge.dart';
 import 'chat_room_screen.dart';
 import 'create_group_screen.dart';
 
@@ -172,7 +173,20 @@ class _NewChatScreenState extends State<NewChatScreen> {
                                 avatarUrl: u.avatarUrl,
                                 size: 42,
                               ),
-                              title: Text(u.displayName),
+                              title: Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      u.displayName,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  if (u.isModerator) ...[
+                                    const SizedBox(width: 6),
+                                    const ModBadge(fontSize: 10),
+                                  ],
+                                ],
+                              ),
                               subtitle: Text(u.handleWithTag),
                               trailing: _opening
                                   ? const CupertinoActivityIndicator()
