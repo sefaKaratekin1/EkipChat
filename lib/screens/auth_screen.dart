@@ -220,7 +220,7 @@ class _AuthScreenState extends State<AuthScreen> {
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final isBusy = widget.authService.isBusy;
-    final showSignUpTab = !kIsWeb;
+    const showSignUpTab = !kIsWeb;
 
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
@@ -443,11 +443,11 @@ class _AuthScreenState extends State<AuthScreen> {
                     ? TicketCategory.webAccount
                     : TicketCategory.connection,
               ),
-              child: Text(
+              child: const Text(
                 kIsWeb
                     ? 'Web Hesabı Talep Et / Destek Ticket'
                     : 'Destek & Ticket Aç',
-                style: const TextStyle(
+                style: TextStyle(
                   color: CupertinoColors.systemBlue,
                   fontWeight: FontWeight.w600,
                 ),
