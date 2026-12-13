@@ -5,8 +5,45 @@ import os
 import re
 
 
-def patch_kts(path: Path) -> None:
+def patch_settings(has_google_services: bool) -> None:
+    if not has_google_services:
+        return
+
+    kts = Path("android/settings.gradle.kts")
+    if kts.exists():
+        text = kts.read_text(encoding="utf-8")
+        if "com.google.gms.google-services" not in text and "plugins {" in text:
+            text = text.replace(
+                "plugins {",
+                'plugins {\n    id("com.google.gms.google-services") version "4.4.2" apply false',
+                1,
+            )
+            kts.write_text(text, encoding="utf-8")
+            print(f"Patched {kts}")
+
+    groovy = Path("android/settings.gradle")
+    if groovy.exists():
+        text = groovy.read_text(encoding="utf-8")
+        if "com.google.gms.google-services" not in text and "plugins {" in text:
+            text = text.replace(
+                "plugins {",
+                'plugins {\n    id "com.google.gms.google-services" version "4.4.2" apply false',
+                1,
+            )
+            groovy.write_text(text, encoding="utf-8")
+            print(f"Patched {groovy}")
+
+
+def patch_kts(path: Path, has_google_services: bool) -> None:
     text = path.read_text(encoding="utf-8")
+
+    # Apply Google Services plugin only when google-services.json is configured
+    if has_google_services and "com.google.gms.google-services" not in text and "plugins {" in text:
+        text = text.replace(
+            "plugins {",
+            'plugins {\n    id("com.google.gms.google-services")',
+            1,
+        )
 
     # Add Java Properties imports if missing (for permanent release keystore signing)
     if "import java.util.Properties" not in text:
@@ -113,12 +150,27 @@ def patch_kts(path: Path) -> None:
         else:
             text += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
 
+    # Add native Firebase Messaging SDK for Android push notifications
+    if "firebase-messaging" not in text and "dependencies {" in text:
+        text = text.replace(
+            "dependencies {",
+            'dependencies {\n    implementation(platform("com.google.firebase:firebase-bom:33.12.0"))\n    implementation("com.google.firebase:firebase-messaging")',
+            1,
+        )
+
     path.write_text(text, encoding="utf-8")
     print(f"Patched {path}")
 
 
-def patch_groovy(path: Path) -> None:
+def patch_groovy(path: Path, has_google_services: bool) -> None:
     text = path.read_text(encoding="utf-8")
+
+    if has_google_services and "com.google.gms.google-services" not in text and "plugins {" in text:
+        text = text.replace(
+            "plugins {",
+            'plugins {\n    id "com.google.gms.google-services"',
+            1,
+        )
 
     text = re.sub(r"compileSdkVersion\s+flutter\.compileSdkVersion", "compileSdkVersion 37", text)
     text = re.sub(r"compileSdk\s*=\s*flutter\.compileSdkVersion", "compileSdk = 37", text)
@@ -150,17 +202,27 @@ def patch_groovy(path: Path) -> None:
         else:
             text += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
 
+    if "firebase-messaging" not in text and "dependencies {" in text:
+        text = text.replace(
+            "dependencies {",
+            "dependencies {\n    implementation platform('com.google.firebase:firebase-bom:33.12.0')\n    implementation 'com.google.firebase:firebase-messaging'",
+            1,
+        )
+
     path.write_text(text, encoding="utf-8")
     print(f"Patched {path}")
 
 
 def main() -> None:
+    has_google_services = Path("android/app/google-services.json").exists()
+    patch_settings(has_google_services)
+
     kts = Path("android/app/build.gradle.kts")
     groovy = Path("android/app/build.gradle")
     if kts.exists():
-        patch_kts(kts)
+        patch_kts(kts, has_google_services)
     elif groovy.exists():
-        patch_groovy(groovy)
+        patch_groovy(groovy, has_google_services)
     else:
         raise FileNotFoundError("Could not find android/app/build.gradle(.kts)")
 

@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.16+16` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.17+17` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -35,6 +35,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
      - `SUPABASE_ANON_KEY`: **Yalnızca** `Publishable` (`sb_publishable_...`) veya Legacy `anon` (`public`) anahtarı. *(KESİNLİKLE `service_role` veya `sb_secret_...` admin anahtarı kullanılmamalıdır.)*
      - `ANDROID_KEYSTORE_BASE64`: Kalıcı `.jks` keystore dosyasının Base64 metni (APK güncellemelerinin silinmeden üzerine yazılabilmesi için şarttır).
      - `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`: Keystore şifreleri ve alias (`ekipchat`).
+     - `ANDROID_GOOGLE_SERVICES_JSON_BASE64`: Android anlık push bildirimleri (FCM) için Firebase `google-services.json` dosyasının Base64 metni.
      - *(İsteğe bağlı ücretsiz TURN)* `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`.
 2. **Supabase (Ücretsiz Plan):**
    - **Authentication → Sign In / Providers:**
@@ -51,6 +52,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
      - `008_delivery_receipts.sql`: `conversation_members.last_delivered_at`, sunucu zamanlı `mark_conversation_read` / `mark_conversations_delivered` RPC'leri.
      - `009_user_blocks.sql`: `user_blocks` tablosu, `is_dm_blocked` fonksiyonu, DM mesaj/tepki/medya/arama engeli RLS & RPC zorlaması ve Realtime yayını.
      - `010_profile_member_numbers.sql`: `profiles.member_number` sırası/kolonu, mevcut kullanıcıların kayıt sırasına göre `#001, #002, ...` doldurulması, sunucu tarafı `BEFORE INSERT` atama ve değiştirilemezlik koruması.
+     - `011_android_push_tokens.sql`: Android FCM push token tablosu (`user_push_tokens`) ve `register_push_token` / `unregister_push_token` RPC'leri.
 3. **iOS Kurulum Aracı (Ücretsiz Apple ID):**
    - Ücretli Apple Developer hesabı olmadığı için `EkipChat-unsigned.ipa` üretilir; kullanıcılar **AltStore / SideStore / Sideloadly / TrollStore** ile kurar.
    - Kısıt: Ücretsiz hesapla APNs / VoIP PushKit çalışmadığından uygulama tamamen kapatıldığında uzak push gelmez; uygulama açıkken/arka planda yerel bildirimler (`flutter_local_notifications`) çalışır.
@@ -88,8 +90,10 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.16+16`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.17+17`)
 
+- **`v1.0.17+17` Güncellemesi:**
+  - Yalnızca Android için anlık push bildirimleri (`011_android_push_tokens.sql`, `supabase/functions/send-android-push/index.ts`, `EkipChatFirebaseMessagingService.kt`, `MainActivity.kt`, `PushService`): E2EE gizliliğini bozmadan mesaj ve arama bildirimleri (uygulama kapalıyken dahil). iOS tarafına dokunulmadı.
 - **`v1.0.16+16` Güncellemesi:**
   - Kayıt sırası profil hashtag'i (`010_profile_member_numbers.sql` + `001_init.sql` senkronu, `UserProfile.memberNumber` / `memberTag` / `handleWithTag`, `MemberTagBadge`, `AuthService.publicProfileColumns`, `ChatService.searchUsers`): İlk kayıt olan kullanıcıdan başlayarak `#001`, `#002`, ... otomatik numara ataması, profil/ayarlar/sohbet/grup ekranlarında gösterim ve `#001` ile kullanıcı arama.
 - **`v1.0.15+15` Güncellemesi:**

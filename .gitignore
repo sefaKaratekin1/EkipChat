@@ -18,6 +18,7 @@ coverage/
 *.jks
 *.keystore
 key.properties
+android/app/google-services.json
 
 # iOS generated (CI merges missing scaffolding)
 ios/Flutter/Generated.xcconfig

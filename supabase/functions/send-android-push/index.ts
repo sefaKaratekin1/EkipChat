@@ -1,0 +1,387 @@
+// Supabase Edge Function: send-android-push
+// Sends high-priority FCM HTTP v1 data notifications to Android devices
+// on public.messages INSERT and public.call_logs INSERT webhooks.
+// Zero-Knowledge E2EE: Only sender/group metadata and generic type labels are sent.
+
+interface ServiceAccount {
+  project_id: string;
+  client_email: string;
+  private_key: string;
+}
+
+interface WebhookPayload {
+  type?: string;
+  table?: string;
+  schema?: string;
+  record?: Record<string, unknown>;
+}
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const PUSH_WEBHOOK_SECRET = Deno.env.get("PUSH_WEBHOOK_SECRET") ?? "";
+const FIREBASE_SA_RAW = Deno.env.get("FIREBASE_SERVICE_ACCOUNT_JSON") ?? "";
+
+function jsonResponse(body: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (!a || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function base64UrlEncode(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function pemToArrayBuffer(pem: string): ArrayBuffer {
+  const cleaned = pem
+    .replace(/-----BEGIN PRIVATE KEY-----/g, "")
+    .replace(/-----END PRIVATE KEY-----/g, "")
+    .replace(/\s+/g, "");
+  const bin = atob(cleaned);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+async function getFcmAccessToken(sa: ServiceAccount): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const enc = new TextEncoder();
+  const header = base64UrlEncode(enc.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const claim = base64UrlEncode(
+    enc.encode(
+      JSON.stringify({
+        iss: sa.client_email,
+        scope: "https://www.googleapis.com/auth/firebase.messaging",
+        aud: "https://oauth2.googleapis.com/token",
+        iat: now,
+        exp: now + 3600,
+      }),
+    ),
+  );
+  const signingInput = `${header}.${claim}`;
+
+  const cryptoKey = await crypto.subtle.importKey(
+    "pkcs8",
+    pemToArrayBuffer(sa.private_key),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = new Uint8Array(
+    await crypto.subtle.sign("RSASSA-PKCS1-v1_5", cryptoKey, enc.encode(signingInput)),
+  );
+  const jwt = `${signingInput}.${base64UrlEncode(sig)}`;
+
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion: jwt,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Google OAuth token exchange failed (${res.status}): ${await res.text()}`);
+  }
+  const data = (await res.json()) as { access_token?: string };
+  if (!data.access_token) {
+    throw new Error("Google OAuth response missing access_token");
+  }
+  return data.access_token;
+}
+
+async function supabaseRest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    ...init,
+    headers: {
+      apikey: SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      "Content-Type": "application/json",
+      ...(init.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`Supabase REST failed (${res.status}): ${await res.text()}`);
+  }
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  return text ? (JSON.parse(text) as T) : (undefined as T);
+}
+
+function messageTypeLabel(msgType: string): string {
+  switch (msgType) {
+    case "image":
+      return "Fotoğraf gönderdi";
+    case "audio":
+      return "Sesli mesaj gönderdi";
+    case "file":
+      return "Dosya gönderdi";
+    default:
+      return "Yeni mesaj";
+  }
+}
+
+async function resolveDisplayName(userId: string): Promise<string> {
+  const rows = await supabaseRest<Array<{ display_name?: string; username?: string }>>(
+    `profiles?select=display_name,username&id=eq.${encodeURIComponent(userId)}&limit=1`,
+  );
+  const row = rows[0];
+  if (!row) return "EkipChat";
+  const display = (row.display_name ?? "").trim();
+  if (display) return display;
+  const username = (row.username ?? "").trim();
+  return username ? `@${username}` : "EkipChat";
+}
+
+async function isDmBlockedBetween(userA: string, userB: string): Promise<boolean> {
+  const a = encodeURIComponent(userA);
+  const b = encodeURIComponent(userB);
+  const rows = await supabaseRest<Array<{ blocker_id: string }>>(
+    `user_blocks?select=blocker_id&or=(and(blocker_id.eq.${a},blocked_id.eq.${b}),and(blocker_id.eq.${b},blocked_id.eq.${a}))&limit=1`,
+  );
+  return rows.length > 0;
+}
+
+async function filterAllowedRecipients(
+  convId: string,
+  isGroup: boolean,
+  actorId: string,
+  memberIds: string[],
+): Promise<string[]> {
+  const candidates = memberIds.filter((id) => id && id !== actorId);
+  if (candidates.length === 0) return [];
+
+  if (!isGroup) {
+    const peerId = candidates[0];
+    if (await isDmBlockedBetween(actorId, peerId)) {
+      return [];
+    }
+    return [peerId];
+  }
+
+  const nowIso = encodeURIComponent(new Date().toISOString());
+  const modRows = await supabaseRest<Array<{ user_id: string }>>(
+    `group_moderation_states?select=user_id&conversation_id=eq.${encodeURIComponent(convId)}&banned_until=gt.${nowIso}`,
+  );
+  const bannedIds = new Set(modRows.map((r) => r.user_id));
+  return candidates.filter((id) => !bannedIds.has(id));
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed" }, 405);
+  }
+
+  if (!PUSH_WEBHOOK_SECRET) {
+    return jsonResponse({ error: "PUSH_WEBHOOK_SECRET is not configured" }, 500);
+  }
+  const providedSecret = req.headers.get("x-webhook-secret") ?? "";
+  if (!constantTimeEqual(providedSecret, PUSH_WEBHOOK_SECRET)) {
+    return jsonResponse({ error: "Unauthorized" }, 401);
+  }
+
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || !FIREBASE_SA_RAW) {
+    return jsonResponse({ error: "Required server secrets are missing" }, 500);
+  }
+
+  let payload: WebhookPayload;
+  try {
+    payload = (await req.json()) as WebhookPayload;
+  } catch {
+    return jsonResponse({ error: "Invalid JSON payload" }, 400);
+  }
+
+  if (payload.type !== "INSERT" || payload.schema !== "public" || !payload.record) {
+    return jsonResponse({ ignored: true });
+  }
+
+  const record = payload.record;
+  let convId = "";
+  let actorId = "";
+  let data: Record<string, string> | null = null;
+  let ttl: string | undefined;
+
+  if (payload.table === "messages") {
+    const msgType = String(record.message_type ?? "text");
+    if (record.is_deleted === true || msgType === "system" || msgType === "call") {
+      return jsonResponse({ ignored: true });
+    }
+    convId = String(record.conversation_id ?? "");
+    actorId = String(record.sender_id ?? "");
+    if (!convId || !actorId) return jsonResponse({ ignored: true });
+
+    const convs = await supabaseRest<Array<{ id: string; is_group: boolean; title?: string }>>(
+      `conversations?select=id,is_group,title&id=eq.${encodeURIComponent(convId)}&limit=1`,
+    );
+    const conv = convs[0];
+    if (!conv) return jsonResponse({ ignored: true });
+
+    const members = await supabaseRest<Array<{ user_id: string }>>(
+      `conversation_members?select=user_id&conversation_id=eq.${encodeURIComponent(convId)}`,
+    );
+    const recipients = await filterAllowedRecipients(
+      convId,
+      conv.is_group,
+      actorId,
+      members.map((m) => m.user_id),
+    );
+    if (recipients.length === 0) return jsonResponse({ sent: 0 });
+
+    const senderName = await resolveDisplayName(actorId);
+    const label = messageTypeLabel(msgType);
+    const title = conv.is_group ? ((conv.title ?? "").trim() || "Grup Sohbeti") : senderName;
+    const body = conv.is_group ? `${senderName}: ${label}` : label;
+
+    data = {
+      type: "message",
+      title,
+      body,
+      conversation_id: convId,
+    };
+
+    const inList = recipients.map((id) => encodeURIComponent(id)).join(",");
+    const tokenRows = await supabaseRest<Array<{ token: string }>>(
+      `user_push_tokens?select=token&platform=eq.android&user_id=in.(${inList})`,
+    );
+    if (tokenRows.length === 0) return jsonResponse({ sent: 0 });
+
+    return await dispatchFcm(
+      JSON.parse(FIREBASE_SA_RAW) as ServiceAccount,
+      tokenRows.map((r) => r.token),
+      data,
+      ttl,
+    );
+  }
+
+  if (payload.table === "call_logs") {
+    if (String(record.status ?? "") !== "ringing") {
+      return jsonResponse({ ignored: true });
+    }
+    convId = String(record.conversation_id ?? "");
+    actorId = String(record.initiator_id ?? "");
+    const callId = String(record.id ?? "");
+    if (!convId || !actorId || !callId) return jsonResponse({ ignored: true });
+
+    const convs = await supabaseRest<Array<{ id: string; is_group: boolean; title?: string }>>(
+      `conversations?select=id,is_group,title&id=eq.${encodeURIComponent(convId)}&limit=1`,
+    );
+    const conv = convs[0];
+    if (!conv) return jsonResponse({ ignored: true });
+
+    const members = await supabaseRest<Array<{ user_id: string }>>(
+      `conversation_members?select=user_id&conversation_id=eq.${encodeURIComponent(convId)}`,
+    );
+    const recipients = await filterAllowedRecipients(
+      convId,
+      conv.is_group,
+      actorId,
+      members.map((m) => m.user_id),
+    );
+    if (recipients.length === 0) return jsonResponse({ sent: 0 });
+
+    const callerName = await resolveDisplayName(actorId);
+    const title = conv.is_group ? ((conv.title ?? "").trim() || "Grup Araması") : callerName;
+    const isVideo = record.is_video === true;
+    const body = isVideo ? "Gelen görüntülü arama..." : "Gelen sesli arama...";
+    ttl = "60s";
+    data = {
+      type: "call",
+      title,
+      body,
+      conversation_id: convId,
+      call_id: callId,
+    };
+
+    const inList = recipients.map((id) => encodeURIComponent(id)).join(",");
+    const tokenRows = await supabaseRest<Array<{ token: string }>>(
+      `user_push_tokens?select=token&platform=eq.android&user_id=in.(${inList})`,
+    );
+    if (tokenRows.length === 0) return jsonResponse({ sent: 0 });
+
+    return await dispatchFcm(
+      JSON.parse(FIREBASE_SA_RAW) as ServiceAccount,
+      tokenRows.map((r) => r.token),
+      data,
+      ttl,
+    );
+  }
+
+  return jsonResponse({ ignored: true });
+});
+
+async function dispatchFcm(
+  sa: ServiceAccount,
+  tokens: string[],
+  data: Record<string, string>,
+  ttl?: string,
+): Promise<Response> {
+  const uniqueTokens = Array.from(new Set(tokens));
+  const accessToken = await getFcmAccessToken(sa);
+  const endpoint = `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`;
+
+  let sent = 0;
+  let failed = 0;
+  let pruned = 0;
+
+  await Promise.all(
+    uniqueTokens.map(async (token) => {
+      const androidConfig: Record<string, unknown> = { priority: "HIGH" };
+      if (ttl) androidConfig.ttl = ttl;
+
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          message: {
+            token,
+            android: androidConfig,
+            data,
+          },
+        }),
+      });
+
+      if (res.ok) {
+        sent++;
+        return;
+      }
+
+      failed++;
+      const errText = await res.text();
+      if (
+        res.status === 404 ||
+        errText.includes("UNREGISTERED") ||
+        errText.includes("INVALID_ARGUMENT")
+      ) {
+        try {
+          await supabaseRest(
+            `user_push_tokens?token=eq.${encodeURIComponent(token)}`,
+            { method: "DELETE" },
+          );
+          pruned++;
+        } catch {
+          // Ignore prune error
+        }
+      }
+    }),
+  );
+
+  return jsonResponse({ sent, failed, pruned });
+}

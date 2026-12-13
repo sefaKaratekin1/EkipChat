@@ -8,6 +8,7 @@ import '../models/models.dart';
 import '../theme/hig_theme.dart';
 import 'crypto_service.dart';
 import 'device_id_service.dart';
+import 'push_service.dart';
 import 'secure_key_store.dart';
 
 class AuthExceptionFriendly implements Exception {
@@ -443,6 +444,7 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    await PushService.clearTokenOnSignOut();
     await SecureKeyStore.clearAll();
     try {
       await _client.auth.signOut();

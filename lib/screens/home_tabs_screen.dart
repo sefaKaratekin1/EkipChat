@@ -7,6 +7,7 @@ import '../services/app_state.dart';
 import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
+import '../services/push_service.dart';
 import 'call_screen.dart';
 import 'calls_history_screen.dart';
 import 'chats_list_screen.dart';
@@ -57,6 +58,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   Future<void> _boot() async {
     await _chatService.initialize();
     await _callService.initialize();
+    unawaited(PushService.syncTokenForCurrentUser());
   }
 
   void _onStateChanged() {
