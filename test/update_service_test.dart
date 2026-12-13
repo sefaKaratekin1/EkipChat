@@ -16,8 +16,8 @@ void main() {
 
     test('detects newer version or newer build number', () {
       const newerVer = UpdateInfo(
-        latestVersion: '1.0.16',
-        buildNumber: 15,
+        latestVersion: '1.0.17',
+        buildNumber: 16,
         isCritical: true,
         title: 'Kritik',
         message: 'Güncelleyin',
@@ -26,8 +26,8 @@ void main() {
       expect(UpdateService.isNewerThanCurrent(newerVer), isTrue);
 
       const sameVerNewBuild = UpdateInfo(
-        latestVersion: '1.0.15',
-        buildNumber: 16,
+        latestVersion: '1.0.16',
+        buildNumber: 17,
         isCritical: false,
         title: 'Opsiyonel',
         message: 'Yeni build',
@@ -36,8 +36,8 @@ void main() {
       expect(UpdateService.isNewerThanCurrent(sameVerNewBuild), isTrue);
 
       const sameCurrent = UpdateInfo(
-        latestVersion: '1.0.15',
-        buildNumber: 15,
+        latestVersion: '1.0.16',
+        buildNumber: 16,
         isCritical: false,
         title: 'Aynı',
         message: 'Aynı',

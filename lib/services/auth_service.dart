@@ -39,7 +39,7 @@ class AuthService extends ChangeNotifier {
   static const int maxAvatarBytes = 5 * 1024 * 1024;
   static const String publicProfileColumns =
       'id, username, display_name, bio, avatar_color, avatar_url, '
-      'identity_dh_pub, identity_sign_pub, last_seen_at, created_at';
+      'member_number, identity_dh_pub, identity_sign_pub, last_seen_at, created_at';
 
   String _pickRandomAvatarColor() {
     const list = HigTheme.avatarPaletteHex;

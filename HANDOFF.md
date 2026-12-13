@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.15+15` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.16+16` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -50,6 +50,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
      - `007_message_reactions.sql`: E2EE şifreli mesaj tepkileri (`message_reactions` tablosu, RLS, `REPLICA IDENTITY FULL` ve Realtime).
      - `008_delivery_receipts.sql`: `conversation_members.last_delivered_at`, sunucu zamanlı `mark_conversation_read` / `mark_conversations_delivered` RPC'leri.
      - `009_user_blocks.sql`: `user_blocks` tablosu, `is_dm_blocked` fonksiyonu, DM mesaj/tepki/medya/arama engeli RLS & RPC zorlaması ve Realtime yayını.
+     - `010_profile_member_numbers.sql`: `profiles.member_number` sırası/kolonu, mevcut kullanıcıların kayıt sırasına göre `#001, #002, ...` doldurulması, sunucu tarafı `BEFORE INSERT` atama ve değiştirilemezlik koruması.
 3. **iOS Kurulum Aracı (Ücretsiz Apple ID):**
    - Ücretli Apple Developer hesabı olmadığı için `EkipChat-unsigned.ipa` üretilir; kullanıcılar **AltStore / SideStore / Sideloadly / TrollStore** ile kurar.
    - Kısıt: Ücretsiz hesapla APNs / VoIP PushKit çalışmadığından uygulama tamamen kapatıldığında uzak push gelmez; uygulama açıkken/arka planda yerel bildirimler (`flutter_local_notifications`) çalışır.
@@ -87,8 +88,10 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.15+15`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.16+16`)
 
+- **`v1.0.16+16` Güncellemesi:**
+  - Kayıt sırası profil hashtag'i (`010_profile_member_numbers.sql` + `001_init.sql` senkronu, `UserProfile.memberNumber` / `memberTag` / `handleWithTag`, `MemberTagBadge`, `AuthService.publicProfileColumns`, `ChatService.searchUsers`): İlk kayıt olan kullanıcıdan başlayarak `#001`, `#002`, ... otomatik numara ataması, profil/ayarlar/sohbet/grup ekranlarında gösterim ve `#001` ile kullanıcı arama.
 - **`v1.0.15+15` Güncellemesi:**
   - `ChatService.blockUser` içinde `user_blocks` tablosunda `UPDATE` izni olmadan `.upsert()` kullanılmasından kaynaklanan engelleme hatası düzeltildi (`.insert()` + `23505` duplicate toleransı + açıklayıcı hata mesajları).
 - **`v1.0.14+14` Güncellemesi:**

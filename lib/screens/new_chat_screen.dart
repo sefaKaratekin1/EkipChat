@@ -173,7 +173,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
                                 size: 42,
                               ),
                               title: Text(u.displayName),
-                              subtitle: Text('@${u.username}'),
+                              subtitle: Text(u.handleWithTag),
                               trailing: _opening
                                   ? const CupertinoActivityIndicator()
                                   : const CupertinoListTileChevron(),

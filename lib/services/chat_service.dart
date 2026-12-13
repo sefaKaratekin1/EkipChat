@@ -437,11 +437,17 @@ class ChatService extends ChangeNotifier {
         .trim();
   }
 
-  /// Searches users by username or display name (excluding current user).
+  /// Searches users by username, display name, or registration hashtag (e.g. #001).
   Future<List<UserProfile>> searchUsers(String query) async {
     final myId = _myId;
     if (myId == null) return [];
     final q = sanitizeSearchQuery(query);
+    final tagMatch = RegExp(r'^#?(\d{1,9})$').firstMatch(query.trim());
+    final memberNum =
+        tagMatch != null ? int.tryParse(tagMatch.group(1)!) : null;
+    final orFilter = (memberNum != null && memberNum > 0)
+        ? 'username.ilike.%$q%,display_name.ilike.%$q%,member_number.eq.$memberNum'
+        : 'username.ilike.%$q%,display_name.ilike.%$q%';
 
     final rows = q.isEmpty
         ? await _client
@@ -454,7 +460,7 @@ class ChatService extends ChangeNotifier {
             .from('profiles')
             .select(AuthService.publicProfileColumns)
             .neq('id', myId)
-            .or('username.ilike.%$q%,display_name.ilike.%$q%')
+            .or(orFilter)
             .order('username')
             .limit(30);
 

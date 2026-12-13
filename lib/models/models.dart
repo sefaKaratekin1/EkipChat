@@ -8,6 +8,7 @@ class UserProfile {
   final String bio;
   final String avatarColor;
   final String? avatarUrl;
+  final int? memberNumber;
   final String identityDhPub;
   final String identitySignPub;
   final DateTime lastSeenAt;
@@ -19,6 +20,7 @@ class UserProfile {
     required this.bio,
     required this.avatarColor,
     this.avatarUrl,
+    this.memberNumber,
     required this.identityDhPub,
     required this.identitySignPub,
     required this.lastSeenAt,
@@ -33,6 +35,7 @@ class UserProfile {
       bio: map['bio'] as String? ?? '',
       avatarColor: map['avatar_color'] as String? ?? '#007AFF',
       avatarUrl: map['avatar_url'] as String?,
+      memberNumber: (map['member_number'] as num?)?.toInt(),
       identityDhPub: map['identity_dh_pub'] as String? ?? '',
       identitySignPub: map['identity_sign_pub'] as String? ?? '',
       lastSeenAt: DateTime.tryParse(map['last_seen_at'] as String? ?? '') ??
@@ -46,6 +49,7 @@ class UserProfile {
     String? avatarColor,
     String? avatarUrl,
     bool clearAvatar = false,
+    int? memberNumber,
     DateTime? lastSeenAt,
   }) {
     return UserProfile(
@@ -55,10 +59,24 @@ class UserProfile {
       bio: bio ?? this.bio,
       avatarColor: avatarColor ?? this.avatarColor,
       avatarUrl: clearAvatar ? null : (avatarUrl ?? this.avatarUrl),
+      memberNumber: memberNumber ?? this.memberNumber,
       identityDhPub: identityDhPub,
       identitySignPub: identitySignPub,
       lastSeenAt: lastSeenAt ?? this.lastSeenAt,
     );
+  }
+
+  /// Registration hashtag formatted as #001, #042, #1000, or null if unavailable.
+  String? get memberTag {
+    final n = memberNumber;
+    if (n == null || n <= 0) return null;
+    return '#${n.toString().padLeft(3, '0')}';
+  }
+
+  /// Handle combined with registration hashtag (e.g. "@sefa · #001").
+  String get handleWithTag {
+    final tag = memberTag;
+    return tag != null ? '@$username · $tag' : '@$username';
   }
 
   String get initials {

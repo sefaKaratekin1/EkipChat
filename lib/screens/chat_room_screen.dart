@@ -1003,7 +1003,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
         ? s.typingText
         : (conv?.isGroup == true
             ? '${conv!.members.length} ${s.membersCount}'
-            : '@${conv?.peerProfile(myId)?.username ?? ''}');
+            : (conv?.peerProfile(myId)?.handleWithTag ?? ''));
 
     final msgById = {for (final m in messages) m.id: m};
     final hasText = _inputController.text.trim().isNotEmpty;

@@ -9,6 +9,7 @@ import '../services/chat_service.dart';
 import '../services/crypto_service.dart';
 import '../theme/hig_theme.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/member_tag_badge.dart';
 
 class ChatInfoScreen extends StatefulWidget {
   final String conversationId;
@@ -253,7 +254,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                             size: 40,
                           ),
                           title: Text(u.displayName),
-                          subtitle: Text('@${u.username}'),
+                          subtitle: Text(u.handleWithTag),
                           trailing: Icon(
                             checked
                                 ? CupertinoIcons.check_mark_circled_solid
@@ -296,7 +297,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
       context: context,
       builder: (ctx) => CupertinoActionSheet(
         title: Text(profile.displayName),
-        message: Text('@${profile.username}'),
+        message: Text(profile.handleWithTag),
         actions: [
           CupertinoActionSheetAction(
             onPressed: () {
@@ -527,16 +528,38 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               ),
             ),
             const SizedBox(height: 4),
-            Text(
-              conv.isGroup
-                  ? '${conv.members.length} ${s.membersCount} · Epoch #${conv.currentEpoch}'
-                  : '@${peer?.username ?? ''}',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 14,
-                color: CupertinoColors.secondaryLabel.resolveFrom(context),
+            if (conv.isGroup)
+              Text(
+                '${conv.members.length} ${s.membersCount} · Epoch #${conv.currentEpoch}',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    Text(
+                      '@${peer?.username ?? ''}',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: CupertinoColors.secondaryLabel
+                            .resolveFrom(context),
+                      ),
+                    ),
+                    if (peer?.memberTag != null)
+                      MemberTagBadge(tag: peer!.memberTag!),
+                  ],
+                ),
               ),
-            ),
             if (conv.isGroup && conv.description.isNotEmpty) ...[
               const SizedBox(height: 8),
               Padding(
@@ -733,7 +756,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                         size: 38,
                       ),
                       title: Text(isMe ? '${p.displayName} (Sen)' : p.displayName),
-                      subtitle: Text('@${p.username}'),
+                      subtitle: Text(p.handleWithTag),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

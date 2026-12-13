@@ -233,7 +233,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                     size: 40,
                   ),
                   title: Text(u.displayName),
-                  subtitle: Text('@${u.username}'),
+                  subtitle: Text(u.handleWithTag),
                   trailing: Icon(
                     isSelected
                         ? CupertinoIcons.check_mark_circled_solid

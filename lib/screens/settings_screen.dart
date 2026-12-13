@@ -10,6 +10,7 @@ import '../services/crypto_service.dart';
 import '../services/notification_service.dart';
 import '../theme/hig_theme.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/member_tag_badge.dart';
 import 'setup_server_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -220,6 +221,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                   ),
+                  if (profile.memberTag != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            '@${profile.username}',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: CupertinoColors.secondaryLabel
+                                  .resolveFrom(ctx),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          MemberTagBadge(tag: profile.memberTag!),
+                        ],
+                      ),
+                    ),
                   Center(
                     child: CupertinoButton(
                       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -508,12 +529,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           size: 56,
                         ),
                         leadingSize: 56,
-                        title: Text(
-                          profile.displayName,
-                          style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w600,
-                          ),
+                        title: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                profile.displayName,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (profile.memberTag != null) ...[
+                              const SizedBox(width: 8),
+                              MemberTagBadge(tag: profile.memberTag!),
+                            ],
+                          ],
                         ),
                         subtitle: Text(
                           profile.bio.isNotEmpty
