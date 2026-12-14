@@ -105,6 +105,16 @@ class AppStrings {
   String get callPreview => isTr ? 'Arama' : 'Call';
   String get deletedMessage =>
       isTr ? 'Bu mesaj silindi' : 'This message was deleted';
+  String get deletedByAdminMessage => isTr
+      ? 'Bu mesaj bir yönetici tarafından silindi'
+      : 'This message was deleted by an admin';
+  String get deleteForEveryone => isTr ? 'Herkesten Sil' : 'Delete for Everyone';
+  String get deleteForMe => isTr ? 'Benden Sil' : 'Delete for Me';
+  String get nsfwBlurWarning => isTr
+      ? 'Bu görüntü bazı kullanıcıları rahatsız edebilir'
+      : 'This image may be sensitive for some users';
+  String get nsfwShowImage => isTr ? 'Göster' : 'Show';
+  String get nsfwHideImage => isTr ? 'Gizle' : 'Hide';
   String get editedTag => isTr ? 'düzenlendi' : 'edited';
   String get typingText => isTr ? 'yazıyor...' : 'typing...';
   String get onlineText => isTr ? 'çevrimiçi' : 'online';
@@ -175,6 +185,7 @@ class AppStrings {
       ? 'Grup aramasında 6 kişiye kadar görüntülü, 10 kişiye kadar sesli katılım desteklenir.'
       : 'Group calls support up to 6 video participants and up to 10 voice participants.';
   String get callEnded => isTr ? 'Arama sonlandı' : 'Call ended';
+  String get callEndedBanner => isTr ? 'Arama sona erdi' : 'Call ended';
   String get callMissed => isTr ? 'Cevapsız arama' : 'Missed call';
   String get callDeclined => isTr ? 'Reddedildi' : 'Declined';
   String get callActive => isTr ? 'Bağlandı' : 'Connected';

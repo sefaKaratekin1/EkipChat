@@ -680,9 +680,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
   }
 
   void _onMessageLongPress(ChatMessage msg) {
-    if (msg.isDeleted ||
-        msg.messageType == 'system' ||
-        msg.messageType == 'call') {
+    if (msg.messageType == 'system' || msg.messageType == 'call') {
       return;
     }
     final s = AppStrings.of(context);
@@ -691,9 +689,12 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     final peer = conv != null && !conv.isGroup ? conv.peerProfile(myId) : null;
     final isDmBlocked = peer != null && widget.chatService.isDmBlocked(peer.id);
     final isOwn = msg.senderId == myId;
+    final amIAdmin = conv?.isGroup == true &&
+        conv!.members.any((m) => m.userId == myId && m.role == 'admin');
     final myReaction = widget.chatService.myReactionFor(msg.id);
     final myMod = widget.chatService.moderationFor(widget.conversationId);
-    final canReact = !(myMod?.isRestricted ?? false) && !isDmBlocked;
+    final canReact =
+        !msg.isDeleted && !(myMod?.isRestricted ?? false) && !isDmBlocked;
     HapticFeedback.mediumImpact();
 
     showCupertinoModalPopup<void>(
@@ -775,7 +776,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                     ),
                   CupertinoActionSheet(
                     actions: [
-                      if (!(myMod?.isRestricted ?? false) && !isDmBlocked)
+                      if (!msg.isDeleted &&
+                          !(myMod?.isRestricted ?? false) &&
+                          !isDmBlocked)
                         CupertinoActionSheetAction(
                           onPressed: () {
                             Navigator.of(ctx).pop();
@@ -783,7 +786,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                           },
                           child: Text(s.reply),
                         ),
-                      if ((msg.payload?.text ?? '').isNotEmpty)
+                      if (!msg.isDeleted &&
+                          (msg.payload?.text ?? '').isNotEmpty)
                         CupertinoActionSheetAction(
                           onPressed: () {
                             Clipboard.setData(
@@ -793,7 +797,10 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                           },
                           child: Text(s.copy),
                         ),
-                      if (isOwn && msg.messageType == 'text' && !isDmBlocked)
+                      if (!msg.isDeleted &&
+                          isOwn &&
+                          msg.messageType == 'text' &&
+                          !isDmBlocked)
                         CupertinoActionSheetAction(
                           onPressed: () {
                             Navigator.of(ctx).pop();
@@ -808,15 +815,44 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                           },
                           child: Text(s.edit),
                         ),
-                      if (isOwn && !isDmBlocked)
+                      if (!msg.isDeleted && isOwn && !isDmBlocked)
                         CupertinoActionSheetAction(
                           isDestructiveAction: true,
                           onPressed: () async {
                             Navigator.of(ctx).pop();
-                            await widget.chatService.deleteMessage(msg);
+                            try {
+                              await widget.chatService.deleteMessage(msg);
+                            } catch (e) {
+                              if (mounted) _showError(e.toString());
+                            }
                           },
-                          child: Text(s.delete),
+                          child: Text(s.deleteForEveryone),
                         ),
+                      if (!msg.isDeleted && !isOwn && amIAdmin)
+                        CupertinoActionSheetAction(
+                          isDestructiveAction: true,
+                          onPressed: () async {
+                            Navigator.of(ctx).pop();
+                            try {
+                              await widget.chatService.adminDeleteMessage(msg);
+                            } catch (e) {
+                              if (mounted) _showError(e.toString());
+                            }
+                          },
+                          child: Text('${s.deleteForEveryone} (${s.adminBadge})'),
+                        ),
+                      CupertinoActionSheetAction(
+                        isDestructiveAction: true,
+                        onPressed: () async {
+                          Navigator.of(ctx).pop();
+                          try {
+                            await widget.chatService.deleteMessageForMe(msg);
+                          } catch (e) {
+                            if (mounted) _showError(e.toString());
+                          }
+                        },
+                        child: Text(s.deleteForMe),
+                      ),
                     ],
                     cancelButton: CupertinoActionSheetAction(
                       isDefaultAction: true,

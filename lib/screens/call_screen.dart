@@ -59,6 +59,72 @@ class CallScreen extends StatelessWidget {
     final title = conv?.displayTitle(myId) ?? s.appName;
     final cameraAvailable = callService.hasCamera;
 
+    if (phase == CallPhase.ended) {
+      return CupertinoPageScaffold(
+        backgroundColor: const Color(0xFF0E131F),
+        child: SafeArea(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 64),
+                child: Column(
+                  children: [
+                    HigAvatar(
+                      initials: conv?.displayInitials(myId) ?? 'EC',
+                      colorHex: conv?.displayColor(myId) ?? '#007AFF',
+                      avatarUrl: conv?.displayAvatarUrl(myId),
+                      size: 108,
+                      isGroup: conv?.isGroup ?? false,
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: CupertinoColors.white,
+                        fontSize: 28,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          CupertinoIcons.phone_down_fill,
+                          size: 16,
+                          color: CupertinoColors.systemRed,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          callService.endedStatusText ?? s.callEndedBanner,
+                          style: const TextStyle(
+                            color: CupertinoColors.systemRed,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 48),
+                child: _RoundCallButton(
+                  icon: CupertinoIcons.xmark,
+                  label: s.close,
+                  color: const Color(0xFF3A3A3C),
+                  size: 62,
+                  onPressed: callService.dismissEndedCall,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     if (phase == CallPhase.incoming && call != null) {
       final caller = _findProfile(conv, call.initiatorId);
       return CupertinoPageScaffold(

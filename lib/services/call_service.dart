@@ -12,7 +12,7 @@ import 'auth_service.dart';
 import 'chat_service.dart';
 import 'notification_service.dart';
 
-enum CallPhase { idle, outgoing, incoming, active }
+enum CallPhase { idle, outgoing, incoming, active, ended }
 
 class CallService extends ChangeNotifier {
   final AuthService authService;
@@ -35,6 +35,9 @@ class CallService extends ChangeNotifier {
   CallLogItem? _activeCall;
   CallLogItem? _incomingCall;
   String? _outgoingConversationId;
+  String? _endedConversationId;
+  String? _endedStatusText;
+  Timer? _endedDismissTimer;
   List<CallLogItem> _callHistory = [];
 
   bool _isVideoCall = false;
@@ -71,7 +74,9 @@ class CallService extends ChangeNotifier {
   String? get activeConversationId =>
       _activeCall?.conversationId ??
       _incomingCall?.conversationId ??
-      _outgoingConversationId;
+      _outgoingConversationId ??
+      _endedConversationId;
+  String? get endedStatusText => _endedStatusText;
   List<CallLogItem> get callHistory => _callHistory;
   bool get isVideoCall => _isVideoCall;
   bool get isMuted => _isMuted;
@@ -85,6 +90,37 @@ class CallService extends ChangeNotifier {
   Map<String, bool> get remoteVideoFlags => _remoteVideoFlags;
   Map<String, String> get peerIceState => _peerIceState;
   Set<String> get participantsInRoom => _participantsInRoom;
+
+  void dismissEndedCall() {
+    _endedDismissTimer?.cancel();
+    _endedDismissTimer = null;
+    if (_phase != CallPhase.ended &&
+        _endedConversationId == null &&
+        _endedStatusText == null) {
+      return;
+    }
+    _endedConversationId = null;
+    _endedStatusText = null;
+    if (_phase == CallPhase.ended) {
+      _phase = CallPhase.idle;
+    }
+    notifyListeners();
+  }
+
+  Future<void> _enterEndedState({
+    required String? conversationId,
+    String text = 'Arama sona erdi',
+    Duration dismissAfter = const Duration(milliseconds: 2200),
+  }) async {
+    if (_phase == CallPhase.ended) return;
+    _endedDismissTimer?.cancel();
+    await _teardownMediaAndRoom(
+      nextPhase: CallPhase.ended,
+      endedConversationId: conversationId,
+      endedStatusText: text,
+    );
+    _endedDismissTimer = Timer(dismissAfter, dismissEndedCall);
+  }
 
   void clearStatusNote() {
     if (_callStatusNote == null) return;
@@ -235,7 +271,15 @@ class CallService extends ChangeNotifier {
       } else if (updated.status == 'ended' ||
           updated.status == 'declined' ||
           updated.status == 'missed') {
-        unawaited(_teardownMediaAndRoom());
+        if (_phase != CallPhase.ended) {
+          unawaited(_enterEndedState(conversationId: updated.conversationId));
+        }
+      } else if (updated.status == 'active' &&
+          _phase == CallPhase.active &&
+          _myId != null &&
+          updated.participantIds.where((id) => id != _myId).isEmpty &&
+          _participantsInRoom.any((id) => id != _myId)) {
+        unawaited(_enterEndedState(conversationId: updated.conversationId));
       }
     }
     notifyListeners();
@@ -291,6 +335,9 @@ class CallService extends ChangeNotifier {
     required String conversationId,
     required bool isVideo,
   }) async {
+    if (_phase == CallPhase.ended) {
+      dismissEndedCall();
+    }
     final myId = _myId;
     if (myId == null || _phase != CallPhase.idle) return;
 
@@ -392,6 +439,9 @@ class CallService extends ChangeNotifier {
   }
 
   Future<void> joinExistingCall(CallLogItem call) async {
+    if (_phase == CallPhase.ended) {
+      dismissEndedCall();
+    }
     final myId = _myId;
     if (myId == null) return;
 
@@ -563,7 +613,10 @@ class CallService extends ChangeNotifier {
       } catch (_) {}
     }
 
-    await _teardownMediaAndRoom();
+    await _enterEndedState(
+      conversationId: call.conversationId,
+      dismissAfter: const Duration(milliseconds: 1200),
+    );
     await refreshCallHistory();
   }
 
@@ -811,7 +864,22 @@ class CallService extends ChangeNotifier {
 
       case 'leave':
         await _removePeer(from);
-        notifyListeners();
+        if (_phase == CallPhase.active &&
+            _participantsInRoom.where((id) => id != myId).isEmpty &&
+            _peerConnections.isEmpty) {
+          try {
+            await _client.rpc<dynamic>(
+              'leave_call',
+              params: {
+                'p_call_id': call.id,
+                'p_final_status': 'ended',
+              },
+            );
+          } catch (_) {}
+          await _enterEndedState(conversationId: call.conversationId);
+        } else {
+          notifyListeners();
+        }
         break;
     }
   }
@@ -1052,7 +1120,12 @@ class CallService extends ChangeNotifier {
     });
   }
 
-  Future<void> _teardownMediaAndRoom({bool preserveNote = false}) async {
+  Future<void> _teardownMediaAndRoom({
+    bool preserveNote = false,
+    CallPhase nextPhase = CallPhase.idle,
+    String? endedConversationId,
+    String? endedStatusText,
+  }) async {
     _durationTimer?.cancel();
     _durationTimer = null;
     _signalPollTimer?.cancel();
@@ -1060,9 +1133,13 @@ class CallService extends ChangeNotifier {
     _connectedAt = null;
     _mediaInitFuture = null;
     _callDuration = Duration.zero;
-    _phase = CallPhase.idle;
+    _phase = nextPhase;
     _activeCall = null;
     _outgoingConversationId = null;
+    _endedConversationId =
+        nextPhase == CallPhase.ended ? endedConversationId : null;
+    _endedStatusText =
+        nextPhase == CallPhase.ended ? endedStatusText : null;
     if (!preserveNote) {
       _callStatusNote = null;
     }
@@ -1107,6 +1184,7 @@ class CallService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _endedDismissTimer?.cancel();
     _callLogsChannel?.unsubscribe();
     unawaited(_teardownMediaAndRoom());
     if (_localRendererReady) {

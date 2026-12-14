@@ -8,6 +8,7 @@ import '../models/models.dart';
 import 'auth_service.dart';
 import 'crypto_service.dart';
 import 'notification_service.dart';
+import 'nsfw_service.dart';
 import 'profanity_filter_service.dart';
 import 'secure_key_store.dart';
 import 'web_bridge.dart';
@@ -31,6 +32,7 @@ class ChatService extends ChangeNotifier {
   final Map<String, Map<String, MessageReaction>> _reactionsByMessage = {};
   final Set<String> _blockedByMe = {};
   final Set<String> _blockedMe = {};
+  final Set<String> _hiddenMessageIds = {};
 
   RealtimeChannel? _dbRealtimeChannel;
   String? _activeConversationId;
@@ -40,8 +42,12 @@ class ChatService extends ChangeNotifier {
   bool get isLoadingConversations => _isLoadingConversations;
   String? get activeConversationId => _activeConversationId;
 
-  List<ChatMessage> messagesFor(String conversationId) =>
-      _messagesByConv[conversationId] ?? const [];
+  List<ChatMessage> messagesFor(String conversationId) {
+    final list = _messagesByConv[conversationId];
+    if (list == null || list.isEmpty) return const [];
+    if (_hiddenMessageIds.isEmpty) return list;
+    return list.where((m) => !_hiddenMessageIds.contains(m.id)).toList();
+  }
 
   List<MessageReaction> reactionsFor(String messageId) {
     final map = _reactionsByMessage[messageId];
@@ -85,9 +91,35 @@ class ChatService extends ChangeNotifier {
 
   /// Starts realtime listeners and loads all conversations.
   Future<void> initialize() async {
+    await loadHiddenMessages();
     await refreshConversations();
     await loadUserBlocks();
     _startRealtimeListeners();
+  }
+
+  Future<void> loadHiddenMessages([String? conversationId]) async {
+    final myId = _myId;
+    if (myId == null) return;
+    try {
+      var query = _client
+          .from('message_hidden_for_users')
+          .select('message_id')
+          .eq('user_id', myId);
+      if (conversationId != null) {
+        query = query.eq('conversation_id', conversationId);
+      }
+      final rows = await query;
+      if (conversationId == null) {
+        _hiddenMessageIds.clear();
+      }
+      for (final row in rows) {
+        final mid = row['message_id'] as String?;
+        if (mid != null) _hiddenMessageIds.add(mid);
+      }
+      if (conversationId == null) {
+        notifyListeners();
+      }
+    } catch (_) {}
   }
 
   void _startRealtimeListeners() {
@@ -372,20 +404,21 @@ class ChatService extends ChangeNotifier {
         final cid = c['id'] as String;
         final members = membersByConv[cid] ?? const [];
 
-        // Fetch latest message for preview
+        // Fetch latest visible message for preview
         final latestRows = await _client
             .from('messages')
             .select()
             .eq('conversation_id', cid)
             .order('created_at', ascending: false)
-            .limit(1);
+            .limit(10);
 
         ChatMessage? lastMsg;
-        if (latestRows.isNotEmpty) {
-          lastMsg = await _decryptMessageRow(
-            ChatMessage.fromMap(latestRows.first),
-            members,
-          );
+        for (final row in latestRows) {
+          final raw = ChatMessage.fromMap(row);
+          if (!_hiddenMessageIds.contains(raw.id)) {
+            lastMsg = await _decryptMessageRow(raw, members);
+            break;
+          }
         }
 
         // Count unread messages after last_read_at from others
@@ -405,6 +438,7 @@ class ChatService extends ChangeNotifier {
           avatarColor: c['avatar_color'] as String? ?? '#007AFF',
           profanityFilterEnabled:
               c['profanity_filter_enabled'] as bool? ?? false,
+          nsfwFilterEnabled: c['nsfw_filter_enabled'] as bool? ?? false,
           currentEpoch: (c['current_epoch'] as num?)?.toInt() ?? 1,
           createdBy: c['created_by'] as String?,
           createdAt: DateTime.tryParse(c['created_at'] as String? ?? '') ??
@@ -656,6 +690,7 @@ class ChatService extends ChangeNotifier {
           _conversations[convIdx].copyWith(members: members);
     }
 
+    await loadHiddenMessages(conversationId);
     await loadModerationStates(conversationId);
     await loadReactions(conversationId);
 
@@ -734,6 +769,7 @@ class ChatService extends ChangeNotifier {
             callIsVideo: payload.callIsVideo,
             callStatus: payload.callStatus,
             callDurationSec: payload.callDurationSec,
+            isNsfw: payload.isNsfw,
           );
         }
       }
@@ -794,6 +830,24 @@ class ChatService extends ChangeNotifier {
       text: enabled
           ? 'Grup yöneticisi küfür filtresini açtı. Küfürler ### ile gizlenecek ve ihlallerde artan susturma/ban uygulanacak.'
           : 'Grup yöneticisi küfür filtresini kapattı.',
+    );
+    await refreshConversations();
+  }
+
+  Future<void> setGroupNsfwFilter(
+    String conversationId,
+    bool enabled,
+  ) async {
+    await _client.rpc<bool>(
+      'set_group_nsfw_filter',
+      params: {'p_conv_id': conversationId, 'p_enabled': enabled},
+    );
+    await sendMessage(
+      conversationId: conversationId,
+      messageType: 'system',
+      text: enabled
+          ? 'Grup yöneticisi NSFW filtresini açtı. Uygunsuz görüntüler gönderilemeyecek.'
+          : 'Grup yöneticisi NSFW filtresini kapattı. Hassas görüntüler bulanıklaştırılacak.',
     );
     await refreshConversations();
   }
@@ -960,6 +1014,29 @@ class ChatService extends ChangeNotifier {
     if (plainBytes.isEmpty || plainBytes.length > maxMediaBytes) {
       throw StateError('Dosya boş olamaz ve 25 MB sınırını aşamaz.');
     }
+
+    var isNsfw = false;
+    if (messageType == 'image') {
+      final conv = _conversations.cast<ConversationItem?>().firstWhere(
+            (c) => c?.id == conversationId,
+            orElse: () => null,
+          );
+      final nsfwLocked =
+          conv?.isGroup == true && conv?.nsfwFilterEnabled == true;
+      final scan = await NsfwService.scanImageBytes(plainBytes);
+      if (nsfwLocked && scan.failed) {
+        throw StateError(
+          'NSFW modeli hazırlanamadığı için görsel gönderilemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.',
+        );
+      }
+      if (nsfwLocked && scan.isNsfw) {
+        throw StateError(
+          'Bu grupta NSFW filtresi açık olduğu için bu görüntü gönderilemiyor.',
+        );
+      }
+      isNsfw = scan.isNsfw;
+    }
+
     final encrypted = await CryptoService.encryptMediaBytes(plainBytes);
     final fileId = _uuid.v4();
     final storagePath = '$conversationId/$fileId.enc';
@@ -982,6 +1059,7 @@ class ChatService extends ChangeNotifier {
       mimeType: mimeType,
       fileSize: plainBytes.length,
       durationMs: durationMs,
+      isNsfw: isNsfw,
     );
 
     await sendMessage(
@@ -1052,6 +1130,7 @@ class ChatService extends ChangeNotifier {
       mimeType: original.payload?.mimeType,
       fileSize: original.payload?.fileSize,
       durationMs: original.payload?.durationMs,
+      isNsfw: original.payload?.isNsfw ?? false,
     );
 
     final sealed = await CryptoService.encryptAndSignMessage(
@@ -1100,6 +1179,20 @@ class ChatService extends ChangeNotifier {
     return null;
   }
 
+  void _syncConvLastMessageLocal(String conversationId) {
+    final convIdx = _conversations.indexWhere((c) => c.id == conversationId);
+    if (convIdx == -1) return;
+    final conv = _conversations[convIdx];
+    final visible = messagesFor(conversationId);
+    if (visible.isNotEmpty) {
+      _conversations[convIdx] = conv.copyWith(lastMessage: visible.last);
+    } else if (_messagesByConv.containsKey(conversationId) ||
+        (conv.lastMessage != null &&
+            _hiddenMessageIds.contains(conv.lastMessage!.id))) {
+      _conversations[convIdx] = conv.copyWith(clearLastMessage: true);
+    }
+  }
+
   Future<void> deleteMessage(ChatMessage original) async {
     final myId = _myId;
     if (myId == null || original.senderId != myId) return;
@@ -1113,6 +1206,44 @@ class ChatService extends ChangeNotifier {
       isDeleted: true,
       payload: const DecryptedPayload(text: ''),
     ));
+    _syncConvLastMessageLocal(original.conversationId);
+    notifyListeners();
+  }
+
+  Future<void> adminDeleteMessage(ChatMessage original) async {
+    final myId = _myId;
+    if (myId == null) return;
+
+    await _client.rpc<void>(
+      'admin_delete_message',
+      params: {'p_message_id': original.id},
+    );
+
+    _upsertLocalMessage(original.copyWith(
+      isDeleted: true,
+      deletedByAdmin: original.senderId != myId,
+      payload: const DecryptedPayload(text: ''),
+    ));
+    _syncConvLastMessageLocal(original.conversationId);
+    notifyListeners();
+  }
+
+  Future<void> deleteMessageForMe(ChatMessage original) async {
+    final myId = _myId;
+    if (myId == null) return;
+
+    _hiddenMessageIds.add(original.id);
+    _syncConvLastMessageLocal(original.conversationId);
+    notifyListeners();
+
+    await _client.from('message_hidden_for_users').upsert(
+      {
+        'user_id': myId,
+        'message_id': original.id,
+        'conversation_id': original.conversationId,
+      },
+      onConflict: 'user_id,message_id',
+    );
   }
 
   Future<void> markConversationRead(String conversationId) async {
@@ -1450,12 +1581,15 @@ class ChatService extends ChangeNotifier {
   Future<void> _handleUpdatedMessageEvent(Map<String, dynamic> record) async {
     if (record.isEmpty) return;
     final raw = ChatMessage.fromMap(record);
+    if (_hiddenMessageIds.contains(raw.id)) return;
     final conv = _conversations.cast<ConversationItem?>().firstWhere(
           (c) => c?.id == raw.conversationId,
           orElse: () => null,
         );
     final decrypted = await _decryptMessageRow(raw, conv?.members ?? const []);
     _upsertLocalMessage(decrypted);
+    _syncConvLastMessageLocal(raw.conversationId);
+    notifyListeners();
     await refreshConversations();
   }
 

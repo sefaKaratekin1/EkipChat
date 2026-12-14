@@ -195,6 +195,7 @@ class DecryptedPayload {
   final bool? callIsVideo;
   final String? callStatus;
   final int? callDurationSec;
+  final bool isNsfw;
 
   const DecryptedPayload({
     this.text = '',
@@ -208,6 +209,7 @@ class DecryptedPayload {
     this.callIsVideo,
     this.callStatus,
     this.callDurationSec,
+    this.isNsfw = false,
   });
 
   Map<String, dynamic> toJson() {
@@ -222,6 +224,7 @@ class DecryptedPayload {
     if (callIsVideo != null) map['call_is_video'] = callIsVideo;
     if (callStatus != null) map['call_status'] = callStatus;
     if (callDurationSec != null) map['call_duration_sec'] = callDurationSec;
+    if (isNsfw) map['is_nsfw'] = true;
     return map;
   }
 
@@ -238,6 +241,7 @@ class DecryptedPayload {
       callIsVideo: json['call_is_video'] as bool?,
       callStatus: json['call_status'] as String?,
       callDurationSec: (json['call_duration_sec'] as num?)?.toInt(),
+      isNsfw: json['is_nsfw'] as bool? ?? false,
     );
   }
 }
@@ -255,6 +259,7 @@ class ChatMessage {
   final String? replyToId;
   final DateTime? editedAt;
   final bool isDeleted;
+  final bool deletedByAdmin;
   final DateTime createdAt;
 
   // Client-decrypted fields
@@ -275,6 +280,7 @@ class ChatMessage {
     required this.replyToId,
     required this.editedAt,
     required this.isDeleted,
+    this.deletedByAdmin = false,
     required this.createdAt,
     this.payload,
     this.decryptionFailed = false,
@@ -297,6 +303,7 @@ class ChatMessage {
           ? DateTime.tryParse(map['edited_at'] as String)
           : null,
       isDeleted: map['is_deleted'] as bool? ?? false,
+      deletedByAdmin: map['deleted_by_admin'] as bool? ?? false,
       createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
           DateTime.now(),
     );
@@ -312,6 +319,7 @@ class ChatMessage {
     String? signature,
     DateTime? editedAt,
     bool? isDeleted,
+    bool? deletedByAdmin,
   }) {
     return ChatMessage(
       id: id,
@@ -326,6 +334,7 @@ class ChatMessage {
       replyToId: replyToId,
       editedAt: editedAt ?? this.editedAt,
       isDeleted: isDeleted ?? this.isDeleted,
+      deletedByAdmin: deletedByAdmin ?? this.deletedByAdmin,
       createdAt: createdAt,
       payload: payload ?? this.payload,
       decryptionFailed: decryptionFailed ?? this.decryptionFailed,
@@ -341,6 +350,7 @@ class ConversationItem {
   final String description;
   final String avatarColor;
   final bool profanityFilterEnabled;
+  final bool nsfwFilterEnabled;
   final int currentEpoch;
   final String? createdBy;
   final DateTime createdAt;
@@ -356,6 +366,7 @@ class ConversationItem {
     required this.description,
     required this.avatarColor,
     this.profanityFilterEnabled = false,
+    this.nsfwFilterEnabled = false,
     required this.currentEpoch,
     required this.createdBy,
     required this.createdAt,
@@ -440,10 +451,12 @@ class ConversationItem {
     String? description,
     String? avatarColor,
     bool? profanityFilterEnabled,
+    bool? nsfwFilterEnabled,
     int? currentEpoch,
     DateTime? updatedAt,
     List<ConversationMember>? members,
     ChatMessage? lastMessage,
+    bool clearLastMessage = false,
     int? unreadCount,
   }) {
     return ConversationItem(
@@ -454,12 +467,13 @@ class ConversationItem {
       avatarColor: avatarColor ?? this.avatarColor,
       profanityFilterEnabled:
           profanityFilterEnabled ?? this.profanityFilterEnabled,
+      nsfwFilterEnabled: nsfwFilterEnabled ?? this.nsfwFilterEnabled,
       currentEpoch: currentEpoch ?? this.currentEpoch,
       createdBy: createdBy,
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       members: members ?? this.members,
-      lastMessage: lastMessage ?? this.lastMessage,
+      lastMessage: clearLastMessage ? null : (lastMessage ?? this.lastMessage),
       unreadCount: unreadCount ?? this.unreadCount,
     );
   }

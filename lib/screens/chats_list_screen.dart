@@ -106,13 +106,17 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
   String _formatPreview(ConversationItem conv, AppStrings s) {
     final msg = conv.lastMessage;
     if (msg == null) return s.e2eeBanner;
-    if (msg.isDeleted) return s.deletedMessage;
+    if (msg.isDeleted) {
+      return msg.deletedByAdmin ? s.deletedByAdminMessage : s.deletedMessage;
+    }
     if (msg.decryptionFailed) return s.decryptionError;
     final prefix = conv.isGroup && msg.messageType != 'system'
         ? '${_senderShortName(conv, msg.senderId)}: '
         : '';
     return switch (msg.messageType) {
-      'image' => '$prefix📷 ${s.photoPreview}',
+      'image' => msg.payload?.isNsfw == true
+          ? '$prefix🙈 ${s.isTr ? 'Hassas görsel' : 'Sensitive image'}'
+          : '$prefix📷 ${s.photoPreview}',
       'file' => '$prefix📎 ${msg.payload?.fileName ?? s.filePreview}',
       'audio' => '$prefix🎤 ${s.audioPreview}',
       'call' => '$prefix📞 ${msg.payload?.text ?? s.callPreview}',

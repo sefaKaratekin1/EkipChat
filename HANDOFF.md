@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.21+21` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.22+22` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -55,6 +55,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
      - `011_android_push_tokens.sql`: Android FCM push token tablosu (`user_push_tokens`) ve `register_push_token` / `unregister_push_token` RPC'leri.
      - `012_web_tickets_and_mods.sql`: `profiles.is_moderator` (`osman`, `afsin`, `sefa`), değişmezlik koruması, parametreli RPC tabanlı `support_tickets` / `support_ticket_messages` (`SET search_path = public, extensions`) ve tek kullanımlık `web_account_invites` sistemi.
      - `013_push_service_role_grants.sql`: `send-android-push` Edge Function için en az yetkili `service_role` tablo izinleri (`conversations`, `conversation_members`, `profiles`, `user_blocks`, `group_moderation_states`, `user_push_tokens`).
+     - `014_nsfw_moderation_and_calls.sql`: Grup `nsfw_filter_enabled` kilidi & `set_group_nsfw_filter`, yönetici mesaj silme (`messages.deleted_by_admin` & `admin_delete_message`), kişiye özel `"Benden Sil"` (`message_hidden_for_users`) ve `leave_call` sonlandırma düzeltmesi.
 3. **iOS Kurulum Aracı (Ücretsiz Apple ID):**
    - Ücretli Apple Developer hesabı olmadığı için `EkipChat-unsigned.ipa` üretilir; kullanıcılar **AltStore / SideStore / Sideloadly / TrollStore** ile kurar.
    - Kısıt: Ücretsiz hesapla APNs / VoIP PushKit çalışmadığından uygulama tamamen kapatıldığında uzak push gelmez; uygulama açıkken/arka planda yerel bildirimler (`flutter_local_notifications`) çalışır.
@@ -92,7 +93,12 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.21+21`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.22+22`)
+
+- **`v1.0.22+22` Güncellemesi:**
+  - **Cihaz İçi NSFW Sorter & Bulanıklaştırma (`nsfw_detect`, `NsfwService`):** Özel ve grup sohbetlerinde gönderilen tüm görseller şifrelenmeden önce cihaz içinde taranır; grup yöneticisinin açtığı `NSFW Filtresi` açıkken uygunsuz görüntüler engellenir, kapalı olduğu tüm sohbetlerde ise `Bu görüntü bazı kullanıcıları rahatsız edebilir` uyarılı bulanıklaştırma ve `Göster/Gizle` katmanı gösterilir.
+  - **Yönetici Mesaj Silme & Benden Sil:** Grup yöneticileri diğer üyelerin mesajlarını silebilir (`Bu mesaj bir yönetici tarafından silindi`); ayrıca her kullanıcı tüm sohbetlerde `"Benden Sil"` ile mesajları kalıcı olarak yalnızca kendinden gizleyebilir (`message_hidden_for_users`).
+  - **Arama Bitişi & Mobil Arama Ekranı:** Karşı taraf kapattığında medya/PeerConnection hemen sonlandırılır (`CallPhase.ended`, `"Arama sona erdi"`); `CallScreen` artık kök `Overlay` üzerinde açıldığı için mobilde sohbet odasından geri çıkmaya gerek kalmaz.
 
 - **`v1.0.21+21` Güncellemesi:**
   - **Android Kapalı-Uygulama FCM Bildirimleri & `İletildi` Düzeltmesi:** `send-android-push` Edge Function v6 üzerinde `notification` + `android.notification` (görünür başlık/gövde/kanal/öncelik), çift UTF-8 webhook gizli anahtarı doğrulaması (`verifyWebhookSecret`), `013_push_service_role_grants.sql` ile `service_role` yetkileri, `android-push-calls` `AFTER INSERT OR UPDATE` trigger'ı (`call_cancel` için), WhatsApp tarzı sürekli arama zili, `EkipChatFirebaseMessagingService.kt` içinde `call:<callId>` tag iptali, kapalıyken `last_delivered_at` (`İletildi`) güncellemesi ve Ayarlar ekranında canlı FCM durum/yeniden senkronizasyon.

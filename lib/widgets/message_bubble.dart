@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
@@ -134,6 +135,7 @@ class _MessageBubbleState extends State<MessageBubble>
 
   Uint8List? _imageBytes;
   bool _loadingImage = false;
+  bool _nsfwRevealed = false;
   bool _savingFile = false;
   String? _savedInfo;
 
@@ -437,7 +439,9 @@ class _MessageBubbleState extends State<MessageBubble>
                   ),
                   child: Text(
                     widget.repliedMessage!.isDeleted
-                        ? s.deletedMessage
+                        ? (widget.repliedMessage!.deletedByAdmin
+                            ? s.deletedByAdminMessage
+                            : s.deletedMessage)
                         : (widget.repliedMessage!.payload?.text.isNotEmpty ==
                                 true
                             ? widget.repliedMessage!.payload!.text
@@ -453,7 +457,9 @@ class _MessageBubbleState extends State<MessageBubble>
               ],
               if (msg.isDeleted)
                 Text(
-                  s.deletedMessage,
+                  msg.deletedByAdmin
+                      ? s.deletedByAdminMessage
+                      : s.deletedMessage,
                   style: TextStyle(
                     fontSize: 15,
                     fontStyle: FontStyle.italic,
@@ -477,19 +483,128 @@ class _MessageBubbleState extends State<MessageBubble>
                       child: CupertinoActivityIndicator(),
                     )
                   else if (_imageBytes != null)
-                    HigPointer(
-                      child: GestureDetector(
-                        onTap: _openFullImage,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Image.memory(
-                            _imageBytes!,
-                            width: 220,
-                            fit: BoxFit.cover,
+                    if (msg.payload?.isNsfw == true && !_nsfwRevealed)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: SizedBox(
+                          width: 220,
+                          height: 220,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              ImageFiltered(
+                                imageFilter: ui.ImageFilter.blur(
+                                  sigmaX: 22,
+                                  sigmaY: 22,
+                                ),
+                                child: Image.memory(
+                                  _imageBytes!,
+                                  width: 220,
+                                  height: 220,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                              Container(
+                                color: const Color(0x99000000),
+                                padding: const EdgeInsets.all(14),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(
+                                      CupertinoIcons.eye_slash_fill,
+                                      size: 26,
+                                      color: CupertinoColors.white,
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      s.nsfwBlurWarning,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: CupertinoColors.white,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        height: 1.25,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    HigPointer(
+                                      child: CupertinoButton(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 6,
+                                        ),
+                                        minimumSize: Size.zero,
+                                        color: const Color(0x40FFFFFF),
+                                        borderRadius:
+                                            BorderRadius.circular(14),
+                                        onPressed: () {
+                                          setState(() => _nsfwRevealed = true);
+                                        },
+                                        child: Text(
+                                          s.nsfwShowImage,
+                                          style: const TextStyle(
+                                            color: CupertinoColors.white,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                    )
+                      )
+                    else
+                      Stack(
+                        children: [
+                          HigPointer(
+                            child: GestureDetector(
+                              onTap: _openFullImage,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: Image.memory(
+                                  _imageBytes!,
+                                  width: 220,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (msg.payload?.isNsfw == true)
+                            Positioned(
+                              top: 6,
+                              right: 6,
+                              child: HigPointer(
+                                child: GestureDetector(
+                                  onTap: () {
+                                    setState(() => _nsfwRevealed = false);
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xAA000000),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      s.nsfwHideImage,
+                                      style: const TextStyle(
+                                        color: CupertinoColors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      )
                   else
                     HigPointer(
                       child: CupertinoButton(

@@ -8,6 +8,7 @@ import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../services/notification_service.dart';
+import '../services/nsfw_service.dart';
 import '../services/push_service.dart';
 import '../services/support_service.dart';
 import '../widgets/hig_hover.dart';
@@ -48,6 +49,8 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   bool _modTicketsPrimed = false;
   int _openModTicketCount = 0;
   String? _modTicketBannerText;
+  OverlayEntry? _callOverlayEntry;
+  bool _overlaySyncScheduled = false;
 
   @override
   void initState() {
@@ -78,6 +81,8 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   Future<void> _boot() async {
     await _chatService.initialize();
     await _callService.initialize();
+    _scheduleCallOverlaySync();
+    unawaited(NsfwService.warmUp());
     unawaited(PushService.syncTokenForCurrentUser());
     if (widget.authService.currentProfile?.isModerator == true) {
       await _checkOpenModTickets();
@@ -146,12 +151,51 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   }
 
   void _onStateChanged() {
+    _scheduleCallOverlaySync();
     if (mounted) setState(() {});
+  }
+
+  void _scheduleCallOverlaySync() {
+    if (_overlaySyncScheduled || !mounted) return;
+    _overlaySyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _overlaySyncScheduled = false;
+      _syncCallOverlayNow();
+    });
+  }
+
+  void _syncCallOverlayNow() {
+    if (!mounted) return;
+    final shouldShow = _callService.phase != CallPhase.idle;
+    if (shouldShow && _callOverlayEntry == null) {
+      final entry = OverlayEntry(
+        builder: (_) => AnimatedBuilder(
+          animation: _callService,
+          builder: (_, __) {
+            if (_callService.phase == CallPhase.idle) {
+              return const SizedBox.shrink();
+            }
+            return CallScreen(
+              authService: widget.authService,
+              chatService: _chatService,
+              callService: _callService,
+            );
+          },
+        ),
+      );
+      Overlay.of(context, rootOverlay: true).insert(entry);
+      _callOverlayEntry = entry;
+    } else if (!shouldShow && _callOverlayEntry != null) {
+      _callOverlayEntry?.remove();
+      _callOverlayEntry = null;
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _callOverlayEntry?.remove();
+    _callOverlayEntry = null;
     _modTicketTimer?.cancel();
     _modBannerHideTimer?.cancel();
     _chatService.removeListener(_onStateChanged);
@@ -337,14 +381,6 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                       ),
                     ),
                   ),
-                ),
-              ),
-            if (_callService.phase != CallPhase.idle)
-              Positioned.fill(
-                child: CallScreen(
-                  authService: widget.authService,
-                  chatService: _chatService,
-                  callService: _callService,
                 ),
               ),
           ],

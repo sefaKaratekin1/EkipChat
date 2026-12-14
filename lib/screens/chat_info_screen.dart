@@ -32,6 +32,7 @@ class ChatInfoScreen extends StatefulWidget {
 
 class _ChatInfoScreenState extends State<ChatInfoScreen> {
   bool _togglingFilter = false;
+  bool _togglingNsfwFilter = false;
 
   @override
   void initState() {
@@ -679,11 +680,11 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               ),
             if (conv.isGroup) ...[
               CupertinoListSection.insetGrouped(
-                header: const Text('MODERASYON VE KÜFÜR FİLTRESİ'),
+                header: const Text('MODERASYON VE FİLTRELER'),
                 footer: Text(
                   amIAdmin
-                      ? 'Açık olduğunda gruptaki küfürler ### ile gizlenir; tekrarlayan ihlallerde 1 saatten başlayarak artan susturma ve ban uygulanır.'
-                      : 'Küfür filtresi yalnızca grup yöneticisi tarafından açılıp kapatılabilir.',
+                      ? 'Küfür filtresi açıkken küfürler ### ile gizlenir ve ihlallerde artan susturma/ban uygulanır. NSFW filtresi açıkken uygunsuz görüntüler gönderilemez; kapalıyken herkeste bulanık görünür.'
+                      : 'Küfür ve NSFW filtreleri yalnızca grup yöneticisi tarafından açılıp kapatılabilir. NSFW filtresi kapalıyken hassas görüntüler bulanık gösterilir.',
                 ),
                 children: [
                   CupertinoListTile(
@@ -711,6 +712,38 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                               ))
                         : Text(
                             conv.profanityFilterEnabled ? 'Açık' : 'Kapalı',
+                            style: TextStyle(
+                              color: CupertinoColors.secondaryLabel
+                                  .resolveFrom(context),
+                            ),
+                          ),
+                  ),
+                  CupertinoListTile(
+                    leading: const Icon(
+                      CupertinoIcons.eye_slash_fill,
+                      color: CupertinoColors.systemPink,
+                    ),
+                    title: const Text('NSFW Filtresi'),
+                    trailing: amIAdmin
+                        ? (_togglingNsfwFilter
+                            ? const CupertinoActivityIndicator()
+                            : CupertinoSwitch(
+                                value: conv.nsfwFilterEnabled,
+                                onChanged: (val) async {
+                                  setState(() => _togglingNsfwFilter = true);
+                                  try {
+                                    await widget.chatService
+                                        .setGroupNsfwFilter(conv.id, val);
+                                  } finally {
+                                    if (mounted) {
+                                      setState(
+                                          () => _togglingNsfwFilter = false);
+                                    }
+                                  }
+                                },
+                              ))
+                        : Text(
+                            conv.nsfwFilterEnabled ? 'Açık' : 'Kapalı',
                             style: TextStyle(
                               color: CupertinoColors.secondaryLabel
                                   .resolveFrom(context),
