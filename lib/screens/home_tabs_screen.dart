@@ -8,7 +8,6 @@ import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../services/notification_service.dart';
-import '../services/nsfw_service.dart';
 import '../services/push_service.dart';
 import '../services/support_service.dart';
 import '../widgets/hig_hover.dart';
@@ -82,7 +81,6 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     await _chatService.initialize();
     await _callService.initialize();
     _scheduleCallOverlaySync();
-    unawaited(NsfwService.warmUp());
     unawaited(PushService.syncTokenForCurrentUser());
     if (widget.authService.currentProfile?.isModerator == true) {
       await _checkOpenModTickets();

@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.22+22` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.23+23` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -93,7 +93,10 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.22+22`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.23+23`)
+
+- **`v1.0.23+23` Güncellemesi:**
+  - **Android Açılış Çökmesi ("EkipChat sürekli olarak duruyor") Düzeltmesi:** Açılıştaki erken `NsfwService.warmUp()` çağrısı kaldırılarak NSFW modeli yalnızca fotoğraf gönderirken lazy yüklemeye çekildi; TFLite/LiteRT ve JNI sınıfları için `android/app/proguard-rules.pro`, `AndroidManifest.xml` içine `android:extractNativeLibs="true"`, `patch_android_gradle.py` içine `noCompress` + `proguard-rules.pro` kablolaması eklendi ve `EkipChatFirebaseMessagingService` (`cancelActiveCallNotifications` / `ensureChannels`) `try/catch` ile korundu.
 
 - **`v1.0.22+22` Güncellemesi:**
   - **Cihaz İçi NSFW Sorter & Bulanıklaştırma (`nsfw_detect`, `NsfwService`):** Özel ve grup sohbetlerinde gönderilen tüm görseller şifrelenmeden önce cihaz içinde taranır; grup yöneticisinin açtığı `NSFW Filtresi` açıkken uygunsuz görüntüler engellenir, kapalı olduğu tüm sohbetlerde ise `Bu görüntü bazı kullanıcıları rahatsız edebilir` uyarılı bulanıklaştırma ve `Göster/Gizle` katmanı gösterilir.

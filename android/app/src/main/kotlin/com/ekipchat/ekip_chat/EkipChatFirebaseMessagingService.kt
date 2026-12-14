@@ -29,26 +29,32 @@ class EkipChatFirebaseMessagingService : FirebaseMessagingService() {
         val activeCallNotificationIds = CopyOnWriteArraySet<Int>()
 
         fun cancelActiveCallNotifications(context: Context) {
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                ?: return
-            for (id in activeCallNotificationIds) {
-                manager.cancel(id)
-            }
-            activeCallNotificationIds.clear()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                for (sbn in manager.activeNotifications) {
-                    val tag = sbn.tag
-                    if (tag != null && tag.startsWith("call:")) {
-                        manager.cancel(tag, sbn.id)
+            try {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return
+                for (id in activeCallNotificationIds) {
+                    manager.cancel(id)
+                }
+                activeCallNotificationIds.clear()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    for (sbn in manager.activeNotifications) {
+                        val tag = sbn.tag
+                        if (tag != null && tag.startsWith("call:")) {
+                            manager.cancel(tag, sbn.id)
+                        }
                     }
                 }
+            } catch (_: Throwable) {
             }
         }
 
         fun ensureChannels(context: Context) {
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                ?: return
-            ensureChannels(manager)
+            try {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return
+                ensureChannels(manager)
+            } catch (_: Throwable) {
+            }
         }
 
         fun ensureChannels(manager: NotificationManager) {
