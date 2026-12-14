@@ -35,6 +35,14 @@ class EkipChatFirebaseMessagingService : FirebaseMessagingService() {
                 manager.cancel(id)
             }
             activeCallNotificationIds.clear()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                for (sbn in manager.activeNotifications) {
+                    val tag = sbn.tag
+                    if (tag != null && tag.startsWith("call:")) {
+                        manager.cancel(tag, sbn.id)
+                    }
+                }
+            }
         }
 
         fun ensureChannels(context: Context) {
@@ -96,8 +104,10 @@ class EkipChatFirebaseMessagingService : FirebaseMessagingService() {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
             if (callId.isNotEmpty()) {
-                val nid = ("call:$callId").hashCode() and 0x7FFFFFFF
+                val callTag = "call:$callId"
+                val nid = callTag.hashCode() and 0x7FFFFFFF
                 manager.cancel(nid)
+                manager.cancel(callTag, 0)
                 activeCallNotificationIds.remove(nid)
             } else {
                 cancelActiveCallNotifications(this)

@@ -28,13 +28,50 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   });
 }
 
-function constantTimeEqual(a: string, b: string): boolean {
-  if (!a || a.length !== b.length) return false;
+function constantTimeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length === 0 || a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    diff |= a[i] ^ b[i];
   }
   return diff === 0;
+}
+
+function stringToLatin1Bytes(str: string): Uint8Array | null {
+  const bytes = new Uint8Array(str.length);
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code > 0xff) return null;
+    bytes[i] = code;
+  }
+  return bytes;
+}
+
+function verifyWebhookSecret(provided: string, expected: string): boolean {
+  const cleanProvided = provided.trim();
+  const cleanExpected = expected.trim();
+  if (!cleanProvided || !cleanExpected) return false;
+
+  const enc = new TextEncoder();
+  const expectedUtf8 = enc.encode(cleanExpected);
+  if (constantTimeEqualBytes(enc.encode(cleanProvided), expectedUtf8)) {
+    return true;
+  }
+
+  const providedLatin1 = stringToLatin1Bytes(cleanProvided);
+  if (!providedLatin1) return false;
+
+  if (constantTimeEqualBytes(providedLatin1, expectedUtf8)) {
+    return true;
+  }
+
+  // Some proxies/pg_net encode UTF-8 bytes as Latin-1 and re-encode to UTF-8 (e.g. 64 -> 68 -> 76 bytes)
+  let latin1Str = "";
+  for (let i = 0; i < expectedUtf8.length; i++) {
+    latin1Str += String.fromCharCode(expectedUtf8[i]);
+  }
+  const doubleUtf8 = enc.encode(latin1Str);
+  return constantTimeEqualBytes(providedLatin1, doubleUtf8);
 }
 
 function base64UrlEncode(bytes: Uint8Array): string {
@@ -191,7 +228,11 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: "PUSH_WEBHOOK_SECRET is not configured" }, 500);
   }
   const providedSecret = req.headers.get("x-webhook-secret") ?? "";
-  if (!constantTimeEqual(providedSecret, PUSH_WEBHOOK_SECRET)) {
+  if (!verifyWebhookSecret(providedSecret, PUSH_WEBHOOK_SECRET)) {
+    console.warn("Webhook auth mismatch", {
+      providedLen: providedSecret.trim().length,
+      expectedLen: PUSH_WEBHOOK_SECRET.trim().length,
+    });
     return jsonResponse({ error: "Unauthorized" }, 401);
   }
 

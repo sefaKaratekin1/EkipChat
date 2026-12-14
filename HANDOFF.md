@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.18+18` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.21+21` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -53,7 +53,8 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
      - `009_user_blocks.sql`: `user_blocks` tablosu, `is_dm_blocked` fonksiyonu, DM mesaj/tepki/medya/arama engeli RLS & RPC zorlaması ve Realtime yayını.
      - `010_profile_member_numbers.sql`: `profiles.member_number` sırası/kolonu, mevcut kullanıcıların kayıt sırasına göre `#001, #002, ...` doldurulması, sunucu tarafı `BEFORE INSERT` atama ve değiştirilemezlik koruması.
      - `011_android_push_tokens.sql`: Android FCM push token tablosu (`user_push_tokens`) ve `register_push_token` / `unregister_push_token` RPC'leri.
-     - `012_web_tickets_and_mods.sql`: `profiles.is_moderator` (`osman`, `afsin`, `sefa`), değişmezlik koruması, parametreli RPC tabanlı `support_tickets` / `support_ticket_messages` ve tek kullanımlık `web_account_invites` sistemi.
+     - `012_web_tickets_and_mods.sql`: `profiles.is_moderator` (`osman`, `afsin`, `sefa`), değişmezlik koruması, parametreli RPC tabanlı `support_tickets` / `support_ticket_messages` (`SET search_path = public, extensions`) ve tek kullanımlık `web_account_invites` sistemi.
+     - `013_push_service_role_grants.sql`: `send-android-push` Edge Function için en az yetkili `service_role` tablo izinleri (`conversations`, `conversation_members`, `profiles`, `user_blocks`, `group_moderation_states`, `user_push_tokens`).
 3. **iOS Kurulum Aracı (Ücretsiz Apple ID):**
    - Ücretli Apple Developer hesabı olmadığı için `EkipChat-unsigned.ipa` üretilir; kullanıcılar **AltStore / SideStore / Sideloadly / TrollStore** ile kurar.
    - Kısıt: Ücretsiz hesapla APNs / VoIP PushKit çalışmadığından uygulama tamamen kapatıldığında uzak push gelmez; uygulama açıkken/arka planda yerel bildirimler (`flutter_local_notifications`) çalışır.
@@ -91,7 +92,12 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.18+18`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.21+21`)
+
+- **`v1.0.21+21` Güncellemesi:**
+  - **Android Kapalı-Uygulama FCM Bildirimleri & `İletildi` Düzeltmesi:** `send-android-push` Edge Function v6 üzerinde `notification` + `android.notification` (görünür başlık/gövde/kanal/öncelik), çift UTF-8 webhook gizli anahtarı doğrulaması (`verifyWebhookSecret`), `013_push_service_role_grants.sql` ile `service_role` yetkileri, `android-push-calls` `AFTER INSERT OR UPDATE` trigger'ı (`call_cancel` için), WhatsApp tarzı sürekli arama zili, `EkipChatFirebaseMessagingService.kt` içinde `call:<callId>` tag iptali, kapalıyken `last_delivered_at` (`İletildi`) güncellemesi ve Ayarlar ekranında canlı FCM durum/yeniden senkronizasyon.
+  - **Web PWA, WebRTC Arama & Masaüstü HIG İyileştirmeleri:** Vercel SPA beyaz ekran/Service Worker yenileme döngüsü düzeltmesi (`vercel.json`, `ekip_sw.js`, `build_vercel.sh`), Web WebRTC arama düzeltmesi ve kamera donanım algılama (`CallService.hasCamera`), PC Web sağ tık mesaj menüsü ve `HigPointer`/`HigHoverSurface`/`HigListTile` (`lib/widgets/hig_hover.dart`) hover/imleç bileşenleri.
+  - **Destek Ticket & Moderatör Bildirimleri:** Ticket `pgcrypto` `SET search_path = public, extensions` düzeltmesi, moderatörlere yeni ticket uyarısı (`"İlgilenmeniz gereken bir ticket var"`) ve `"Ticketiniz <mod> tarafından yanıtlandı"` yanıt durumu bandı.
 
 - **`v1.0.18+18` Güncellemesi:**
   - **Web Sürümü (PWA + Vercel):** Masaüstü (`width >= 820` sol ray + split-pane sohbet) ve Mobil/iOS "Ana Ekrana Ekle" duyarlı arayüz, tarayıcı/PWA bildirimleri (`web_bridge`, `ekip_sw.js`), Web üzerinde doğrudan kayıt kapalı + Mod davet kodlu kayıt (`signUpWithWebInvite`), Web dosya indirme/ses oynatma/kayıt uyumluluğu (`vercel.json`, `scripts/build_vercel.sh`, CI `build_web`).
