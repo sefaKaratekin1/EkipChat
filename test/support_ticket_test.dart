@@ -58,6 +58,27 @@ void main() {
       expect(ticket.messages.length, equals(1));
       expect(ticket.messages.first.isModReply, isTrue);
       expect(ticket.messages.first.senderName, equals('Sefa'));
+      expect(ticket.lastResponderModName, equals('Sefa'));
+      expect(
+        ticket.modAnsweredBannerText,
+        equals('Ticketiniz Sefa tarafından yanıtlandı'),
+      );
+
+      final unanswered = SupportTicket.fromMap({
+        'id': 't-2',
+        'ticket_number': 5,
+        'ticket_code': 'TKT-0005',
+        'category': 'connection',
+        'status': 'open',
+        'subject': 'Bağlantı',
+        'description': 'Test açıklaması',
+        'contact_name': 'Mehmet',
+        'created_at': '2026-12-13T20:00:00Z',
+        'updated_at': '2026-12-13T20:00:00Z',
+        'messages': [],
+      });
+      expect(unanswered.lastResponderModName, isNull);
+      expect(unanswered.modAnsweredBannerText, isNull);
     });
 
     test('parses and preserves UserProfile.isModerator', () {

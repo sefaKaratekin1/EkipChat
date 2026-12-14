@@ -190,7 +190,7 @@ CREATE OR REPLACE FUNCTION public.create_support_ticket(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_me uuid := auth.uid();
@@ -274,7 +274,7 @@ RETURNS jsonb
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_code text := upper(trim(COALESCE(p_ticket_code, '')));
@@ -307,7 +307,7 @@ CREATE OR REPLACE FUNCTION public.reply_guest_ticket(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_code text := upper(trim(COALESCE(p_ticket_code, '')));
@@ -549,7 +549,7 @@ CREATE OR REPLACE FUNCTION public.mod_issue_web_invite(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_me uuid := auth.uid();
@@ -627,7 +627,7 @@ RETURNS boolean
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_code text := upper(trim(COALESCE(p_code, '')));
@@ -653,7 +653,7 @@ CREATE OR REPLACE FUNCTION public.consume_web_invite(p_code text)
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, extensions
 AS $$
 DECLARE
   v_me uuid := auth.uid();

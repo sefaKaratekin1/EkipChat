@@ -34,12 +34,15 @@ class CallService extends ChangeNotifier {
   CallPhase _phase = CallPhase.idle;
   CallLogItem? _activeCall;
   CallLogItem? _incomingCall;
+  String? _outgoingConversationId;
   List<CallLogItem> _callHistory = [];
 
   bool _isVideoCall = false;
   bool _isMuted = false;
   bool _isCameraOn = false;
   bool _isSpeakerOn = false;
+  bool _hasCamera = true;
+  int _cameraCount = 1;
   String? _callStatusNote;
   DateTime? _connectedAt;
   Timer? _durationTimer;
@@ -65,17 +68,44 @@ class CallService extends ChangeNotifier {
   CallPhase get phase => _phase;
   CallLogItem? get activeCall => _activeCall;
   CallLogItem? get incomingCall => _incomingCall;
+  String? get activeConversationId =>
+      _activeCall?.conversationId ??
+      _incomingCall?.conversationId ??
+      _outgoingConversationId;
   List<CallLogItem> get callHistory => _callHistory;
   bool get isVideoCall => _isVideoCall;
   bool get isMuted => _isMuted;
   bool get isCameraOn => _isCameraOn;
   bool get isSpeakerOn => _isSpeakerOn;
+  bool get hasCamera => _hasCamera;
+  bool get canSwitchCamera => _cameraCount > 1;
   String? get callStatusNote => _callStatusNote;
   Duration get callDuration => _callDuration;
   Map<String, RTCVideoRenderer> get remoteRenderers => _remoteRenderers;
   Map<String, bool> get remoteVideoFlags => _remoteVideoFlags;
   Map<String, String> get peerIceState => _peerIceState;
   Set<String> get participantsInRoom => _participantsInRoom;
+
+  void clearStatusNote() {
+    if (_callStatusNote == null) return;
+    _callStatusNote = null;
+    notifyListeners();
+  }
+
+  Future<void> refreshMediaDevices() async {
+    try {
+      final devices = await navigator.mediaDevices.enumerateDevices();
+      final videoCount =
+          devices.where((d) => d.kind == 'videoinput').length;
+      if (_cameraCount != videoCount || _hasCamera != (videoCount > 0)) {
+        _cameraCount = videoCount;
+        _hasCamera = videoCount > 0;
+        notifyListeners();
+      }
+    } catch (_) {
+      // Keep safe defaults if enumerateDevices is unavailable.
+    }
+  }
 
   String? get _myId => authService.currentProfile?.id;
 
@@ -95,6 +125,7 @@ class CallService extends ChangeNotifier {
       await localRenderer.initialize();
       _localRendererReady = true;
     }
+    await refreshMediaDevices();
     await refreshCallHistory();
     _listenForCallLogs();
   }
@@ -130,6 +161,20 @@ class CallService extends ChangeNotifier {
           .order('started_at', ascending: false)
           .limit(50);
       _callHistory = rows.map((r) => CallLogItem.fromMap(r)).toList();
+
+      if (_phase == CallPhase.idle) {
+        final now = DateTime.now();
+        for (final c in _callHistory) {
+          if (c.status == 'ringing' &&
+              c.initiatorId != myId &&
+              now.difference(c.startedAt).inSeconds.abs() <= 65) {
+            _incomingCall = c;
+            _phase = CallPhase.incoming;
+            _isVideoCall = c.isVideo;
+            break;
+          }
+        }
+      }
       notifyListeners();
     } catch (_) {}
   }
@@ -222,21 +267,23 @@ class CallService extends ChangeNotifier {
 
   Future<void> _configureAudioRouting() async {
     if (kIsWeb) return;
-    if (Platform.isIOS) {
-      await Helper.setAppleAudioConfiguration(
-        AppleAudioConfiguration(
-          appleAudioCategory: AppleAudioCategory.playAndRecord,
-          appleAudioCategoryOptions: {
-            AppleAudioCategoryOption.allowBluetooth,
-            if (_isSpeakerOn) AppleAudioCategoryOption.defaultToSpeaker,
-          },
-          appleAudioMode: _isVideoCall
-              ? AppleAudioMode.videoChat
-              : AppleAudioMode.voiceChat,
-        ),
-      );
-    }
-    await Helper.setSpeakerphoneOn(_isSpeakerOn);
+    try {
+      if (Platform.isIOS) {
+        await Helper.setAppleAudioConfiguration(
+          AppleAudioConfiguration(
+            appleAudioCategory: AppleAudioCategory.playAndRecord,
+            appleAudioCategoryOptions: {
+              AppleAudioCategoryOption.allowBluetooth,
+              if (_isSpeakerOn) AppleAudioCategoryOption.defaultToSpeaker,
+            },
+            appleAudioMode: _isVideoCall
+                ? AppleAudioMode.videoChat
+                : AppleAudioMode.voiceChat,
+          ),
+        );
+      }
+      await Helper.setSpeakerphoneOn(_isSpeakerOn);
+    } catch (_) {}
   }
 
   /// Starts an outgoing 1-to-1 or group call (up to 6 video, up to 10 audio).
@@ -261,44 +308,80 @@ class CallService extends ChangeNotifier {
       }
     }
 
-    final granted = await _ensurePermissions(needVideo: isVideo);
+    var effectiveVideo = isVideo;
+    String? initialNote;
+    if (effectiveVideo && !_hasCamera) {
+      effectiveVideo = false;
+      initialNote =
+          'Bu cihazda kamera bulunamadığı için sesli arama başlatıldı.';
+    }
+
+    final granted = await _ensurePermissions(needVideo: effectiveVideo);
     if (!granted) {
       _callStatusNote = 'Mikrofon veya kamera izni verilmedi.';
       notifyListeners();
       return;
     }
 
-    _callStatusNote = null;
-    _isVideoCall = isVideo;
-    _isCameraOn = isVideo;
+    _callStatusNote = initialNote;
+    _outgoingConversationId = conversationId;
+    _isVideoCall = effectiveVideo;
+    _isCameraOn = effectiveVideo;
     _isMuted = false;
-    _isSpeakerOn = isVideo;
+    _isSpeakerOn = effectiveVideo;
     _phase = CallPhase.outgoing;
     notifyListeners();
 
-    _mediaInitFuture = _acquireLocalMedia(video: isVideo);
-    await _mediaInitFuture;
+    try {
+      try {
+        _mediaInitFuture = _acquireLocalMedia(video: effectiveVideo);
+        await _mediaInitFuture;
+      } catch (_) {
+        if (effectiveVideo) {
+          await refreshMediaDevices();
+          effectiveVideo = false;
+          _isVideoCall = false;
+          _isCameraOn = false;
+          _isSpeakerOn = false;
+          _callStatusNote = 'Kamera açılamadığı için sesli aramaya geçildi.';
+          notifyListeners();
+          _mediaInitFuture = _acquireLocalMedia(video: false);
+          await _mediaInitFuture;
+        } else {
+          rethrow;
+        }
+      }
+    } catch (_) {
+      _callStatusNote = 'Mikrofon bulunamadı veya tarayıcı izni verilmedi.';
+      await _teardownMediaAndRoom(preserveNote: true);
+      return;
+    }
 
-    final row = await _client
-        .from('call_logs')
-        .insert({
-          'conversation_id': conversationId,
-          'initiator_id': myId,
-          'is_video': isVideo,
-          'status': 'ringing',
-          'participant_ids': [myId],
-        })
-        .select()
-        .single();
+    try {
+      final row = await _client
+          .from('call_logs')
+          .insert({
+            'conversation_id': conversationId,
+            'initiator_id': myId,
+            'is_video': effectiveVideo,
+            'status': 'ringing',
+            'participant_ids': [myId],
+          })
+          .select()
+          .single();
 
-    final call = CallLogItem.fromMap(row);
-    _activeCall = call;
-    _participantsInRoom
-      ..clear()
-      ..add(myId);
+      final call = CallLogItem.fromMap(row);
+      _activeCall = call;
+      _participantsInRoom
+        ..clear()
+        ..add(myId);
 
-    await _joinSignalingRoom(call.id, call.conversationId);
-    notifyListeners();
+      await _joinSignalingRoom(call.id, call.conversationId);
+      notifyListeners();
+    } catch (e) {
+      _callStatusNote = 'Arama başlatılamadı: $e';
+      await _teardownMediaAndRoom(preserveNote: true);
+    }
   }
 
   /// Accepts an incoming call or joins an ongoing group call atomically.
@@ -333,7 +416,11 @@ class CallService extends ChangeNotifier {
     }
 
     var useVideo = joinedCall.isVideo;
-    if (useVideo && joinedCall.participantIds.length > maxVideoParticipants) {
+    if (useVideo && !_hasCamera) {
+      useVideo = false;
+      _callStatusNote = 'Kamera bulunamadığı için sesli olarak katıldınız.';
+    } else if (useVideo &&
+        joinedCall.participantIds.length > maxVideoParticipants) {
       useVideo = false;
       _callStatusNote =
           '6 görüntülü katılımcı sınırına ulaşıldığı için sesli olarak katıldınız.';
@@ -352,6 +439,7 @@ class CallService extends ChangeNotifier {
     }
 
     _incomingCall = null;
+    _outgoingConversationId = joinedCall.conversationId;
     _activeCall = joinedCall;
     _isVideoCall = joinedCall.isVideo;
     _isCameraOn = useVideo;
@@ -364,11 +452,37 @@ class CallService extends ChangeNotifier {
     _startDurationTimer();
     notifyListeners();
 
-    _mediaInitFuture = _acquireLocalMedia(video: useVideo);
-    await _mediaInitFuture;
+    try {
+      try {
+        _mediaInitFuture = _acquireLocalMedia(video: useVideo);
+        await _mediaInitFuture;
+      } catch (_) {
+        if (useVideo) {
+          await refreshMediaDevices();
+          useVideo = false;
+          _isCameraOn = false;
+          _isSpeakerOn = false;
+          _callStatusNote = 'Kamera açılamadığı için sesli olarak katıldınız.';
+          notifyListeners();
+          _mediaInitFuture = _acquireLocalMedia(video: false);
+          await _mediaInitFuture;
+        } else {
+          rethrow;
+        }
+      }
 
-    await _joinSignalingRoom(joinedCall.id, joinedCall.conversationId);
-    notifyListeners();
+      await _joinSignalingRoom(joinedCall.id, joinedCall.conversationId);
+      notifyListeners();
+    } catch (_) {
+      try {
+        await _client.rpc('leave_call', params: {
+          'p_call_id': joinedCall.id,
+          'p_final_status': 'ended',
+        });
+      } catch (_) {}
+      _callStatusNote = 'Mikrofon bulunamadı veya tarayıcı izni verilmedi.';
+      await _teardownMediaAndRoom(preserveNote: true);
+    }
   }
 
   Future<void> declineIncomingCall() async {
@@ -478,8 +592,12 @@ class CallService extends ChangeNotifier {
     };
 
     _localStream = await navigator.mediaDevices.getUserMedia(constraints);
-    localRenderer.srcObject = _localStream;
-    await Helper.setSpeakerphoneOn(_isSpeakerOn);
+    if (video || (_localStream?.getVideoTracks().isNotEmpty ?? false)) {
+      localRenderer.srcObject = _localStream;
+    } else {
+      localRenderer.srcObject = null;
+    }
+    unawaited(refreshMediaDevices());
     notifyListeners();
   }
 
@@ -863,24 +981,36 @@ class CallService extends ChangeNotifier {
         t.enabled = _isCameraOn;
       }
     } else if (!_isCameraOn) {
+      if (!_hasCamera) {
+        _callStatusNote = 'Bu cihazda kamera bulunamadı.';
+        notifyListeners();
+        return;
+      }
       final ok = await _ensurePermissions(needVideo: true);
       if (!ok) return;
-      final vidStream = await navigator.mediaDevices.getUserMedia({
-        'audio': false,
-        'video': {
-          'facingMode': 'user',
-          'width': {'ideal': 640},
-          'height': {'ideal': 480},
-        },
-      });
-      final newTrack = vidStream.getVideoTracks().first;
-      await _localStream?.addTrack(newTrack);
-      localRenderer.srcObject = _localStream;
-      _isCameraOn = true;
-      _isVideoCall = true;
-      for (final entry in _peerConnections.entries) {
-        await entry.value.addTrack(newTrack, _localStream!);
-        await _initiateOfferToPeer(entry.key);
+      try {
+        final vidStream = await navigator.mediaDevices.getUserMedia({
+          'audio': false,
+          'video': {
+            'facingMode': 'user',
+            'width': {'ideal': 640},
+            'height': {'ideal': 480},
+          },
+        });
+        final newTrack = vidStream.getVideoTracks().first;
+        await _localStream?.addTrack(newTrack);
+        localRenderer.srcObject = _localStream;
+        _isCameraOn = true;
+        _isVideoCall = true;
+        for (final entry in _peerConnections.entries) {
+          await entry.value.addTrack(newTrack, _localStream!);
+          await _initiateOfferToPeer(entry.key);
+        }
+      } catch (_) {
+        unawaited(refreshMediaDevices());
+        _callStatusNote = 'Kamera açılamadı veya cihazda kamera bulunamadı.';
+        notifyListeners();
+        return;
       }
     }
 
@@ -899,7 +1029,9 @@ class CallService extends ChangeNotifier {
   Future<void> switchCamera() async {
     final videoTracks = _localStream?.getVideoTracks() ?? const [];
     if (videoTracks.isNotEmpty) {
-      await Helper.switchCamera(videoTracks.first);
+      try {
+        await Helper.switchCamera(videoTracks.first);
+      } catch (_) {}
     }
   }
 
@@ -920,7 +1052,7 @@ class CallService extends ChangeNotifier {
     });
   }
 
-  Future<void> _teardownMediaAndRoom() async {
+  Future<void> _teardownMediaAndRoom({bool preserveNote = false}) async {
     _durationTimer?.cancel();
     _durationTimer = null;
     _signalPollTimer?.cancel();
@@ -930,7 +1062,10 @@ class CallService extends ChangeNotifier {
     _callDuration = Duration.zero;
     _phase = CallPhase.idle;
     _activeCall = null;
-    _callStatusNote = null;
+    _outgoingConversationId = null;
+    if (!preserveNote) {
+      _callStatusNote = null;
+    }
     _participantsInRoom.clear();
     _remoteVideoFlags.clear();
     _peerIceState.clear();

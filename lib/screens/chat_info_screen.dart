@@ -9,6 +9,7 @@ import '../services/chat_service.dart';
 import '../services/crypto_service.dart';
 import '../theme/hig_theme.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
 
 class ChatInfoScreen extends StatefulWidget {
@@ -36,12 +37,14 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
   void initState() {
     super.initState();
     widget.chatService.addListener(_onUpdate);
+    widget.callService.addListener(_onUpdate);
     widget.chatService.loadModerationStates(widget.conversationId);
   }
 
   @override
   void dispose() {
     widget.chatService.removeListener(_onUpdate);
+    widget.callService.removeListener(_onUpdate);
     super.dispose();
   }
 
@@ -164,29 +167,31 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     runSpacing: 10,
                     children: HigTheme.avatarPaletteHex.map((hex) {
                       final selected = hex == colorHex;
-                      return GestureDetector(
-                        onTap: () => setModalState(() => colorHex = hex),
-                        child: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: HigTheme.parseHexColor(hex),
-                            shape: BoxShape.circle,
-                            border: selected
-                                ? Border.all(
-                                    color: CupertinoColors.label
-                                        .resolveFrom(ctx),
-                                    width: 2.5,
+                      return HigPointer(
+                        child: GestureDetector(
+                          onTap: () => setModalState(() => colorHex = hex),
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: HigTheme.parseHexColor(hex),
+                              shape: BoxShape.circle,
+                              border: selected
+                                  ? Border.all(
+                                      color: CupertinoColors.label
+                                          .resolveFrom(ctx),
+                                      width: 2.5,
+                                    )
+                                  : null,
+                            ),
+                            child: selected
+                                ? const Icon(
+                                    CupertinoIcons.check_mark,
+                                    color: CupertinoColors.white,
+                                    size: 18,
                                   )
                                 : null,
                           ),
-                          child: selected
-                              ? const Icon(
-                                  CupertinoIcons.check_mark,
-                                  color: CupertinoColors.white,
-                                  size: 18,
-                                )
-                              : null,
                         ),
                       );
                     }).toList(),
@@ -247,7 +252,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                       itemBuilder: (ctx, i) {
                         final u = candidates[i];
                         final checked = selected.containsKey(u.id);
-                        return CupertinoListTile(
+                        return HigListTile(
                           leading: HigAvatar(
                             initials: u.initials,
                             colorHex: u.avatarColor,
@@ -498,10 +503,12 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
       navigationBar: CupertinoNavigationBar(
         middle: Text(conv.isGroup ? s.groupInfo : s.chatInfo),
         trailing: conv.isGroup && amIAdmin
-            ? CupertinoButton(
-                padding: EdgeInsets.zero,
-                onPressed: () => _openEditGroupDialog(conv),
-                child: Text(s.edit),
+            ? HigPointer(
+                child: CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  onPressed: () => _openEditGroupDialog(conv),
+                  child: Text(s.edit),
+                ),
               )
             : null,
       ),
@@ -594,9 +601,9 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: CupertinoButton(
-                      color: HigTheme.groupedCardColor(context),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: HigActionCardButton(
+                      icon: CupertinoIcons.phone_fill,
+                      label: s.voiceCall,
                       onPressed: (!conv.isGroup &&
                               peer != null &&
                               widget.chatService.isDmBlocked(peer.id))
@@ -608,23 +615,17 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                                 isVideo: false,
                               );
                             },
-                      child: Column(
-                        children: [
-                          const Icon(CupertinoIcons.phone_fill),
-                          const SizedBox(height: 4),
-                          Text(s.voiceCall, style: const TextStyle(fontSize: 12)),
-                        ],
-                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: CupertinoButton(
-                      color: HigTheme.groupedCardColor(context),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      onPressed: (!conv.isGroup &&
-                              peer != null &&
-                              widget.chatService.isDmBlocked(peer.id))
+                    child: HigActionCardButton(
+                      icon: CupertinoIcons.video_camera_solid,
+                      label: s.videoCall,
+                      onPressed: (!widget.callService.hasCamera ||
+                              (!conv.isGroup &&
+                                  peer != null &&
+                                  widget.chatService.isDmBlocked(peer.id)))
                           ? null
                           : () {
                               Navigator.of(context).pop();
@@ -633,13 +634,6 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                                 isVideo: true,
                               );
                             },
-                      child: Column(
-                        children: [
-                          const Icon(CupertinoIcons.video_camera_solid),
-                          const SizedBox(height: 4),
-                          Text(s.videoCall, style: const TextStyle(fontSize: 12)),
-                        ],
-                      ),
                     ),
                   ),
                 ],
@@ -651,7 +645,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     ? const Text('Bu kişi sizi engelledi.')
                     : null,
                 children: [
-                  CupertinoListTile(
+                  HigListTile(
                     leading: const Icon(
                       CupertinoIcons.lock_shield_fill,
                       color: CupertinoColors.systemGreen,
@@ -660,7 +654,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     trailing: const CupertinoListTileChevron(),
                     onTap: () => _showSafetyNumberDialog(peer),
                   ),
-                  CupertinoListTile(
+                  HigListTile(
                     leading: Icon(
                       widget.chatService.isBlockedByMe(peer.id)
                           ? CupertinoIcons.check_mark_circled
@@ -729,7 +723,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                 header: Text('${conv.members.length} ${s.membersCount.toUpperCase()}'),
                 children: [
                   if (amIAdmin)
-                    CupertinoListTile(
+                    HigListTile(
                       leading: const Icon(
                         CupertinoIcons.person_add_solid,
                         color: CupertinoColors.systemBlue,
@@ -749,7 +743,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     final isMe = m.userId == myId;
                     final mod =
                         widget.chatService.moderationFor(conv.id, m.userId);
-                    return CupertinoListTile(
+                    return HigListTile(
                       leading: HigAvatar(
                         initials: p.initials,
                         colorHex: p.avatarColor,
@@ -832,7 +826,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               ),
               CupertinoListSection.insetGrouped(
                 children: [
-                  CupertinoListTile(
+                  HigListTile(
                     leading: const Icon(
                       CupertinoIcons.square_arrow_right,
                       color: CupertinoColors.systemRed,

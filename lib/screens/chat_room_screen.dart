@@ -16,6 +16,7 @@ import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../services/web_bridge.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/typing_indicator_bubble.dart';
@@ -614,14 +615,16 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                     ),
                   ),
                   const Spacer(),
-                  CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size(32, 32),
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    child: const Icon(
-                      CupertinoIcons.xmark_circle_fill,
-                      color: CupertinoColors.systemGrey,
-                      size: 24,
+                  HigPointer(
+                    child: CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(32, 32),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      child: const Icon(
+                        CupertinoIcons.xmark_circle_fill,
+                        color: CupertinoColors.systemGrey,
+                        size: 24,
+                      ),
                     ),
                   ),
                 ],
@@ -646,7 +649,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                   final name = isMe
                       ? (widget.authService.currentProfile?.displayName ?? 'Sen')
                       : (profile?.displayName ?? 'Kullanıcı');
-                  return CupertinoListTile(
+                  return HigListTile(
                     leading: HigAvatar(
                       initials: profile?.initials ??
                           (name.isNotEmpty ? name[0].toUpperCase() : '?'),
@@ -696,135 +699,134 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     showCupertinoModalPopup<void>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (canReact)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: CupertinoColors.systemBackground
-                        .resolveFrom(ctx)
-                        .withValues(alpha: 0.96),
-                    borderRadius: BorderRadius.circular(28),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x28000000),
-                        blurRadius: 16,
-                        offset: Offset(0, 6),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (canReact)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
                       ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ..._quickReactionEmojis.map((emoji) {
-                        final selected = myReaction == emoji;
-                        return GestureDetector(
-                          onTap: () {
-                            Navigator.of(ctx).pop();
-                            unawaited(_toggleReaction(msg, emoji));
-                          },
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            margin: const EdgeInsets.symmetric(horizontal: 2),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? CupertinoColors.systemBlue
-                                      .withValues(alpha: 0.2)
-                                  : null,
+                      decoration: BoxDecoration(
+                        color: CupertinoColors.systemBackground
+                            .resolveFrom(ctx)
+                            .withValues(alpha: 0.96),
+                        borderRadius: BorderRadius.circular(28),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x28000000),
+                            blurRadius: 16,
+                            offset: Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ..._quickReactionEmojis.map((emoji) {
+                            final selected = myReaction == emoji;
+                            return HigHoverSurface(
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                unawaited(_toggleReaction(msg, emoji));
+                              },
+                              width: 40,
+                              height: 40,
+                              margin: const EdgeInsets.symmetric(horizontal: 2),
                               shape: BoxShape.circle,
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              emoji,
-                              style: const TextStyle(fontSize: 25),
-                            ),
-                          ),
-                        );
-                      }),
-                      GestureDetector(
-                        onTap: () {
-                          Navigator.of(ctx).pop();
-                          _openExtendedEmojiPicker(msg);
-                        },
-                        child: Container(
-                          width: 36,
-                          height: 36,
-                          margin: const EdgeInsets.only(left: 4),
-                          decoration: BoxDecoration(
-                            color: CupertinoColors.tertiarySystemFill
-                                .resolveFrom(ctx),
+                              selected: selected,
+                              selectedColor: CupertinoColors.systemBlue
+                                  .withValues(alpha: 0.2),
+                              alignment: Alignment.center,
+                              child: Text(
+                                emoji,
+                                style: const TextStyle(fontSize: 25),
+                              ),
+                            );
+                          }),
+                          HigHoverSurface(
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              _openExtendedEmojiPicker(msg);
+                            },
+                            width: 36,
+                            height: 36,
+                            margin: const EdgeInsets.only(left: 4),
                             shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            CupertinoIcons.plus,
-                            size: 20,
-                            color: CupertinoColors.secondaryLabel
+                            baseColor: CupertinoColors.tertiarySystemFill
                                 .resolveFrom(ctx),
+                            child: Icon(
+                              CupertinoIcons.plus,
+                              size: 20,
+                              color: CupertinoColors.secondaryLabel
+                                  .resolveFrom(ctx),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
+                    ),
+                  CupertinoActionSheet(
+                    actions: [
+                      if (!(myMod?.isRestricted ?? false) && !isDmBlocked)
+                        CupertinoActionSheetAction(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _activateReply(msg);
+                          },
+                          child: Text(s.reply),
+                        ),
+                      if ((msg.payload?.text ?? '').isNotEmpty)
+                        CupertinoActionSheetAction(
+                          onPressed: () {
+                            Clipboard.setData(
+                              ClipboardData(text: msg.payload!.text),
+                            );
+                            Navigator.of(ctx).pop();
+                          },
+                          child: Text(s.copy),
+                        ),
+                      if (isOwn && msg.messageType == 'text' && !isDmBlocked)
+                        CupertinoActionSheetAction(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            setState(() {
+                              _replyingTo = null;
+                              _editingMessage = msg;
+                              _inputController.text = msg.payload?.text ?? '';
+                            });
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) _inputFocusNode.requestFocus();
+                            });
+                          },
+                          child: Text(s.edit),
+                        ),
+                      if (isOwn && !isDmBlocked)
+                        CupertinoActionSheetAction(
+                          isDestructiveAction: true,
+                          onPressed: () async {
+                            Navigator.of(ctx).pop();
+                            await widget.chatService.deleteMessage(msg);
+                          },
+                          child: Text(s.delete),
+                        ),
                     ],
+                    cancelButton: CupertinoActionSheetAction(
+                      isDefaultAction: true,
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      child: Text(s.cancel),
+                    ),
                   ),
-                ),
-              CupertinoActionSheet(
-                actions: [
-                  if (!(myMod?.isRestricted ?? false) && !isDmBlocked)
-                    CupertinoActionSheetAction(
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        _activateReply(msg);
-                      },
-                      child: Text(s.reply),
-                    ),
-                  if ((msg.payload?.text ?? '').isNotEmpty)
-                    CupertinoActionSheetAction(
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: msg.payload!.text));
-                        Navigator.of(ctx).pop();
-                      },
-                      child: Text(s.copy),
-                    ),
-                  if (isOwn && msg.messageType == 'text' && !isDmBlocked)
-                    CupertinoActionSheetAction(
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        setState(() {
-                          _replyingTo = null;
-                          _editingMessage = msg;
-                          _inputController.text = msg.payload?.text ?? '';
-                        });
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted) _inputFocusNode.requestFocus();
-                        });
-                      },
-                      child: Text(s.edit),
-                    ),
-                  if (isOwn && !isDmBlocked)
-                    CupertinoActionSheetAction(
-                      isDestructiveAction: true,
-                      onPressed: () async {
-                        Navigator.of(ctx).pop();
-                        await widget.chatService.deleteMessage(msg);
-                      },
-                      child: Text(s.delete),
-                    ),
                 ],
-                cancelButton: CupertinoActionSheetAction(
-                  isDefaultAction: true,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: Text(s.cancel),
-                ),
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1037,7 +1039,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
         automaticallyImplyLeading: !widget.embedded,
-        middle: GestureDetector(
+        middle: HigHoverSurface(
           onTap: () {
             Navigator.of(context).push(
               CupertinoPageRoute(
@@ -1050,6 +1052,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
               ),
             );
           },
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          borderRadius: BorderRadius.circular(12),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1110,33 +1114,41 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CupertinoButton(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              minimumSize: const Size(36, 36),
-              onPressed: (isBanned || isDmBlocked)
-                  ? null
-                  : () {
-                      HapticFeedback.lightImpact();
-                      widget.callService.startCall(
-                        conversationId: widget.conversationId,
-                        isVideo: false,
-                      );
-                    },
-              child: const Icon(CupertinoIcons.phone, size: 22),
+            HigPointer(
+              enabled: !isBanned && !isDmBlocked,
+              child: CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                minimumSize: const Size(36, 36),
+                onPressed: (isBanned || isDmBlocked)
+                    ? null
+                    : () {
+                        HapticFeedback.lightImpact();
+                        widget.callService.startCall(
+                          conversationId: widget.conversationId,
+                          isVideo: false,
+                        );
+                      },
+                child: const Icon(CupertinoIcons.phone, size: 22),
+              ),
             ),
-            CupertinoButton(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              minimumSize: const Size(36, 36),
-              onPressed: (isBanned || isDmBlocked)
-                  ? null
-                  : () {
-                      HapticFeedback.lightImpact();
-                      widget.callService.startCall(
-                        conversationId: widget.conversationId,
-                        isVideo: true,
-                      );
-                    },
-              child: const Icon(CupertinoIcons.video_camera, size: 26),
+            HigPointer(
+              enabled:
+                  !isBanned && !isDmBlocked && widget.callService.hasCamera,
+              child: CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                minimumSize: const Size(36, 36),
+                onPressed:
+                    (isBanned || isDmBlocked || !widget.callService.hasCamera)
+                        ? null
+                        : () {
+                            HapticFeedback.lightImpact();
+                            widget.callService.startCall(
+                              conversationId: widget.conversationId,
+                              isVideo: true,
+                            );
+                          },
+                child: const Icon(CupertinoIcons.video_camera, size: 26),
+              ),
             ),
           ],
         ),
@@ -1527,14 +1539,16 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                   : Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        CupertinoButton(
-                          padding: const EdgeInsets.all(6),
-                          minimumSize: const Size(38, 38),
-                          onPressed: _openAttachmentSheet,
-                          child: const Icon(
-                            CupertinoIcons.plus_circle_fill,
-                            size: 28,
-                            color: CupertinoColors.systemBlue,
+                        HigPointer(
+                          child: CupertinoButton(
+                            padding: const EdgeInsets.all(6),
+                            minimumSize: const Size(38, 38),
+                            onPressed: _openAttachmentSheet,
+                            child: const Icon(
+                              CupertinoIcons.plus_circle_fill,
+                              size: 28,
+                              color: CupertinoColors.systemBlue,
+                            ),
                           ),
                         ),
                         Expanded(
@@ -1563,27 +1577,32 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                         ),
                         const SizedBox(width: 4),
                         if (hasText)
-                          CupertinoButton(
-                            padding: const EdgeInsets.all(4),
-                            minimumSize: const Size(38, 38),
-                            onPressed: _sending ? null : _sendText,
-                            child: _sending
-                                ? const CupertinoActivityIndicator()
-                                : const Icon(
-                                    CupertinoIcons.arrow_up_circle_fill,
-                                    size: 34,
-                                    color: CupertinoColors.systemBlue,
-                                  ),
+                          HigPointer(
+                            enabled: !_sending,
+                            child: CupertinoButton(
+                              padding: const EdgeInsets.all(4),
+                              minimumSize: const Size(38, 38),
+                              onPressed: _sending ? null : _sendText,
+                              child: _sending
+                                  ? const CupertinoActivityIndicator()
+                                  : const Icon(
+                                      CupertinoIcons.arrow_up_circle_fill,
+                                      size: 34,
+                                      color: CupertinoColors.systemBlue,
+                                    ),
+                            ),
                           )
                         else
-                          CupertinoButton(
-                            padding: const EdgeInsets.all(6),
-                            minimumSize: const Size(38, 38),
-                            onPressed: _startVoiceRecording,
-                            child: const Icon(
-                              CupertinoIcons.mic_circle_fill,
-                              size: 32,
-                              color: CupertinoColors.systemBlue,
+                          HigPointer(
+                            child: CupertinoButton(
+                              padding: const EdgeInsets.all(6),
+                              minimumSize: const Size(38, 38),
+                              onPressed: _startVoiceRecording,
+                              child: const Icon(
+                                CupertinoIcons.mic_circle_fill,
+                                size: 32,
+                                color: CupertinoColors.systemBlue,
+                              ),
                             ),
                           ),
                       ],

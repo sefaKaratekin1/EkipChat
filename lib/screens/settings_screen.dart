@@ -9,9 +9,11 @@ import '../services/app_state.dart';
 import '../services/auth_service.dart';
 import '../services/crypto_service.dart';
 import '../services/notification_service.dart';
+import '../services/push_service.dart';
 import '../services/web_bridge.dart';
 import '../theme/hig_theme.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
 import 'mod_tickets_screen.dart';
 import 'setup_server_screen.dart';
@@ -196,32 +198,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   const SizedBox(height: 20),
                   Center(
-                    child: GestureDetector(
-                      onTap: uploadingPhoto
-                          ? null
-                          : () => showAvatarOptions(ctx, setModalState),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          HigAvatar(
-                            initials: profile.initials,
-                            colorHex: colorHex,
-                            avatarUrl: avatarUrl,
-                            size: 88,
-                          ),
-                          if (uploadingPhoto)
-                            Container(
-                              width: 88,
-                              height: 88,
-                              decoration: const BoxDecoration(
-                                color: Color(0x66000000),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const CupertinoActivityIndicator(
-                                color: CupertinoColors.white,
-                              ),
+                    child: HigPointer(
+                      enabled: !uploadingPhoto,
+                      child: GestureDetector(
+                        onTap: uploadingPhoto
+                            ? null
+                            : () => showAvatarOptions(ctx, setModalState),
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            HigAvatar(
+                              initials: profile.initials,
+                              colorHex: colorHex,
+                              avatarUrl: avatarUrl,
+                              size: 88,
                             ),
-                        ],
+                            if (uploadingPhoto)
+                              Container(
+                                width: 88,
+                                height: 88,
+                                decoration: const BoxDecoration(
+                                  color: Color(0x66000000),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const CupertinoActivityIndicator(
+                                  color: CupertinoColors.white,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -272,21 +277,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       runSpacing: 10,
                       children: HigTheme.avatarPaletteHex.map((hex) {
                         final selected = hex == colorHex;
-                        return GestureDetector(
-                          onTap: () => setModalState(() => colorHex = hex),
-                          child: Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: HigTheme.parseHexColor(hex),
-                              shape: BoxShape.circle,
-                              border: selected
-                                  ? Border.all(
-                                      color: CupertinoColors.label
-                                          .resolveFrom(ctx),
-                                      width: 2.5,
-                                    )
-                                  : null,
+                        return HigPointer(
+                          child: GestureDetector(
+                            onTap: () => setModalState(() => colorHex = hex),
+                            child: Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: HigTheme.parseHexColor(hex),
+                                shape: BoxShape.circle,
+                                border: selected
+                                    ? Border.all(
+                                        color: CupertinoColors.label
+                                            .resolveFrom(ctx),
+                                        width: 2.5,
+                                      )
+                                    : null,
+                              ),
                             ),
                           ),
                         );
@@ -527,7 +534,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (profile != null)
                   CupertinoListSection.insetGrouped(
                     children: [
-                      CupertinoListTile(
+                      HigListTile(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 16,
                           vertical: 12,
@@ -648,7 +655,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ],
                       ),
                     ),
-                    CupertinoListTile(
+                    HigListTile(
                       leading: const Icon(
                         CupertinoIcons.bell_fill,
                         color: CupertinoColors.systemRed,
@@ -667,26 +674,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               },
                               style: const TextStyle(fontSize: 12),
                             )
-                          : null,
+                          : (defaultTargetPlatform == TargetPlatform.android
+                              ? ValueListenableBuilder<String>(
+                                  valueListenable: PushService.statusNotifier,
+                                  builder: (_, status, __) => Text(
+                                    status.isNotEmpty
+                                        ? status
+                                        : 'FCM durumu kontrol ediliyor...',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                )
+                              : null),
                       trailing: CupertinoSwitch(
                         value: _notificationsEnabled,
                         onChanged: (val) async {
                           await NotificationService.setEnabled(val);
                           if (val && kIsWeb) {
                             await NotificationService.requestWebPermission();
+                          } else if (val &&
+                              !kIsWeb &&
+                              defaultTargetPlatform == TargetPlatform.android) {
+                            await PushService.syncTokenForCurrentUser();
                           }
                           if (mounted) {
                             setState(() => _notificationsEnabled = val);
                           }
                         },
                       ),
+                      onTap: !kIsWeb &&
+                              defaultTargetPlatform == TargetPlatform.android
+                          ? () => PushService.syncTokenForCurrentUser()
+                          : null,
                     ),
                   ],
                 ),
                 CupertinoListSection.insetGrouped(
                   header: const Text('DESTEK VE MODERASYON'),
                   children: [
-                    CupertinoListTile(
+                    HigListTile(
                       leading: const Icon(
                         CupertinoIcons.tickets_fill,
                         color: CupertinoColors.systemBlue,
@@ -704,7 +729,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       },
                     ),
                     if (profile?.isModerator == true)
-                      CupertinoListTile(
+                      HigListTile(
                         leading: const Icon(
                           CupertinoIcons.shield_fill,
                           color: CupertinoColors.systemPurple,
@@ -732,7 +757,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 CupertinoListSection.insetGrouped(
                   header: Text(s.securitySection.toUpperCase()),
                   children: [
-                    CupertinoListTile(
+                    HigListTile(
                       leading: const Icon(
                         CupertinoIcons.lock_shield_fill,
                         color: CupertinoColors.systemGreen,
@@ -741,7 +766,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       trailing: const CupertinoListTileChevron(),
                       onTap: _showMyFingerprint,
                     ),
-                    CupertinoListTile(
+                    HigListTile(
                       leading: const Icon(
                         CupertinoIcons.lock_rotation,
                         color: CupertinoColors.systemOrange,
@@ -751,7 +776,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onTap: _openChangePassword,
                     ),
                     if (!AppConfig.hasBuildTimeConfig)
-                      CupertinoListTile(
+                      HigListTile(
                         leading: const Icon(
                           CupertinoIcons.cloud_fill,
                           color: CupertinoColors.systemBlue,
@@ -773,7 +798,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 CupertinoListSection.insetGrouped(
                   children: [
-                    CupertinoListTile(
+                    HigListTile(
                       leading: const Icon(
                         CupertinoIcons.square_arrow_left,
                         color: CupertinoColors.systemRed,

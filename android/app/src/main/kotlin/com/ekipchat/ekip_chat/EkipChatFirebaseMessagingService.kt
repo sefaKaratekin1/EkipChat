@@ -8,9 +8,12 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import java.util.concurrent.CopyOnWriteArraySet
 
 class EkipChatFirebaseMessagingService : FirebaseMessagingService() {
 
@@ -22,7 +25,59 @@ class EkipChatFirebaseMessagingService : FirebaseMessagingService() {
         var tokenListener: ((String) -> Unit)? = null
 
         const val CHANNEL_MESSAGES = "ekipchat_messages"
-        const val CHANNEL_CALLS = "ekipchat_calls"
+        const val CHANNEL_CALLS = "ekipchat_calls_ring_v2"
+        val activeCallNotificationIds = CopyOnWriteArraySet<Int>()
+
+        fun cancelActiveCallNotifications(context: Context) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            for (id in activeCallNotificationIds) {
+                manager.cancel(id)
+            }
+            activeCallNotificationIds.clear()
+        }
+
+        fun ensureChannels(context: Context) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            ensureChannels(manager)
+        }
+
+        fun ensureChannels(manager: NotificationManager) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+
+            if (manager.getNotificationChannel(CHANNEL_MESSAGES) == null) {
+                val msgChannel = NotificationChannel(
+                    CHANNEL_MESSAGES,
+                    "Şifreli Mesajlar",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Gelen uçtan uca şifreli mesaj bildirimleri"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                manager.createNotificationChannel(msgChannel)
+            }
+
+            if (manager.getNotificationChannel(CHANNEL_CALLS) == null) {
+                val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val callChannel = NotificationChannel(
+                    CHANNEL_CALLS,
+                    "Gelen Aramalar",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Sesli ve görüntülü arama bildirimleri"
+                    setSound(ringtoneUri, audioAttrs)
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 600, 400, 600, 400)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                manager.createNotificationChannel(callChannel)
+            }
+        }
     }
 
     override fun onNewToken(token: String) {
@@ -32,6 +87,23 @@ class EkipChatFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         super.onMessageReceived(remoteMessage)
+
+        val data = remoteMessage.data
+        val type = data["type"] ?: "message"
+        val callId = data["call_id"] ?: ""
+
+        if (type == "call_cancel") {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+            if (callId.isNotEmpty()) {
+                val nid = ("call:$callId").hashCode() and 0x7FFFFFFF
+                manager.cancel(nid)
+                activeCallNotificationIds.remove(nid)
+            } else {
+                cancelActiveCallNotifications(this)
+            }
+            return
+        }
 
         val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
         val enabled = prefs.getBoolean("flutter.ekipchat_notifications_enabled", true)
@@ -43,8 +115,6 @@ class EkipChatFirebaseMessagingService : FirebaseMessagingService() {
             if (!granted) return
         }
 
-        val data = remoteMessage.data
-        val type = data["type"] ?: "message"
         val title = data["title"]?.takeIf { it.isNotBlank() }
             ?: remoteMessage.notification?.title?.takeIf { it.isNotBlank() }
             ?: "EkipChat"
@@ -52,7 +122,6 @@ class EkipChatFirebaseMessagingService : FirebaseMessagingService() {
             ?: remoteMessage.notification?.body?.takeIf { it.isNotBlank() }
             ?: "Yeni mesaj"
         val conversationId = data["conversation_id"] ?: ""
-        val callId = data["call_id"] ?: ""
 
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return
@@ -92,7 +161,7 @@ class EkipChatFirebaseMessagingService : FirebaseMessagingService() {
             Notification.Builder(this)
         }
 
-        val notification = builder
+        builder
             .setSmallIcon(applicationInfo.icon)
             .setContentTitle(title)
             .setContentText(body)
@@ -100,34 +169,25 @@ class EkipChatFirebaseMessagingService : FirebaseMessagingService() {
             .setAutoCancel(true)
             .setCategory(if (isCall) Notification.CATEGORY_CALL else Notification.CATEGORY_MESSAGE)
             .setContentIntent(pendingIntent)
-            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            builder.setVisibility(Notification.VISIBILITY_PUBLIC)
+        }
+
+        if (isCall) {
+            builder.setFullScreenIntent(pendingIntent, true)
+            builder.setOngoing(true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                builder.setTimeoutAfter(60_000L)
+            }
+        }
+
+        val notification = builder.build()
+        if (isCall) {
+            notification.flags = notification.flags or Notification.FLAG_INSISTENT
+            activeCallNotificationIds.add(notificationId)
+        }
 
         manager.notify(notificationId, notification)
-    }
-
-    private fun ensureChannels(manager: NotificationManager) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-
-        if (manager.getNotificationChannel(CHANNEL_MESSAGES) == null) {
-            val msgChannel = NotificationChannel(
-                CHANNEL_MESSAGES,
-                "Şifreli Mesajlar",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Gelen uçtan uca şifreli mesaj bildirimleri"
-            }
-            manager.createNotificationChannel(msgChannel)
-        }
-
-        if (manager.getNotificationChannel(CHANNEL_CALLS) == null) {
-            val callChannel = NotificationChannel(
-                CHANNEL_CALLS,
-                "Gelen Aramalar",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Sesli ve görüntülü arama bildirimleri"
-            }
-            manager.createNotificationChannel(callChannel)
-        }
     }
 }

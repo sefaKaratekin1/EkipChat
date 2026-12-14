@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/support_service.dart';
+import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
 
 class SupportTicketsScreen extends StatefulWidget {
@@ -285,10 +286,13 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
       navigationBar: CupertinoNavigationBar(
         automaticallyImplyLeading: !widget.embedded,
         middle: const Text('Destek & Ticket Sistemi'),
-        trailing: CupertinoButton(
-          padding: EdgeInsets.zero,
-          onPressed: _loadingList ? null : _loadTickets,
-          child: const Icon(CupertinoIcons.refresh),
+        trailing: HigPointer(
+          enabled: !_loadingList,
+          child: CupertinoButton(
+            padding: EdgeInsets.zero,
+            onPressed: _loadingList ? null : _loadTickets,
+            child: const Icon(CupertinoIcons.refresh),
+          ),
         ),
       ),
       child: SafeArea(
@@ -353,7 +357,9 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
           runSpacing: 8,
           children: TicketCategory.values.map((cat) {
             final selected = _category == cat;
-            return GestureDetector(
+            final baseBg = CupertinoColors.secondarySystemGroupedBackground
+                .resolveFrom(context);
+            return HigHoverSurface(
               onTap: () {
                 HapticFeedback.selectionClick();
                 setState(() {
@@ -364,31 +370,25 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
                   }
                 });
               },
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
+              selected: selected,
+              selectedColor: CupertinoColors.systemBlue,
+              baseColor: baseBg,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: selected
+                    ? CupertinoColors.systemBlue
+                    : CupertinoColors.separator.resolveFrom(context),
+                width: 0.8,
+              ),
+              child: Text(
+                cat.prefixBadge,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
                   color: selected
-                      ? CupertinoColors.systemBlue
-                      : CupertinoColors.secondarySystemGroupedBackground
-                          .resolveFrom(context),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: selected
-                        ? CupertinoColors.systemBlue
-                        : CupertinoColors.separator.resolveFrom(context),
-                    width: 0.8,
-                  ),
-                ),
-                child: Text(
-                  cat.prefixBadge,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: selected
-                        ? CupertinoColors.white
-                        : CupertinoColors.label.resolveFrom(context),
-                  ),
+                      ? CupertinoColors.white
+                      : CupertinoColors.label.resolveFrom(context),
                 ),
               ),
             );
@@ -446,11 +446,14 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
           ),
         ],
         const SizedBox(height: 18),
-        CupertinoButton.filled(
-          onPressed: _submitting ? null : _submitTicket,
-          child: _submitting
-              ? const CupertinoActivityIndicator(color: CupertinoColors.white)
-              : Text('Ticket Gönder ${_category.prefixBadge}'),
+        HigPointer(
+          enabled: !_submitting,
+          child: CupertinoButton.filled(
+            onPressed: _submitting ? null : _submitTicket,
+            child: _submitting
+                ? const CupertinoActivityIndicator(color: CupertinoColors.white)
+                : Text('Ticket Gönder ${_category.prefixBadge}'),
+          ),
         ),
       ],
     );
@@ -484,11 +487,14 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          CupertinoButton(
-            color: CupertinoColors.secondarySystemGroupedBackground
-                .resolveFrom(context),
-            onPressed: _loadingList ? null : _lookupGuestTicket,
-            child: const Text('Ticket Sorgula'),
+          HigPointer(
+            enabled: !_loadingList,
+            child: CupertinoButton(
+              color: CupertinoColors.secondarySystemGroupedBackground
+                  .resolveFrom(context),
+              onPressed: _loadingList ? null : _lookupGuestTicket,
+              child: const Text('Ticket Sorgula'),
+            ),
           ),
           const SizedBox(height: 18),
         ],
@@ -579,17 +585,16 @@ class _TicketSummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final statusColor = _statusColor();
-    return GestureDetector(
+    final modBanner = ticket.modAnsweredBannerText;
+    final baseBg =
+        CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context);
+    return HigHoverSurface(
       onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: CupertinoColors.secondarySystemGroupedBackground
-              .resolveFrom(context),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Column(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      baseColor: baseBg,
+      borderRadius: BorderRadius.circular(14),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -654,6 +659,40 @@ class _TicketSummaryCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
+            if (modBanner != null) ...[
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: CupertinoColors.systemGreen.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      CupertinoIcons.checkmark_seal_fill,
+                      size: 14,
+                      color: CupertinoColors.systemGreen,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        modBanner,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: CupertinoColors.systemGreen,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const ModBadge(fontSize: 9.5),
+                  ],
+                ),
+              ),
+            ],
             Row(
               children: [
                 Text(
@@ -683,8 +722,7 @@ class _TicketSummaryCard extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }
 
@@ -810,6 +848,43 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                               _ticket.description,
                               style: const TextStyle(fontSize: 14.5),
                             ),
+                            if (_ticket.modAnsweredBannerText != null) ...[
+                              const SizedBox(height: 10),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: CupertinoColors.systemGreen
+                                      .withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      CupertinoIcons.checkmark_seal_fill,
+                                      size: 15,
+                                      color: CupertinoColors.systemGreen,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        _ticket.modAnsweredBannerText!,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: CupertinoColors.systemGreen,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    const ModBadge(fontSize: 9.5),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -874,22 +949,24 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                                 Text(m.body, style: const TextStyle(fontSize: 14)),
                                 if (invite != null) ...[
                                   const SizedBox(height: 8),
-                                  CupertinoButton(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 6,
-                                    ),
-                                    minimumSize: const Size(0, 30),
-                                    color: CupertinoColors.systemBlue,
-                                    onPressed: () {
-                                      Clipboard.setData(
-                                          ClipboardData(text: invite));
-                                    },
-                                    child: Text(
-                                      'Davet Kodunu Kopyala: $invite',
-                                      style: const TextStyle(
-                                        fontSize: 12.5,
-                                        color: CupertinoColors.white,
+                                  HigPointer(
+                                    child: CupertinoButton(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 6,
+                                      ),
+                                      minimumSize: const Size(0, 30),
+                                      color: CupertinoColors.systemBlue,
+                                      onPressed: () {
+                                        Clipboard.setData(
+                                            ClipboardData(text: invite));
+                                      },
+                                      child: Text(
+                                        'Davet Kodunu Kopyala: $invite',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          color: CupertinoColors.white,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -935,17 +1012,20 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        CupertinoButton.filled(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
+                        HigPointer(
+                          enabled: !_sending,
+                          child: CupertinoButton.filled(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            onPressed: _sending ? null : _sendReply,
+                            child: _sending
+                                ? const CupertinoActivityIndicator(
+                                    color: CupertinoColors.white,
+                                  )
+                                : const Text('Gönder'),
                           ),
-                          onPressed: _sending ? null : _sendReply,
-                          child: _sending
-                              ? const CupertinoActivityIndicator(
-                                  color: CupertinoColors.white,
-                                )
-                              : const Text('Gönder'),
                         ),
                       ],
                     ),

@@ -8,6 +8,7 @@ import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
 import '../widgets/message_bubble.dart';
 import 'chat_room_screen.dart';
@@ -161,10 +162,12 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
         slivers: [
           CupertinoSliverNavigationBar(
             largeTitle: Text(s.tabChats),
-            trailing: CupertinoButton(
-              padding: EdgeInsets.zero,
-              onPressed: _openComposeMenu,
-              child: const Icon(CupertinoIcons.square_pencil),
+            trailing: HigPointer(
+              child: CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: _openComposeMenu,
+                child: const Icon(CupertinoIcons.square_pencil),
+              ),
             ),
           ),
           CupertinoSliverRefreshControl(
@@ -212,9 +215,11 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                       ),
                     ),
                     const SizedBox(height: 20),
-                    CupertinoButton.filled(
-                      onPressed: _openComposeMenu,
-                      child: Text(s.newChat),
+                    HigPointer(
+                      child: CupertinoButton.filled(
+                        onPressed: _openComposeMenu,
+                        child: Text(s.newChat),
+                      ),
                     ),
                   ],
                 ),
@@ -255,8 +260,10 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                   final peerMod =
                       !conv.isGroup && (conv.peerProfile(myId)?.isModerator ?? false);
 
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+                  final baseBg =
+                      CupertinoColors.systemBackground.resolveFrom(context);
+
+                  return HigHoverSurface(
                     onTap: () {
                       if (widget.onSelectConversation != null) {
                         widget.onSelectConversation!(conv);
@@ -273,25 +280,23 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                         ),
                       );
                     },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    baseColor: baseBg,
+                    selected: isSelected,
+                    selectedColor: Color.alphaBlend(
+                      CupertinoColors.systemBlue.withValues(alpha: 0.16),
+                      baseBg,
+                    ),
+                    border: Border(
+                      bottom: BorderSide(
+                        color: CupertinoColors.separator.resolveFrom(context),
+                        width: 0.5,
                       ),
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? CupertinoColors.systemBlue.withValues(alpha: 0.12)
-                            : CupertinoColors.systemBackground
-                                .resolveFrom(context),
-                        border: Border(
-                          bottom: BorderSide(
-                            color: CupertinoColors.separator
-                                .resolveFrom(context),
-                            width: 0.5,
-                          ),
-                        ),
-                      ),
-                      child: Row(
+                    ),
+                    child: Row(
                         children: [
                           HigAvatar(
                             initials: conv.displayInitials(myId),
@@ -409,8 +414,7 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                           ),
                         ],
                       ),
-                    ),
-                  );
+                    );
                 },
                 childCount: filtered.length,
               ),

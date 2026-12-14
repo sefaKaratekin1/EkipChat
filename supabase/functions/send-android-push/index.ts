@@ -206,7 +206,10 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: "Invalid JSON payload" }, 400);
   }
 
-  if (payload.type !== "INSERT" || payload.schema !== "public" || !payload.record) {
+  const isSupportedEvent =
+    payload.type === "INSERT" ||
+    (payload.type === "UPDATE" && payload.table === "call_logs");
+  if (!isSupportedEvent || payload.schema !== "public" || !payload.record) {
     return jsonResponse({ ignored: true });
   }
 
@@ -255,23 +258,66 @@ Deno.serve(async (req) => {
     };
 
     const inList = recipients.map((id) => encodeURIComponent(id)).join(",");
-    const tokenRows = await supabaseRest<Array<{ token: string }>>(
-      `user_push_tokens?select=token&platform=eq.android&user_id=in.(${inList})`,
+    const tokenRows = await supabaseRest<Array<{ user_id: string; token: string }>>(
+      `user_push_tokens?select=user_id,token&platform=eq.android&user_id=in.(${inList})`,
     );
-    if (tokenRows.length === 0) return jsonResponse({ sent: 0 });
+    if (tokenRows.length === 0) return jsonResponse({ sent: 0, delivered: 0 });
 
-    return await dispatchFcm(
+    const result = await dispatchFcm(
       JSON.parse(FIREBASE_SA_RAW) as ServiceAccount,
-      tokenRows.map((r) => r.token),
+      tokenRows,
       data,
-      ttl,
+      {
+        ttl,
+        visibleNotification: {
+          title,
+          body,
+          channelId: "ekipchat_messages",
+          priority: "PRIORITY_HIGH",
+          tag: `msg:${convId}`,
+        },
+      },
     );
+
+    if (result.deliveredUserIds.length > 0) {
+      try {
+        const msgMs = Date.parse(String(record.created_at ?? ""));
+        const deliveredIso = new Date(
+          Math.max(Date.now(), Number.isFinite(msgMs) ? msgMs + 1 : 0),
+        ).toISOString();
+        const deliveredList = result.deliveredUserIds
+          .map((id) => encodeURIComponent(id))
+          .join(",");
+        await supabaseRest(
+          `conversation_members?conversation_id=eq.${encodeURIComponent(convId)}&user_id=in.(${deliveredList})&or=(last_delivered_at.is.null,last_delivered_at.lt.${encodeURIComponent(deliveredIso)})`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({ last_delivered_at: deliveredIso }),
+          },
+        );
+      } catch (e) {
+        console.error("Failed to update last_delivered_at after FCM push", e);
+      }
+    }
+
+    return jsonResponse({
+      sent: result.sent,
+      failed: result.failed,
+      pruned: result.pruned,
+      delivered: result.deliveredUserIds.length,
+    });
   }
 
   if (payload.table === "call_logs") {
-    if (String(record.status ?? "") !== "ringing") {
+    const status = String(record.status ?? "");
+    const isRinging = payload.type === "INSERT" && status === "ringing";
+    const isCancel =
+      payload.type === "UPDATE" &&
+      (status === "ended" || status === "missed" || status === "declined");
+    if (!isRinging && !isCancel) {
       return jsonResponse({ ignored: true });
     }
+
     convId = String(record.conversation_id ?? "");
     actorId = String(record.initiator_id ?? "");
     const callId = String(record.id ?? "");
@@ -294,54 +340,118 @@ Deno.serve(async (req) => {
     );
     if (recipients.length === 0) return jsonResponse({ sent: 0 });
 
-    const callerName = await resolveDisplayName(actorId);
-    const title = conv.is_group ? ((conv.title ?? "").trim() || "Grup Araması") : callerName;
-    const isVideo = record.is_video === true;
-    const body = isVideo ? "Gelen görüntülü arama..." : "Gelen sesli arama...";
-    ttl = "60s";
-    data = {
-      type: "call",
-      title,
-      body,
-      conversation_id: convId,
-      call_id: callId,
-    };
+    let visibleNotification: VisibleNotificationConfig | undefined;
+
+    if (isCancel) {
+      ttl = "30s";
+      data = {
+        type: "call_cancel",
+        call_id: callId,
+        conversation_id: convId,
+      };
+    } else {
+      const callerName = await resolveDisplayName(actorId);
+      const title = conv.is_group ? ((conv.title ?? "").trim() || "Grup Araması") : callerName;
+      const isVideo = record.is_video === true;
+      const body = isVideo ? "Gelen görüntülü arama..." : "Gelen sesli arama...";
+      ttl = "60s";
+      data = {
+        type: "call",
+        title,
+        body,
+        conversation_id: convId,
+        call_id: callId,
+      };
+      visibleNotification = {
+        title,
+        body,
+        channelId: "ekipchat_calls_ring_v2",
+        priority: "PRIORITY_MAX",
+        tag: `call:${callId}`,
+      };
+    }
 
     const inList = recipients.map((id) => encodeURIComponent(id)).join(",");
-    const tokenRows = await supabaseRest<Array<{ token: string }>>(
-      `user_push_tokens?select=token&platform=eq.android&user_id=in.(${inList})`,
+    const tokenRows = await supabaseRest<Array<{ user_id: string; token: string }>>(
+      `user_push_tokens?select=user_id,token&platform=eq.android&user_id=in.(${inList})`,
     );
     if (tokenRows.length === 0) return jsonResponse({ sent: 0 });
 
-    return await dispatchFcm(
+    const result = await dispatchFcm(
       JSON.parse(FIREBASE_SA_RAW) as ServiceAccount,
-      tokenRows.map((r) => r.token),
+      tokenRows,
       data,
-      ttl,
+      { ttl, visibleNotification },
     );
+
+    return jsonResponse({
+      sent: result.sent,
+      failed: result.failed,
+      pruned: result.pruned,
+    });
   }
 
   return jsonResponse({ ignored: true });
 });
 
+interface VisibleNotificationConfig {
+  title: string;
+  body: string;
+  channelId: string;
+  priority: "PRIORITY_HIGH" | "PRIORITY_MAX";
+  tag: string;
+}
+
 async function dispatchFcm(
   sa: ServiceAccount,
-  tokens: string[],
+  tokenRows: Array<{ user_id: string; token: string }>,
   data: Record<string, string>,
-  ttl?: string,
-): Promise<Response> {
-  const uniqueTokens = Array.from(new Set(tokens));
+  options: { ttl?: string; visibleNotification?: VisibleNotificationConfig } = {},
+): Promise<{
+  sent: number;
+  failed: number;
+  pruned: number;
+  deliveredUserIds: string[];
+}> {
+  const uniqueByToken = new Map<string, string>();
+  for (const row of tokenRows) {
+    if (row.token && !uniqueByToken.has(row.token)) {
+      uniqueByToken.set(row.token, row.user_id);
+    }
+  }
   const accessToken = await getFcmAccessToken(sa);
   const endpoint = `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`;
 
   let sent = 0;
   let failed = 0;
   let pruned = 0;
+  const deliveredUserIds = new Set<string>();
 
   await Promise.all(
-    uniqueTokens.map(async (token) => {
+    Array.from(uniqueByToken.entries()).map(async ([token, userId]) => {
       const androidConfig: Record<string, unknown> = { priority: "HIGH" };
-      if (ttl) androidConfig.ttl = ttl;
+      if (options.ttl) androidConfig.ttl = options.ttl;
+      if (options.visibleNotification) {
+        androidConfig.notification = {
+          channel_id: options.visibleNotification.channelId,
+          sound: "default",
+          visibility: "PUBLIC",
+          notification_priority: options.visibleNotification.priority,
+          tag: options.visibleNotification.tag,
+        };
+      }
+
+      const messagePayload: Record<string, unknown> = {
+        token,
+        android: androidConfig,
+        data,
+      };
+      if (options.visibleNotification) {
+        messagePayload.notification = {
+          title: options.visibleNotification.title,
+          body: options.visibleNotification.body,
+        };
+      }
 
       const res = await fetch(endpoint, {
         method: "POST",
@@ -349,26 +459,22 @@ async function dispatchFcm(
           Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          message: {
-            token,
-            android: androidConfig,
-            data,
-          },
-        }),
+        body: JSON.stringify({ message: messagePayload }),
       });
 
       if (res.ok) {
         sent++;
+        if (userId) deliveredUserIds.add(userId);
         return;
       }
 
       failed++;
       const errText = await res.text();
+      console.error("FCM send failed", res.status, errText);
       if (
         res.status === 404 ||
         errText.includes("UNREGISTERED") ||
-        errText.includes("INVALID_ARGUMENT")
+        errText.includes("not a valid FCM registration token")
       ) {
         try {
           await supabaseRest(
@@ -383,5 +489,10 @@ async function dispatchFcm(
     }),
   );
 
-  return jsonResponse({ sent, failed, pruned });
+  return {
+    sent,
+    failed,
+    pruned,
+    deliveredUserIds: Array.from(deliveredUserIds),
+  };
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
@@ -8,6 +9,7 @@ import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/hig_hover.dart';
 
 class CallScreen extends StatelessWidget {
   final AuthService authService;
@@ -53,8 +55,9 @@ class CallScreen extends StatelessWidget {
     final call = phase == CallPhase.incoming
         ? callService.incomingCall
         : callService.activeCall;
-    final conv = _findConv(call?.conversationId);
+    final conv = _findConv(call?.conversationId ?? callService.activeConversationId);
     final title = conv?.displayTitle(myId) ?? s.appName;
+    final cameraAvailable = callService.hasCamera;
 
     if (phase == CallPhase.incoming && call != null) {
       final caller = _findProfile(conv, call.initiatorId);
@@ -466,19 +469,24 @@ class CallScreen extends StatelessWidget {
                       icon: callService.isCameraOn
                           ? CupertinoIcons.video_camera_solid
                           : CupertinoIcons.video_camera,
-                      label: callService.isCameraOn ? s.cameraOn : s.cameraOff,
+                      label: !cameraAvailable
+                          ? 'Kamera Yok'
+                          : (callService.isCameraOn ? s.cameraOn : s.cameraOff),
                       color: callService.isCameraOn
                           ? CupertinoColors.white
                           : const Color(0xFF3A3A3C),
                       iconColor: callService.isCameraOn
                           ? CupertinoColors.black
                           : CupertinoColors.white,
-                      onPressed: () {
-                        HapticFeedback.selectionClick();
-                        callService.toggleCamera();
-                      },
+                      onPressed: !cameraAvailable
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              callService.toggleCamera();
+                            },
                     ),
-                    if (callService.isCameraOn)
+                    if (callService.isCameraOn &&
+                        (!kIsWeb || callService.canSwitchCamera))
                       _RoundCallButton(
                         icon: CupertinoIcons.camera_rotate_fill,
                         label: s.switchCamera,
@@ -488,22 +496,23 @@ class CallScreen extends StatelessWidget {
                           callService.switchCamera();
                         },
                       ),
-                    _RoundCallButton(
-                      icon: callService.isSpeakerOn
-                          ? CupertinoIcons.speaker_3_fill
-                          : CupertinoIcons.speaker_1_fill,
-                      label: s.speaker,
-                      color: callService.isSpeakerOn
-                          ? CupertinoColors.white
-                          : const Color(0xFF3A3A3C),
-                      iconColor: callService.isSpeakerOn
-                          ? CupertinoColors.black
-                          : CupertinoColors.white,
-                      onPressed: () {
-                        HapticFeedback.selectionClick();
-                        callService.toggleSpeaker();
-                      },
-                    ),
+                    if (!kIsWeb)
+                      _RoundCallButton(
+                        icon: callService.isSpeakerOn
+                            ? CupertinoIcons.speaker_3_fill
+                            : CupertinoIcons.speaker_1_fill,
+                        label: s.speaker,
+                        color: callService.isSpeakerOn
+                            ? CupertinoColors.white
+                            : const Color(0xFF3A3A3C),
+                        iconColor: callService.isSpeakerOn
+                            ? CupertinoColors.black
+                            : CupertinoColors.white,
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          callService.toggleSpeaker();
+                        },
+                      ),
                     _RoundCallButton(
                       icon: CupertinoIcons.phone_down_fill,
                       label: s.endCall,
@@ -530,7 +539,7 @@ class _RoundCallButton extends StatelessWidget {
   final Color color;
   final Color iconColor;
   final double size;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   const _RoundCallButton({
     required this.icon,
@@ -543,32 +552,39 @@ class _RoundCallButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        CupertinoButton(
-          padding: EdgeInsets.zero,
-          minimumSize: Size(size, size),
-          onPressed: onPressed,
-          child: Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
+    final enabled = onPressed != null;
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.38,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          HigPointer(
+            enabled: enabled,
+            child: CupertinoButton(
+              padding: EdgeInsets.zero,
+              minimumSize: Size(size, size),
+              onPressed: onPressed,
+              child: Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  color: color,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: iconColor, size: size * 0.44),
+              ),
             ),
-            child: Icon(icon, color: iconColor, size: size * 0.44),
           ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          label,
-          style: const TextStyle(
-            color: Color(0xCCFFFFFF),
-            fontSize: 11,
+          const SizedBox(height: 6),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Color(0xCCFFFFFF),
+              fontSize: 11,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

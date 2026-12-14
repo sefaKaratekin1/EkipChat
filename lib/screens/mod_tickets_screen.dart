@@ -5,16 +5,19 @@ import 'package:intl/intl.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/support_service.dart';
+import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
 
 class ModTicketsScreen extends StatefulWidget {
   final AuthService authService;
   final bool embedded;
+  final VoidCallback? onTicketsChanged;
 
   const ModTicketsScreen({
     super.key,
     required this.authService,
     this.embedded = false,
+    this.onTicketsChanged,
   });
 
   @override
@@ -61,7 +64,10 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
       CupertinoPageRoute(
         builder: (_) => _ModTicketDetailScreen(
           initialTicket: ticket,
-          onUpdated: _loadTickets,
+          onUpdated: () {
+            _loadTickets();
+            widget.onTicketsChanged?.call();
+          },
         ),
       ),
     );
@@ -100,10 +106,18 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
             ModBadge(fontSize: 10),
           ],
         ),
-        trailing: CupertinoButton(
-          padding: EdgeInsets.zero,
-          onPressed: _loading ? null : _loadTickets,
-          child: const Icon(CupertinoIcons.refresh),
+        trailing: HigPointer(
+          enabled: !_loading,
+          child: CupertinoButton(
+            padding: EdgeInsets.zero,
+            onPressed: _loading
+                ? null
+                : () {
+                    _loadTickets();
+                    widget.onTicketsChanged?.call();
+                  },
+            child: const Icon(CupertinoIcons.refresh),
+          ),
         ),
       ),
       child: SafeArea(
@@ -222,28 +236,33 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
     required bool selected,
     required VoidCallback onTap,
   }) {
+    final baseBg =
+        CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context);
     return Padding(
       padding: const EdgeInsets.only(right: 8, top: 4, bottom: 4),
-      child: GestureDetector(
+      child: HigHoverSurface(
         onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
+        selected: selected,
+        selectedColor: CupertinoColors.systemPurple,
+        baseColor: baseBg,
+        hoverColor: Color.alphaBlend(
+          CupertinoColors.systemPurple.withValues(alpha: 0.16),
+          baseBg,
+        ),
+        pressedColor: Color.alphaBlend(
+          CupertinoColors.systemPurple.withValues(alpha: 0.24),
+          baseBg,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        borderRadius: BorderRadius.circular(16),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
             color: selected
-                ? CupertinoColors.systemPurple
-                : CupertinoColors.secondarySystemGroupedBackground
-                    .resolveFrom(context),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: selected
-                  ? CupertinoColors.white
-                  : CupertinoColors.label.resolveFrom(context),
-            ),
+                ? CupertinoColors.white
+                : CupertinoColors.label.resolveFrom(context),
           ),
         ),
       ),
@@ -271,17 +290,23 @@ class _ModTicketRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final statusColor = _statusColor();
-    return GestureDetector(
+    final baseBg =
+        CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context);
+    return HigHoverSurface(
       onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: CupertinoColors.secondarySystemGroupedBackground
-              .resolveFrom(context),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Column(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      baseColor: baseBg,
+      hoverColor: Color.alphaBlend(
+        CupertinoColors.systemPurple.withValues(alpha: 0.12),
+        baseBg,
+      ),
+      pressedColor: Color.alphaBlend(
+        CupertinoColors.systemPurple.withValues(alpha: 0.20),
+        baseBg,
+      ),
+      borderRadius: BorderRadius.circular(14),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -357,8 +382,7 @@ class _ModTicketRow extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 }
 
@@ -554,58 +578,68 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                               spacing: 8,
                               runSpacing: 8,
                               children: [
-                                CupertinoButton(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 5,
-                                  ),
-                                  minimumSize: const Size(0, 28),
-                                  color: CupertinoColors.systemOrange
-                                      .withValues(alpha: 0.16),
-                                  onPressed:
-                                      _busy ? null : () => _setStatus('open'),
-                                  child: const Text(
-                                    'Açık Yap',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: CupertinoColors.systemOrange,
+                                HigPointer(
+                                  enabled: !_busy,
+                                  child: CupertinoButton(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    minimumSize: const Size(0, 28),
+                                    color: CupertinoColors.systemOrange
+                                        .withValues(alpha: 0.16),
+                                    onPressed:
+                                        _busy ? null : () => _setStatus('open'),
+                                    child: const Text(
+                                      'Açık Yap',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: CupertinoColors.systemOrange,
+                                      ),
                                     ),
                                   ),
                                 ),
-                                CupertinoButton(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 5,
-                                  ),
-                                  minimumSize: const Size(0, 28),
-                                  color: CupertinoColors.systemGreen
-                                      .withValues(alpha: 0.16),
-                                  onPressed: _busy
-                                      ? null
-                                      : () => _setStatus('answered'),
-                                  child: const Text(
-                                    'Yanıtlandı',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: CupertinoColors.systemGreen,
+                                HigPointer(
+                                  enabled: !_busy,
+                                  child: CupertinoButton(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    minimumSize: const Size(0, 28),
+                                    color: CupertinoColors.systemGreen
+                                        .withValues(alpha: 0.16),
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _setStatus('answered'),
+                                    child: const Text(
+                                      'Yanıtlandı',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: CupertinoColors.systemGreen,
+                                      ),
                                     ),
                                   ),
                                 ),
-                                CupertinoButton(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 5,
-                                  ),
-                                  minimumSize: const Size(0, 28),
-                                  color: CupertinoColors.systemGrey
-                                      .withValues(alpha: 0.2),
-                                  onPressed:
-                                      _busy ? null : () => _setStatus('closed'),
-                                  child: const Text(
-                                    'Kapat',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: CupertinoColors.systemGrey,
+                                HigPointer(
+                                  enabled: !_busy,
+                                  child: CupertinoButton(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    minimumSize: const Size(0, 28),
+                                    color: CupertinoColors.systemGrey
+                                        .withValues(alpha: 0.2),
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _setStatus('closed'),
+                                    child: const Text(
+                                      'Kapat',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: CupertinoColors.systemGrey,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -643,10 +677,13 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                               const SizedBox(height: 10),
                               SizedBox(
                                 width: double.infinity,
-                                child: CupertinoButton.filled(
-                                  onPressed: _busy ? null : _issueWebInvite,
-                                  child: const Text(
-                                    'Tek Kullanımlık Davet Kodu Üret',
+                                child: HigPointer(
+                                  enabled: !_busy,
+                                  child: CupertinoButton.filled(
+                                    onPressed: _busy ? null : _issueWebInvite,
+                                    child: const Text(
+                                      'Tek Kullanımlık Davet Kodu Üret',
+                                    ),
                                   ),
                                 ),
                               ),
@@ -738,17 +775,20 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      CupertinoButton.filled(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
+                      HigPointer(
+                        enabled: !_busy,
+                        child: CupertinoButton.filled(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          onPressed: _busy ? null : _sendModReply,
+                          child: _busy
+                              ? const CupertinoActivityIndicator(
+                                  color: CupertinoColors.white,
+                                )
+                              : const Text('Yanıtla'),
                         ),
-                        onPressed: _busy ? null : _sendModReply,
-                        child: _busy
-                            ? const CupertinoActivityIndicator(
-                                color: CupertinoColors.white,
-                              )
-                            : const Text('Yanıtla'),
                       ),
                     ],
                   ),

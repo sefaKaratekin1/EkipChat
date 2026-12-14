@@ -11,6 +11,7 @@ import '../models/models.dart';
 import '../services/chat_service.dart';
 import '../services/web_bridge.dart';
 import '../theme/hig_theme.dart';
+import 'hig_hover.dart';
 import 'voice_note_player.dart';
 
 /// Displays message delivery/read state using flat 2D circles:
@@ -476,24 +477,28 @@ class _MessageBubbleState extends State<MessageBubble>
                       child: CupertinoActivityIndicator(),
                     )
                   else if (_imageBytes != null)
-                    GestureDetector(
-                      onTap: _openFullImage,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: Image.memory(
-                          _imageBytes!,
-                          width: 220,
-                          fit: BoxFit.cover,
+                    HigPointer(
+                      child: GestureDetector(
+                        onTap: _openFullImage,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Image.memory(
+                            _imageBytes!,
+                            width: 220,
+                            fit: BoxFit.cover,
+                          ),
                         ),
                       ),
                     )
                   else
-                    CupertinoButton(
-                      padding: EdgeInsets.zero,
-                      onPressed: _loadImage,
-                      child: Text(
-                        s.downloadingDecrypting,
-                        style: TextStyle(color: textColor, fontSize: 14),
+                    HigPointer(
+                      child: CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        onPressed: _loadImage,
+                        child: Text(
+                          s.downloadingDecrypting,
+                          style: TextStyle(color: textColor, fontSize: 14),
+                        ),
                       ),
                     ),
                   if ((msg.payload?.text ?? '').isNotEmpty) ...[
@@ -526,52 +531,54 @@ class _MessageBubbleState extends State<MessageBubble>
                     ),
                   ],
                 ] else if (msg.messageType == 'file' && msg.payload != null) ...[
-                  GestureDetector(
-                    onTap: _downloadAndSaveFile,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: textColor.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(10),
+                  HigPointer(
+                    child: GestureDetector(
+                      onTap: _downloadAndSaveFile,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: textColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: _savingFile
+                                ? CupertinoActivityIndicator(color: textColor)
+                                : Icon(
+                                    CupertinoIcons.doc_fill,
+                                    color: textColor,
+                                    size: 20,
+                                  ),
                           ),
-                          child: _savingFile
-                              ? CupertinoActivityIndicator(color: textColor)
-                              : Icon(
-                                  CupertinoIcons.doc_fill,
-                                  color: textColor,
-                                  size: 20,
+                          const SizedBox(width: 10),
+                          Flexible(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  msg.payload!.fileName ?? s.filePreview,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w500,
+                                    color: textColor,
+                                  ),
                                 ),
-                        ),
-                        const SizedBox(width: 10),
-                        Flexible(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                msg.payload!.fileName ?? s.filePreview,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w500,
-                                  color: textColor,
+                                Text(
+                                  _formatBytes(msg.payload!.fileSize ?? 0),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: metaColor,
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                _formatBytes(msg.payload!.fileSize ?? 0),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: metaColor,
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                   if (_savedInfo != null) ...[
@@ -668,9 +675,13 @@ class _MessageBubbleState extends State<MessageBubble>
       ],
     );
 
+    final isDesktopWeb = kIsWeb && MediaQuery.of(context).size.width >= 820;
+
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onLongPress: msg.isDeleted ? null : widget.onLongPress,
+      onLongPress: (msg.isDeleted || isDesktopWeb) ? null : widget.onLongPress,
+      onSecondaryTapUp:
+          (kIsWeb && !msg.isDeleted) ? (_) => widget.onLongPress() : null,
       onHorizontalDragStart: canSwipeReply
           ? (_) {
               _resetController.stop();
@@ -729,8 +740,10 @@ class _MessageBubbleState extends State<MessageBubble>
 
     return Padding(
       padding: const EdgeInsets.only(left: 16, right: 16, bottom: 4),
-      child: GestureDetector(
-        onTap: widget.onReactionsTap,
+      child: HigPointer(
+        enabled: widget.onReactionsTap != null,
+        child: GestureDetector(
+          onTap: widget.onReactionsTap,
         child: Wrap(
           spacing: 5,
           runSpacing: 4,
@@ -780,6 +793,7 @@ class _MessageBubbleState extends State<MessageBubble>
           }).toList(),
         ),
       ),
+    ),
     );
   }
 

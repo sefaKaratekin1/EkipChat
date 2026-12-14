@@ -1,5 +1,10 @@
 package com.ekipchat.ekip_chat
 
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
@@ -27,6 +32,14 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        EkipChatFirebaseMessagingService.ensureChannels(this)
+        if (FirebaseApp.getApps(this).isEmpty()) {
+            try {
+                FirebaseApp.initializeApp(this)
+            } catch (_: Exception) {
+            }
+        }
+
         val channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.ekipchat/push"
@@ -42,6 +55,22 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "isPushConfigured" -> {
                     result.success(FirebaseApp.getApps(this).isNotEmpty())
+                }
+                "getPushDiagnostics" -> {
+                    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    val systemEnabled = manager?.areNotificationsEnabled() ?: true
+                    val runtimeGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                            PackageManager.PERMISSION_GRANTED
+                    } else {
+                        true
+                    }
+                    result.success(
+                        mapOf(
+                            "firebaseConfigured" to FirebaseApp.getApps(this).isNotEmpty(),
+                            "notificationsAllowed" to (systemEnabled && runtimeGranted)
+                        )
+                    )
                 }
                 "getFcmToken" -> {
                     if (FirebaseApp.getApps(this).isEmpty()) {
@@ -68,6 +97,7 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         EkipChatFirebaseMessagingService.isAppInForeground = true
+        EkipChatFirebaseMessagingService.cancelActiveCallNotifications(this)
     }
 
     override fun onPause() {

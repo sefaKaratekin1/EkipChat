@@ -7,7 +7,10 @@ import '../services/app_state.dart';
 import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
+import '../services/notification_service.dart';
 import '../services/push_service.dart';
+import '../services/support_service.dart';
+import '../widgets/hig_hover.dart';
 import 'call_screen.dart';
 import 'calls_history_screen.dart';
 import 'chat_room_screen.dart';
@@ -39,6 +42,13 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   String? _selectedConversationId;
   int _desktopNavIndex = 0; // 0=Chats, 1=Calls, 2=Support, 3=Mod, 4=Settings
 
+  Timer? _modTicketTimer;
+  Timer? _modBannerHideTimer;
+  final Set<String> _knownOpenTicketIds = {};
+  bool _modTicketsPrimed = false;
+  int _openModTicketCount = 0;
+  String? _modTicketBannerText;
+
   @override
   void initState() {
     super.initState();
@@ -57,6 +67,11 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
       unawaited(_chatService.refreshConversations());
+      unawaited(_callService.refreshCallHistory());
+      unawaited(PushService.syncTokenForCurrentUser());
+      if (widget.authService.currentProfile?.isModerator == true) {
+        unawaited(_checkOpenModTickets());
+      }
     }
   }
 
@@ -64,6 +79,70 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     await _chatService.initialize();
     await _callService.initialize();
     unawaited(PushService.syncTokenForCurrentUser());
+    if (widget.authService.currentProfile?.isModerator == true) {
+      await _checkOpenModTickets();
+      _modTicketTimer?.cancel();
+      _modTicketTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        if (mounted) {
+          unawaited(_checkOpenModTickets());
+        }
+      });
+    }
+  }
+
+  void _showModBanner(String text) {
+    if (!mounted) return;
+    _modBannerHideTimer?.cancel();
+    setState(() => _modTicketBannerText = text);
+    _modBannerHideTimer = Timer(const Duration(seconds: 8), () {
+      if (mounted) {
+        setState(() => _modTicketBannerText = null);
+      }
+    });
+  }
+
+  Future<void> _checkOpenModTickets() async {
+    if (widget.authService.currentProfile?.isModerator != true) return;
+    try {
+      final open = await SupportService.modListTickets(status: 'open');
+      final openIds = open.map((t) => t.id).toSet();
+      final newTickets =
+          open.where((t) => !_knownOpenTicketIds.contains(t.id)).toList();
+
+      _knownOpenTicketIds
+        ..clear()
+        ..addAll(openIds);
+
+      if (mounted) {
+        setState(() => _openModTicketCount = open.length);
+      }
+
+      if (!_modTicketsPrimed) {
+        _modTicketsPrimed = true;
+        if (open.isNotEmpty) {
+          _showModBanner(
+            open.length == 1
+                ? 'İlgilenmeniz gereken bir ticket var (${open.first.ticketCode})'
+                : 'İlgilenmeniz gereken ${open.length} ticket var',
+          );
+        }
+        return;
+      }
+
+      if (newTickets.isNotEmpty) {
+        final newest = newTickets.first;
+        unawaited(
+          NotificationService.showModTicketNotification(
+            ticketCode: newest.ticketCode,
+            subject: newest.subject,
+            categoryPrefix: newest.category.prefixBadge,
+          ),
+        );
+        _showModBanner(
+          'İlgilenmeniz gereken bir ticket var (${newest.ticketCode})',
+        );
+      }
+    } catch (_) {}
   }
 
   void _onStateChanged() {
@@ -73,6 +152,8 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _modTicketTimer?.cancel();
+    _modBannerHideTimer?.cancel();
     _chatService.removeListener(_onStateChanged);
     _callService.removeListener(_onStateChanged);
     _callService.dispose();
@@ -108,6 +189,156 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
         return Stack(
           children: [
             mainView,
+            if (_callService.phase == CallPhase.idle &&
+                _callService.callStatusNote != null)
+              Positioned(
+                top: 12,
+                left: 16,
+                right: 16,
+                child: SafeArea(
+                  bottom: false,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 480),
+                      child: HigHoverSurface(
+                        onTap: _callService.clearStatusNote,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        baseColor: CupertinoColors
+                            .secondarySystemGroupedBackground
+                            .resolveFrom(context),
+                        hoverColor: Color.alphaBlend(
+                          CupertinoColors.systemRed.withValues(alpha: 0.14),
+                          CupertinoColors.secondarySystemGroupedBackground
+                              .resolveFrom(context),
+                        ),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: CupertinoColors.systemRed
+                              .withValues(alpha: 0.55),
+                          width: 1,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              CupertinoIcons.phone_down_fill,
+                              color: CupertinoColors.systemRed,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _callService.callStatusNote!,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            HigPointer(
+                              child: GestureDetector(
+                                onTap: _callService.clearStatusNote,
+                                child: Icon(
+                                  CupertinoIcons.xmark_circle_fill,
+                                  size: 18,
+                                  color: CupertinoColors.secondaryLabel
+                                      .resolveFrom(context),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (isMod && _modTicketBannerText != null)
+              Positioned(
+                top: 12,
+                left: 16,
+                right: 16,
+                child: SafeArea(
+                  bottom: false,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 480),
+                      child: HigHoverSurface(
+                        onTap: () {
+                          _modBannerHideTimer?.cancel();
+                          setState(() => _modTicketBannerText = null);
+                          if (isDesktop) {
+                            setState(() => _desktopNavIndex = 3);
+                          } else {
+                            Navigator.of(context, rootNavigator: true).push(
+                              CupertinoPageRoute(
+                                builder: (_) => ModTicketsScreen(
+                                  authService: widget.authService,
+                                  onTicketsChanged: _checkOpenModTickets,
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        baseColor: CupertinoColors.secondarySystemGroupedBackground
+                            .resolveFrom(context),
+                        hoverColor: Color.alphaBlend(
+                          CupertinoColors.systemPurple.withValues(alpha: 0.16),
+                          CupertinoColors.secondarySystemGroupedBackground
+                              .resolveFrom(context),
+                        ),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: CupertinoColors.systemPurple
+                              .withValues(alpha: 0.55),
+                          width: 1,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              CupertinoIcons.bell_fill,
+                              color: CupertinoColors.systemPurple,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _modTicketBannerText!,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            HigPointer(
+                              child: GestureDetector(
+                                onTap: () {
+                                  _modBannerHideTimer?.cancel();
+                                  setState(() => _modTicketBannerText = null);
+                                },
+                                child: Icon(
+                                  CupertinoIcons.xmark_circle_fill,
+                                  size: 18,
+                                  color: CupertinoColors.secondaryLabel
+                                      .resolveFrom(context),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (_callService.phase != CallPhase.idle)
               Positioned.fill(
                 child: CallScreen(
@@ -212,6 +443,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
         content = ModTicketsScreen(
           authService: widget.authService,
           embedded: true,
+          onTicketsChanged: _checkOpenModTickets,
         );
       default:
         content = SettingsScreen(
@@ -273,6 +505,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                     icon: CupertinoIcons.shield_fill,
                     label: 'MOD',
                     selected: navIndex == 3,
+                    badgeCount: _openModTicketCount,
                     accentColor: CupertinoColors.systemPurple,
                     onTap: () => setState(() => _desktopNavIndex = 3),
                   ),
@@ -307,66 +540,77 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     int badgeCount = 0,
     Color accentColor = CupertinoColors.systemBlue,
   }) {
-    final color = selected
-        ? accentColor
-        : CupertinoColors.secondaryLabel.resolveFrom(context);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    final secondaryColor = CupertinoColors.secondaryLabel.resolveFrom(context);
+    return HigHoverBuilder(
       onTap: onTap,
-      child: Container(
-        width: 66,
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? accentColor.withValues(alpha: 0.14) : null,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(icon, size: 22, color: color),
-                if (badgeCount > 0)
-                  Positioned(
-                    right: -9,
-                    top: -4,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: CupertinoColors.systemRed,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        badgeCount > 99 ? '99+' : '$badgeCount',
-                        style: const TextStyle(
-                          color: CupertinoColors.white,
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
+      builder: (context, hovered, pressed) {
+        final active = selected || hovered || pressed;
+        final color = active ? accentColor : secondaryColor;
+        final Color? bgColor;
+        if (selected || pressed) {
+          bgColor = accentColor.withValues(alpha: 0.18);
+        } else if (hovered) {
+          bgColor = accentColor.withValues(alpha: 0.12);
+        } else {
+          bgColor = null;
+        }
+
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          width: 66,
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(icon, size: 22, color: color),
+                  if (badgeCount > 0)
+                    Positioned(
+                      right: -9,
+                      top: -4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.systemRed,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          badgeCount > 99 ? '99+' : '$badgeCount',
+                          style: const TextStyle(
+                            color: CupertinoColors.white,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: color,
+                ],
               ),
-            ),
-          ],
-        ),
-      ),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

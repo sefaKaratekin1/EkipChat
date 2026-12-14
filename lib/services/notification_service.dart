@@ -142,4 +142,47 @@ class NotificationService {
       payload: 'call:$callId',
     );
   }
+
+  static Future<void> showModTicketNotification({
+    required String ticketCode,
+    required String subject,
+    required String categoryPrefix,
+  }) async {
+    if (!enabled) return;
+    const title = 'İlgilenmeniz gereken bir ticket var';
+    final body = '$categoryPrefix $ticketCode · $subject';
+    if (kIsWeb) {
+      await showWebNotification(
+        title: title,
+        body: body,
+        tag: 'mod-ticket:$ticketCode',
+      );
+      return;
+    }
+    if (!_initialized) return;
+
+    const androidDetails = AndroidNotificationDetails(
+      'ekipchat_mod_tickets',
+      'Moderatör Ticket Bildirimleri',
+      channelDescription: 'Yeni gelen destek ticket bildirimleri',
+      importance: Importance.high,
+      priority: Priority.high,
+    );
+    const darwinDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+
+    await _plugin.show(
+      ticketCode.hashCode & 0x7FFFFFFF,
+      title,
+      body,
+      const NotificationDetails(
+        android: androidDetails,
+        iOS: darwinDetails,
+      ),
+      payload: 'mod-ticket:$ticketCode',
+    );
+  }
 }

@@ -8,6 +8,7 @@ import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../theme/hig_theme.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
 import 'chat_room_screen.dart';
 
@@ -128,15 +129,18 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
         middle: Text(s.newGroup),
-        trailing: CupertinoButton(
-          padding: EdgeInsets.zero,
-          onPressed: _creating ? null : _createGroup,
-          child: _creating
-              ? const CupertinoActivityIndicator()
-              : Text(
-                  s.create,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
+        trailing: HigPointer(
+          enabled: !_creating,
+          child: CupertinoButton(
+            padding: EdgeInsets.zero,
+            onPressed: _creating ? null : _createGroup,
+            child: _creating
+                ? const CupertinoActivityIndicator()
+                : Text(
+                    s.create,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+          ),
         ),
       ),
       child: SafeArea(
@@ -167,32 +171,34 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                   itemBuilder: (context, idx) {
                     final hex = HigTheme.avatarPaletteHex[idx];
                     final selected = hex == _selectedColor;
-                    return GestureDetector(
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _selectedColor = hex);
-                      },
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: HigTheme.parseHexColor(hex),
-                          shape: BoxShape.circle,
-                          border: selected
-                              ? Border.all(
-                                  color: CupertinoColors.label
-                                      .resolveFrom(context),
-                                  width: 2.5,
+                    return HigPointer(
+                      child: GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _selectedColor = hex);
+                        },
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: HigTheme.parseHexColor(hex),
+                            shape: BoxShape.circle,
+                            border: selected
+                                ? Border.all(
+                                    color: CupertinoColors.label
+                                        .resolveFrom(context),
+                                    width: 2.5,
+                                  )
+                                : null,
+                          ),
+                          child: selected
+                              ? const Icon(
+                                  CupertinoIcons.check_mark,
+                                  color: CupertinoColors.white,
+                                  size: 18,
                                 )
                               : null,
                         ),
-                        child: selected
-                            ? const Icon(
-                                CupertinoIcons.check_mark,
-                                color: CupertinoColors.white,
-                                size: 18,
-                              )
-                            : null,
                       ),
                     );
                   },
@@ -226,7 +232,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
             else
               ..._allUsers.map((u) {
                 final isSelected = _selectedUsers.containsKey(u.id);
-                return CupertinoListTile(
+                return HigListTile(
                   leading: HigAvatar(
                     initials: u.initials,
                     colorHex: u.avatarColor,

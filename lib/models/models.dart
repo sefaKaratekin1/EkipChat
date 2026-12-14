@@ -686,6 +686,25 @@ class SupportTicket {
     }
   }
 
+  /// Display name / username of the latest moderator who replied to this ticket.
+  String? get lastResponderModName {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final m = messages[i];
+      if (m.isModReply) {
+        final name = m.senderName.trim();
+        if (name.isNotEmpty) return name;
+      }
+    }
+    return null;
+  }
+
+  /// User-facing status line indicating which moderator answered the ticket.
+  String? get modAnsweredBannerText {
+    final modName = lastResponderModName;
+    if (modName == null) return null;
+    return 'Ticketiniz $modName tarafından yanıtlandı';
+  }
+
   factory SupportTicket.fromMap(Map<String, dynamic> map) {
     final rawMsgs = map['messages'];
     final msgs = rawMsgs is List

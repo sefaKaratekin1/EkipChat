@@ -8,6 +8,7 @@ import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/hig_hover.dart';
 
 class CallsHistoryScreen extends StatefulWidget {
   final AuthService authService;
@@ -196,21 +197,28 @@ class _CallsHistoryScreenState extends State<CallsHistoryScreen> {
                             ],
                           ),
                         ),
-                        CupertinoButton(
-                          padding: const EdgeInsets.all(8),
-                          minimumSize: const Size(44, 44),
-                          onPressed: () {
-                            HapticFeedback.lightImpact();
-                            widget.callService.startCall(
-                              conversationId: log.conversationId,
-                              isVideo: log.isVideo,
-                            );
-                          },
-                          child: Icon(
-                            log.isVideo
-                                ? CupertinoIcons.video_camera
-                                : CupertinoIcons.phone,
-                            size: 24,
+                        HigPointer(
+                          enabled:
+                              !(log.isVideo && !widget.callService.hasCamera),
+                          child: CupertinoButton(
+                            padding: const EdgeInsets.all(8),
+                            minimumSize: const Size(44, 44),
+                            onPressed:
+                                (log.isVideo && !widget.callService.hasCamera)
+                                    ? null
+                                    : () {
+                                        HapticFeedback.lightImpact();
+                                        widget.callService.startCall(
+                                          conversationId: log.conversationId,
+                                          isVideo: log.isVideo,
+                                        );
+                                      },
+                            child: Icon(
+                              log.isVideo
+                                  ? CupertinoIcons.video_camera
+                                  : CupertinoIcons.phone,
+                              size: 24,
+                            ),
                           ),
                         ),
                       ],

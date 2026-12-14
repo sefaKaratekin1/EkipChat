@@ -6,6 +6,7 @@ import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
 import 'chat_room_screen.dart';
 import 'create_group_screen.dart';
@@ -113,7 +114,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
             CupertinoListSection.insetGrouped(
               margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               children: [
-                CupertinoListTile(
+                HigListTile(
                   leading: Container(
                     width: 36,
                     height: 36,
@@ -166,7 +167,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
                           itemCount: _results.length,
                           itemBuilder: (context, i) {
                             final u = _results[i];
-                            return CupertinoListTile(
+                            return HigListTile(
                               leading: HigAvatar(
                                 initials: u.initials,
                                 colorHex: u.avatarColor,

@@ -268,6 +268,14 @@
         var msg = reason && (reason.message || String(reason));
         showBootError(msg || 'Başlatma sırasında beklenmeyen hata');
       });
+      document.addEventListener('contextmenu', function (event) {
+        var t = event.target;
+        var tag = t && t.tagName ? t.tagName.toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || (t && t.isContentEditable)) {
+          return;
+        }
+        event.preventDefault();
+      });
     })();
   </script>
   <script src="flutter_bootstrap.js" async></script>
