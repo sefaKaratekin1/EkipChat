@@ -63,7 +63,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
   ];
 
   final TextEditingController _inputController = TextEditingController();
-  final FocusNode _inputFocusNode = FocusNode();
+  late final FocusNode _inputFocusNode =
+      FocusNode(onKeyEvent: _handleComposerKeyEvent);
   final ScrollController _scrollController = ScrollController();
   final ImagePicker _imagePicker = ImagePicker();
   final AudioRecorder _audioRecorder = AudioRecorder();
@@ -215,6 +216,29 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     }
   }
 
+  KeyEventResult _handleComposerKeyEvent(FocusNode node, KeyEvent event) {
+    if (!kIsWeb) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    if (_inputController.value.composing.isValid ||
+        HardwareKeyboard.instance.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) {
+      if (!_sending && _inputController.text.trim().isNotEmpty) {
+        unawaited(_sendText());
+      }
+      return KeyEventResult.handled;
+    }
+    if (event is KeyRepeatEvent) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   Future<void> _sendText() async {
     final text = _inputController.text.trim();
     if (text.isEmpty || _sending) return;
@@ -258,7 +282,10 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
         _showError(e.toString());
       }
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted) {
+        setState(() => _sending = false);
+        if (kIsWeb) _inputFocusNode.requestFocus();
+      }
     }
   }
 
@@ -1607,14 +1634,19 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                         vertical: 8,
                       ),
                       decoration: BoxDecoration(
-                        color: CupertinoColors.label
-                            .resolveFrom(context)
-                            .withValues(alpha: 0.92),
-                        borderRadius: BorderRadius.circular(14),
+                        color: const CupertinoDynamicColor.withBrightness(
+                          color: Color(0xFFF2F2F7),
+                          darkColor: Color(0xFF2C2C2E),
+                        ).resolveFrom(context),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: CupertinoColors.separator.resolveFrom(context),
+                          width: 0.6,
+                        ),
                         boxShadow: const [
                           BoxShadow(
-                            color: Color(0x28000000),
-                            blurRadius: 12,
+                            color: Color(0x1A000000),
+                            blurRadius: 14,
                             offset: Offset(0, 4),
                           ),
                         ],
@@ -1628,27 +1660,33 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w500,
-                                color: CupertinoColors.systemBackground
+                                color: CupertinoColors.systemBlue
                                     .resolveFrom(context),
                               ),
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          HigPointer(
-                            child: CupertinoButton(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              minimumSize: const Size(0, 28),
-                              onPressed: _undoDeleteForMe,
-                              child: Text(
-                                s.undo,
-                                style: const TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: CupertinoColors.systemBlue,
-                                ),
+                          const SizedBox(width: 10),
+                          Container(
+                            width: 0.6,
+                            height: 16,
+                            color:
+                                CupertinoColors.separator.resolveFrom(context),
+                          ),
+                          const SizedBox(width: 6),
+                          HigHoverSurface(
+                            onTap: _undoDeleteForMe,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            child: Text(
+                              s.undo,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: CupertinoColors.systemBlue
+                                    .resolveFrom(context),
                               ),
                             ),
                           ),
