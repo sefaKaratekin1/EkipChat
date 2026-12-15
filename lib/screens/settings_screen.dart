@@ -517,6 +517,93 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  void _confirmDeleteAccount() {
+    final s = AppStrings.of(context);
+    final passCtrl = TextEditingController();
+    var busy = false;
+    String? errMsg;
+
+    showCupertinoDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => CupertinoAlertDialog(
+          title: Text(s.deleteAccount),
+          content: Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Column(
+              children: [
+                const Text(
+                  'Bu işlem geri alınamaz! Hesabınız, profiliniz ve bu hesaba bağlı tüm veriler kalıcı olarak silinecektir.',
+                  style: TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                CupertinoTextField(
+                  controller: passCtrl,
+                  placeholder: s.currentPassword,
+                  obscureText: true,
+                  enabled: !busy,
+                ),
+                if (errMsg != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errMsg!,
+                    style: const TextStyle(
+                      color: CupertinoColors.systemRed,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: busy ? null : () => Navigator.of(ctx).pop(),
+              child: Text(s.cancel),
+            ),
+            CupertinoDialogAction(
+              isDestructiveAction: true,
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        busy = true;
+                        errMsg = null;
+                      });
+                      try {
+                        await widget.authService.deleteMyAccount(
+                          currentPassword: passCtrl.text,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.of(ctx).pop();
+                        if (mounted) widget.onSignedOut();
+                      } on AuthExceptionFriendly catch (e) {
+                        if (ctx.mounted) {
+                          setDialogState(() {
+                            busy = false;
+                            errMsg = e.message;
+                          });
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setDialogState(() {
+                            busy = false;
+                            errMsg = e.toString();
+                          });
+                        }
+                      }
+                    },
+              child: busy
+                  ? const CupertinoActivityIndicator()
+                  : const Text('Kalıcı Olarak Sil'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
@@ -811,6 +898,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                       onTap: _confirmSignOut,
+                    ),
+                    HigListTile(
+                      leading: const Icon(
+                        CupertinoIcons.trash_fill,
+                        color: CupertinoColors.systemRed,
+                      ),
+                      title: Text(
+                        s.deleteAccount,
+                        style: const TextStyle(
+                          color: CupertinoColors.systemRed,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'Hesabınızı ve tüm verilerinizi kalıcı olarak siler',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      onTap: _confirmDeleteAccount,
                     ),
                   ],
                 ),

@@ -528,6 +528,65 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
     }
   }
 
+  Future<void> _issuePasswordResetCode() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await SupportService.modIssuePasswordResetCode(
+        ticketId: _ticket.id,
+        targetUsername: _inviteUserCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      setState(() => _ticket = res.ticket);
+      widget.onUpdated();
+
+      await Clipboard.setData(ClipboardData(text: res.resetCode));
+      if (!mounted) return;
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (ctx) => CupertinoAlertDialog(
+          title: const Text('Şifre Sıfırlama Kodu Üretildi'),
+          content: Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+              children: [
+                Text(
+                  res.resetCode,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: CupertinoColors.systemOrange,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text('Hedef Hesap: @${res.targetUsername}'),
+                const SizedBox(height: 8),
+                const Text(
+                  'Bu kod yalnızca @hedef hesaba bağlıdır, tek kullanımlıktır ve ticket yanıtı olarak kullanıcıya iletildi.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Tamam'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return CupertinoPageScaffold(
@@ -683,6 +742,58 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                                     onPressed: _busy ? null : _issueWebInvite,
                                     child: const Text(
                                       'Tek Kullanımlık Davet Kodu Üret',
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if ((_ticket.category == TicketCategory.passwordReset ||
+                              _ticket.category ==
+                                  TicketCategory.accountAccess) &&
+                          _ticket.status != 'closed') ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: CupertinoColors.systemOrange
+                                .withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Tek Kullanımlık Şifre Sıfırlama Kodu',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: CupertinoColors.systemOrange,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              CupertinoTextField(
+                                controller: _inviteUserCtrl,
+                                placeholder: 'Hedef @kullanici_adi (zorunlu)',
+                                autocorrect: false,
+                              ),
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                width: double.infinity,
+                                child: HigPointer(
+                                  enabled: !_busy,
+                                  child: CupertinoButton(
+                                    color: CupertinoColors.systemOrange,
+                                    onPressed: _busy
+                                        ? null
+                                        : _issuePasswordResetCode,
+                                    child: const Text(
+                                      'Hesaba Özel Şifre Sıfırlama Kodu Üret',
+                                      style: TextStyle(
+                                        color: CupertinoColors.white,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                   ),
                                 ),

@@ -195,6 +195,29 @@ class SupportService {
     );
   }
 
+  static Future<IssuedPasswordResetResult> modIssuePasswordResetCode({
+    required String ticketId,
+    String? targetUsername,
+  }) async {
+    final cleanUser = targetUsername?.trim().toLowerCase();
+    final res = await _client.rpc<dynamic>(
+      'mod_issue_password_reset_code',
+      params: {
+        'p_ticket_id': ticketId,
+        'p_target_username':
+            (cleanUser != null && cleanUser.isNotEmpty) ? cleanUser : null,
+      },
+    );
+    final map = Map<String, dynamic>.from(res as Map);
+    return IssuedPasswordResetResult(
+      resetCode: map['reset_code'] as String? ?? '',
+      targetUsername: map['target_username'] as String? ?? '',
+      ticket: SupportTicket.fromMap(
+        Map<String, dynamic>.from(map['ticket'] as Map),
+      ),
+    );
+  }
+
   static Future<List<SavedGuestTicket>> loadSavedGuestTickets() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_prefSavedGuestTickets);

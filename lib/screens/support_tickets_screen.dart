@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/support_service.dart';
@@ -12,12 +13,16 @@ class SupportTicketsScreen extends StatefulWidget {
   final AuthService authService;
   final TicketCategory initialCategory;
   final bool embedded;
+  final bool showPasswordResetCodeShortcut;
+  final VoidCallback? onPasswordResetSuccess;
 
   const SupportTicketsScreen({
     super.key,
     required this.authService,
     this.initialCategory = TicketCategory.connection,
     this.embedded = false,
+    this.showPasswordResetCodeShortcut = false,
+    this.onPasswordResetSuccess,
   });
 
   @override
@@ -52,6 +57,9 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
     if (_category == TicketCategory.webAccount &&
         _subjectCtrl.text.isEmpty) {
       _subjectCtrl.text = 'Web hesap oluşturma talebi';
+    } else if (_category == TicketCategory.passwordReset &&
+        _subjectCtrl.text.isEmpty) {
+      _subjectCtrl.text = 'Şifre sıfırlama talebi';
     }
     _loadTickets();
   }
@@ -113,9 +121,10 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
     final contact = _isLoggedIn
         ? widget.authService.currentProfile!.displayName
         : _contactCtrl.text.trim();
-    final reqUser = _category == TicketCategory.webAccount
-        ? _requestedUsernameCtrl.text.trim().toLowerCase()
-        : null;
+    final needsUsername = _category == TicketCategory.webAccount ||
+        _category == TicketCategory.passwordReset;
+    final reqUser =
+        needsUsername ? _requestedUsernameCtrl.text.trim().toLowerCase() : null;
 
     if (!_isLoggedIn && contact.length < 2) {
       setState(() => _formError = 'Adınızı veya iletişim bilginizi girin.');
@@ -129,10 +138,10 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
       setState(() => _formError = 'Açıklama en az 5 karakter olmalıdır.');
       return;
     }
-    if (_category == TicketCategory.webAccount &&
+    if (needsUsername &&
         (reqUser == null || !AuthService.usernameRegex.hasMatch(reqUser))) {
       setState(() => _formError =
-          'İstenen kullanıcı adı 3-24 karakter (küçük harf, rakam, _, .) olmalıdır.');
+          'Kullanıcı adı 3-24 karakter (küçük harf, rakam, _, .) olmalıdır.');
       return;
     }
 
@@ -364,9 +373,15 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
                 HapticFeedback.selectionClick();
                 setState(() {
                   _category = cat;
+                  final currSubj = _subjectCtrl.text.trim();
                   if (cat == TicketCategory.webAccount &&
-                      _subjectCtrl.text.trim().isEmpty) {
+                      (currSubj.isEmpty ||
+                          currSubj == 'Şifre sıfırlama talebi')) {
                     _subjectCtrl.text = 'Web hesap oluşturma talebi';
+                  } else if (cat == TicketCategory.passwordReset &&
+                      (currSubj.isEmpty ||
+                          currSubj == 'Web hesap oluşturma talebi')) {
+                    _subjectCtrl.text = 'Şifre sıfırlama talebi';
                   }
                 });
               },
@@ -398,9 +413,14 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
         CupertinoListSection.insetGrouped(
           margin: EdgeInsets.zero,
           footer: Text(
-            _category == TicketCategory.webAccount
-                ? 'Moderatörler (osman, afsin, sefa) talebinizi onayladığında bilet üzerinden tek kullanımlık Web davet kodu paylaşacaktır.'
-                : 'Tüm alanlar parametreli RPC ile korunur; sorununuzu detaylıca anlatabilirsiniz.',
+            switch (_category) {
+              TicketCategory.webAccount =>
+                'Moderatörler (osman, afsin, sefa) talebinizi onayladığında bilet üzerinden tek kullanımlık Web davet kodu paylaşacaktır.',
+              TicketCategory.passwordReset =>
+                'Moderatörler (osman, afsin, sefa) hesabınız için yalnızca o hesapta ve 1 kez kullanılabilen geçici şifre sıfırlama kodu verecektir.',
+              _ =>
+                'Tüm alanlar parametreli RPC ile korunur; sorununuzu detaylıca anlatabilirsiniz.',
+            },
           ),
           children: [
             if (!_isLoggedIn)
@@ -410,11 +430,14 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
                 placeholder: 'Örn. Ahmet Yılmaz',
                 textAlign: TextAlign.end,
               ),
-            if (_category == TicketCategory.webAccount)
+            if (_category == TicketCategory.webAccount ||
+                _category == TicketCategory.passwordReset)
               CupertinoTextFormFieldRow(
                 controller: _requestedUsernameCtrl,
                 prefix: const Text('Kullanıcı Adı'),
-                placeholder: 'İstediğiniz @kullanici_adi',
+                placeholder: _category == TicketCategory.passwordReset
+                    ? 'Sıfırlanacak @kullanici_adi'
+                    : 'İstediğiniz @kullanici_adi',
                 autocorrect: false,
                 textAlign: TextAlign.end,
               ),
@@ -455,7 +478,189 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
                 : Text('Ticket Gönder ${_category.prefixBadge}'),
           ),
         ),
+        if (!_isLoggedIn &&
+            (widget.showPasswordResetCodeShortcut ||
+                _category == TicketCategory.passwordReset)) ...[
+          const SizedBox(height: 12),
+          HigPointer(
+            child: CupertinoButton(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              onPressed: _openPasswordResetCodeSheet,
+              child: const Text(
+                'Moderatör tarafından verilen bir koda mı sahipsiniz?',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ],
       ],
+    );
+  }
+
+  void _openPasswordResetCodeSheet() {
+    final s = AppStrings.of(context);
+    final userCtrl =
+        TextEditingController(text: _requestedUsernameCtrl.text.trim());
+    final codeCtrl = TextEditingController();
+    final newPassCtrl = TextEditingController();
+    final confirmPassCtrl = TextEditingController();
+    var obscure = true;
+    var busy = false;
+    String? modalError;
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => CupertinoPageScaffold(
+          navigationBar: CupertinoNavigationBar(
+            middle: const Text('Kod ile Şifre Sıfırla'),
+            leading: CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: busy ? null : () => Navigator.of(ctx).pop(),
+              child: Text(s.cancel),
+            ),
+          ),
+          child: SafeArea(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: ListView(
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    CupertinoListSection.insetGrouped(
+                      margin: EdgeInsets.zero,
+                      footer: const Text(
+                        'Moderatör tarafından verilen kod yalnızca hedef kullanıcı adına bağlıdır ve tek kullanımlıktır. Şifre sıfırlandığında yeni E2EE anahtar kasanız oluşturulur.',
+                      ),
+                      children: [
+                        CupertinoTextFormFieldRow(
+                          controller: userCtrl,
+                          prefix: const Text('Kullanıcı Adı'),
+                          placeholder: '@kullanici_adi',
+                          autocorrect: false,
+                          textAlign: TextAlign.end,
+                          enabled: !busy,
+                        ),
+                        CupertinoTextFormFieldRow(
+                          controller: codeCtrl,
+                          prefix: const Text('Mod Kodu'),
+                          placeholder: 'RST-XXXXXXXX',
+                          autocorrect: false,
+                          textAlign: TextAlign.end,
+                          enabled: !busy,
+                        ),
+                        CupertinoFormRow(
+                          prefix: const Text('Yeni Şifre'),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: CupertinoTextField.borderless(
+                                  controller: newPassCtrl,
+                                  placeholder: 'En az 6 karakter',
+                                  obscureText: obscure,
+                                  textAlign: TextAlign.end,
+                                  enabled: !busy,
+                                ),
+                              ),
+                              CupertinoButton(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 6),
+                                minimumSize: const Size(28, 28),
+                                onPressed: () =>
+                                    setModalState(() => obscure = !obscure),
+                                child: Icon(
+                                  obscure
+                                      ? CupertinoIcons.eye
+                                      : CupertinoIcons.eye_slash,
+                                  size: 18,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        CupertinoTextFormFieldRow(
+                          controller: confirmPassCtrl,
+                          prefix: const Text('Yeni Şifre (Tekrar)'),
+                          placeholder: 'Şifreyi tekrarlayın',
+                          obscureText: obscure,
+                          textAlign: TextAlign.end,
+                          enabled: !busy,
+                        ),
+                      ],
+                    ),
+                    if (modalError != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        modalError!,
+                        style: const TextStyle(
+                          color: CupertinoColors.systemRed,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    HigPointer(
+                      enabled: !busy,
+                      child: CupertinoButton.filled(
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                if (newPassCtrl.text != confirmPassCtrl.text) {
+                                  setModalState(() => modalError =
+                                      'Yeni şifreler birbiriyle eşleşmiyor.');
+                                  return;
+                                }
+                                setModalState(() {
+                                  busy = true;
+                                  modalError = null;
+                                });
+                                try {
+                                  await widget.authService
+                                      .resetPasswordWithModCode(
+                                    username: userCtrl.text,
+                                    resetCode: codeCtrl.text,
+                                    newPassword: newPassCtrl.text,
+                                    creatingKeysLabel: s.creatingKeys,
+                                    unlockingLabel: s.unlockingVault,
+                                  );
+                                  if (!ctx.mounted) return;
+                                  Navigator.of(ctx).pop();
+                                  if (!mounted) return;
+                                  Navigator.of(context).maybePop();
+                                  widget.onPasswordResetSuccess?.call();
+                                } on AuthExceptionFriendly catch (e) {
+                                  if (ctx.mounted) {
+                                    setModalState(() => modalError = e.message);
+                                  }
+                                } catch (e) {
+                                  if (ctx.mounted) {
+                                    setModalState(
+                                        () => modalError = e.toString());
+                                  }
+                                } finally {
+                                  if (ctx.mounted) {
+                                    setModalState(() => busy = false);
+                                  }
+                                }
+                              },
+                        child: busy
+                            ? const CupertinoActivityIndicator(
+                                color: CupertinoColors.white,
+                              )
+                            : const Text('Şifreyi Güncelle ve Giriş Yap'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -797,6 +1002,11 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
     return match?.group(1);
   }
 
+  String? _extractResetCode(String text) {
+    final match = RegExp(r'\b(RST-[A-Z0-9]{8})\b').firstMatch(text);
+    return match?.group(1);
+  }
+
   @override
   Widget build(BuildContext context) {
     final isClosed = _ticket.status == 'closed';
@@ -905,6 +1115,7 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                       else
                         ..._ticket.messages.map((m) {
                           final invite = _extractInviteCode(m.body);
+                          final resetCode = _extractResetCode(m.body);
                           return Container(
                             margin: const EdgeInsets.only(bottom: 10),
                             padding: const EdgeInsets.all(12),
@@ -963,6 +1174,30 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                                       },
                                       child: Text(
                                         'Davet Kodunu Kopyala: $invite',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          color: CupertinoColors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                if (resetCode != null) ...[
+                                  const SizedBox(height: 8),
+                                  HigPointer(
+                                    child: CupertinoButton(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 6,
+                                      ),
+                                      minimumSize: const Size(0, 30),
+                                      color: CupertinoColors.systemOrange,
+                                      onPressed: () {
+                                        Clipboard.setData(
+                                            ClipboardData(text: resetCode));
+                                      },
+                                      child: Text(
+                                        'Sıfırlama Kodunu Kopyala: $resetCode',
                                         style: const TextStyle(
                                           fontSize: 12.5,
                                           color: CupertinoColors.white,

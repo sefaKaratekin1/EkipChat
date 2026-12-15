@@ -16,6 +16,7 @@ import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../services/web_bridge.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/hig_context_menu.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
 import '../widgets/message_bubble.dart';
@@ -82,6 +83,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
 
   ChatMessage? _replyingTo;
   ChatMessage? _editingMessage;
+  ChatMessage? _recentlyHiddenMessage;
+  Timer? _undoHideTimer;
 
   @override
   void initState() {
@@ -127,6 +130,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     _recordingTimer?.cancel();
     _restrictionTickTimer?.cancel();
     _receiptSyncTimer?.cancel();
+    _undoHideTimer?.cancel();
     _audioRecorder.dispose();
     widget.chatService.setActiveConversation(null);
     widget.chatService.removeListener(_onChatUpdated);
@@ -843,13 +847,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                         ),
                       CupertinoActionSheetAction(
                         isDestructiveAction: true,
-                        onPressed: () async {
+                        onPressed: () {
                           Navigator.of(ctx).pop();
-                          try {
-                            await widget.chatService.deleteMessageForMe(msg);
-                          } catch (e) {
-                            if (mounted) _showError(e.toString());
-                          }
+                          unawaited(_deleteMessageForMeWithUndo(msg));
                         },
                         child: Text(s.deleteForMe),
                       ),
@@ -866,6 +866,187 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
           ),
         ),
       ),
+    );
+  }
+
+  Future<void> _deleteMessageForMeWithUndo(ChatMessage msg) async {
+    try {
+      await widget.chatService.deleteMessageForMe(msg);
+      if (!mounted) return;
+      _undoHideTimer?.cancel();
+      setState(() => _recentlyHiddenMessage = msg);
+      _undoHideTimer = Timer(const Duration(seconds: 3), () {
+        if (mounted) setState(() => _recentlyHiddenMessage = null);
+      });
+    } catch (e) {
+      if (mounted) _showError(e.toString());
+    }
+  }
+
+  Future<void> _undoDeleteForMe() async {
+    final msg = _recentlyHiddenMessage;
+    if (msg == null) return;
+    _undoHideTimer?.cancel();
+    setState(() => _recentlyHiddenMessage = null);
+    try {
+      await widget.chatService.restoreMessageForMe(msg);
+    } catch (e) {
+      if (mounted) _showError(e.toString());
+    }
+  }
+
+  void _showDesktopMessageMenu(ChatMessage msg, Offset globalPosition) {
+    if (msg.messageType == 'system' || msg.messageType == 'call') {
+      return;
+    }
+    final s = AppStrings.of(context);
+    final conv = _conv;
+    final myId = widget.authService.currentProfile?.id ?? '';
+    final peer = conv != null && !conv.isGroup ? conv.peerProfile(myId) : null;
+    final isDmBlocked = peer != null && widget.chatService.isDmBlocked(peer.id);
+    final isOwn = msg.senderId == myId;
+    final amIAdmin = conv?.isGroup == true &&
+        conv!.members.any((m) => m.userId == myId && m.role == 'admin');
+    final myReaction = widget.chatService.myReactionFor(msg.id);
+    final myMod = widget.chatService.moderationFor(widget.conversationId);
+    final canReact =
+        !msg.isDeleted && !(myMod?.isRestricted ?? false) && !isDmBlocked;
+
+    final actions = <HigContextMenuAction>[
+      if (!msg.isDeleted && !(myMod?.isRestricted ?? false) && !isDmBlocked)
+        HigContextMenuAction(
+          label: s.reply,
+          icon: CupertinoIcons.reply,
+          onPressed: () => _activateReply(msg),
+        ),
+      if (!msg.isDeleted && (msg.payload?.text ?? '').isNotEmpty)
+        HigContextMenuAction(
+          label: s.copy,
+          icon: CupertinoIcons.doc_on_doc,
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: msg.payload!.text));
+          },
+        ),
+      if (!msg.isDeleted && isOwn && msg.messageType == 'text' && !isDmBlocked)
+        HigContextMenuAction(
+          label: s.edit,
+          icon: CupertinoIcons.pencil,
+          onPressed: () {
+            setState(() {
+              _replyingTo = null;
+              _editingMessage = msg;
+              _inputController.text = msg.payload?.text ?? '';
+            });
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _inputFocusNode.requestFocus();
+            });
+          },
+        ),
+      if (!msg.isDeleted && isOwn && !isDmBlocked)
+        HigContextMenuAction(
+          label: s.deleteForEveryone,
+          icon: CupertinoIcons.trash,
+          isDestructive: true,
+          onPressed: () async {
+            try {
+              await widget.chatService.deleteMessage(msg);
+            } catch (e) {
+              if (mounted) _showError(e.toString());
+            }
+          },
+        ),
+      if (!msg.isDeleted && !isOwn && amIAdmin)
+        HigContextMenuAction(
+          label: '${s.deleteForEveryone} (${s.adminBadge})',
+          icon: CupertinoIcons.trash_fill,
+          isDestructive: true,
+          onPressed: () async {
+            try {
+              await widget.chatService.adminDeleteMessage(msg);
+            } catch (e) {
+              if (mounted) _showError(e.toString());
+            }
+          },
+        ),
+      HigContextMenuAction(
+        label: s.deleteForMe,
+        icon: CupertinoIcons.eye_slash,
+        isDestructive: true,
+        onPressed: () => unawaited(_deleteMessageForMeWithUndo(msg)),
+      ),
+    ];
+
+    showHigCursorMenu(
+      context: context,
+      position: globalPosition,
+      actions: actions,
+      headerBuilder: !canReact
+          ? null
+          : (menuCtx) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                decoration: BoxDecoration(
+                  color: CupertinoColors.secondarySystemGroupedBackground
+                      .resolveFrom(menuCtx)
+                      .withValues(alpha: 0.97),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(
+                    color: CupertinoColors.separator.resolveFrom(menuCtx),
+                    width: 0.5,
+                  ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x28000000),
+                      blurRadius: 16,
+                      offset: Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    ..._quickReactionEmojis.take(5).map((emoji) {
+                      final selected = myReaction == emoji;
+                      return HigHoverSurface(
+                        onTap: () {
+                          Navigator.of(menuCtx).pop();
+                          unawaited(_toggleReaction(msg, emoji));
+                        },
+                        width: 34,
+                        height: 34,
+                        shape: BoxShape.circle,
+                        selected: selected,
+                        selectedColor:
+                            CupertinoColors.systemBlue.withValues(alpha: 0.2),
+                        alignment: Alignment.center,
+                        child: Text(
+                          emoji,
+                          style: const TextStyle(
+                            fontSize: 19,
+                            decoration: TextDecoration.none,
+                          ),
+                        ),
+                      );
+                    }),
+                    HigHoverSurface(
+                      onTap: () {
+                        Navigator.of(menuCtx).pop();
+                        _openExtendedEmojiPicker(msg);
+                      },
+                      width: 32,
+                      height: 32,
+                      shape: BoxShape.circle,
+                      baseColor:
+                          CupertinoColors.tertiarySystemFill.resolveFrom(menuCtx),
+                      child: Icon(
+                        CupertinoIcons.plus,
+                        size: 16,
+                        color:
+                            CupertinoColors.secondaryLabel.resolveFrom(menuCtx),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
     );
   }
 
@@ -1400,6 +1581,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                           myUserId: myId,
                           deliveryStatus: deliveryStatus,
                           onLongPress: () => _onMessageLongPress(msg),
+                          onSecondaryTapPosition: (pos) =>
+                              _showDesktopMessageMenu(msg, pos),
                           onSwipeReply: (isMuted || isBanned || isDmBlocked)
                               ? null
                               : () => _activateReply(msg),
@@ -1411,6 +1594,69 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
             if (!isBanned && !isDmBlocked && typingIds.isNotEmpty)
               TypingIndicatorBubble(
                 typingLabel: _typingLabel(conv, typingIds),
+              ),
+            if (_recentlyHiddenMessage != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: CupertinoColors.label
+                            .resolveFrom(context)
+                            .withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x28000000),
+                            blurRadius: 12,
+                            offset: Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              s.deletedForMeToast,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                                color: CupertinoColors.systemBackground
+                                    .resolveFrom(context),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          HigPointer(
+                            child: CupertinoButton(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              minimumSize: const Size(0, 28),
+                              onPressed: _undoDeleteForMe,
+                              child: Text(
+                                s.undo,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: CupertinoColors.systemBlue,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
             if (!isDmBlocked && (_replyingTo != null || _editingMessage != null))
               Container(

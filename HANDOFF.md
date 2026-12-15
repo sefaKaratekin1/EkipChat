@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.23+23` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.24+24` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -56,6 +56,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
      - `012_web_tickets_and_mods.sql`: `profiles.is_moderator` (`osman`, `afsin`, `sefa`), değişmezlik koruması, parametreli RPC tabanlı `support_tickets` / `support_ticket_messages` (`SET search_path = public, extensions`) ve tek kullanımlık `web_account_invites` sistemi.
      - `013_push_service_role_grants.sql`: `send-android-push` Edge Function için en az yetkili `service_role` tablo izinleri (`conversations`, `conversation_members`, `profiles`, `user_blocks`, `group_moderation_states`, `user_push_tokens`).
      - `014_nsfw_moderation_and_calls.sql`: Grup `nsfw_filter_enabled` kilidi & `set_group_nsfw_filter`, yönetici mesaj silme (`messages.deleted_by_admin` & `admin_delete_message`), kişiye özel `"Benden Sil"` (`message_hidden_for_users`) ve `leave_call` sonlandırma düzeltmesi.
+      - `015_group_settings_reset_and_account.sql`: `"Benden Sil"` `UPDATE` RLS/izni düzeltmesi (`hidden_update_own`), sohbet gizleme/temizleme (`conversation_members.hidden_at`, `cleared_before_at`, `delete_conversation_for_me`), grup avatarı & granüler grup ayarları (`allow_member_name_edit`, `allow_member_desc_edit`, `allow_member_avatar_edit`, `allow_member_add_users`, `update_group_settings`, `update_group_details`), `password_reset_codes` + `mod_issue_password_reset_code` RPC'si ve `reset-password-with-code` / `delete-my-account` Edge Function'ları için en az yetkili `service_role` izinleri.
 3. **iOS Kurulum Aracı (Ücretsiz Apple ID):**
    - Ücretli Apple Developer hesabı olmadığı için `EkipChat-unsigned.ipa` üretilir; kullanıcılar **AltStore / SideStore / Sideloadly / TrollStore** ile kurar.
    - Kısıt: Ücretsiz hesapla APNs / VoIP PushKit çalışmadığından uygulama tamamen kapatıldığında uzak push gelmez; uygulama açıkken/arka planda yerel bildirimler (`flutter_local_notifications`) çalışır.
@@ -93,7 +94,14 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.23+23`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.24+24`)
+
+- **`v1.0.24+24` Güncellemesi:**
+  - **"Benden Sil" `42501` Düzeltmesi ve 3 Saniyelik Geri Al:** `message_hidden_for_users` `UPDATE` izni/politikası eklendi (`015_group_settings_reset_and_account.sql`) ve mesajı kendinden sildikten sonra 3 saniye boyunca altta **"Bu mesaj sizden silindi"** + **"Geri Al"** çubuğu eklendi.
+  - **Sohbet Silme ve PC Sağ Tık İmleç Menüsü:** `ChatsListScreen` üzerinden sohbet silme/gizleme (`delete_conversation_for_me`) ve masaüstü Web'de doğrudan sağ tık imleç konumunda açılan mesaj/sohbet bağlam menüsü (`HigContextMenu`) eklendi.
+  - **Ticketlı "Şifremi Unuttum" (Hesaba Bağlı Tek Kullanımlık Kod):** Giriş ekranına "Şifremi Unuttum", ticket sistemine `[Şifre Sıfırlama]` kategorisi, Mod paneline `RST-XXXXXXXX` kod üretimi ve `reset-password-with-code` Edge Function'ı eklendi (kod yalnızca hedef kullanıcı adına bağlıdır ve 1 kez kullanılabilir).
+  - **Grup Avatarı ve Yöneticiye Özel "Grup Ayarları":** Gruplar için avatar yükleme (`conversations.avatar_url`) ve yalnızca yöneticilerin erişebildiği "Grup Ayarları" menüsü (isim, açıklama, avatar, üye ekleme izinleri için `Yöneticiler` / `Herkes`) + sohbete otomatik sistem bildirim mesajı eklendi.
+  - **Ayarlardan "Hesabımı Sil":** Geri alınamaz uyarı, şifre doğrulaması ve `delete-my-account` Edge Function'ı ile kalıcı hesap silme eklendi.
 
 - **`v1.0.23+23` Güncellemesi:**
   - **Android Açılış Çökmesi ("EkipChat sürekli olarak duruyor") Düzeltmesi:** Açılıştaki erken `NsfwService.warmUp()` çağrısı kaldırılarak NSFW modeli yalnızca fotoğraf gönderirken lazy yüklemeye çekildi; TFLite/LiteRT ve JNI sınıfları için `android/app/proguard-rules.pro`, `AndroidManifest.xml` içine `android:extractNativeLibs="true"`, `patch_android_gradle.py` içine `noCompress` + `proguard-rules.pro` kablolaması eklendi ve `EkipChatFirebaseMessagingService` (`cancelActiveCallNotifications` / `ensureChannels`) `try/catch` ile korundu.

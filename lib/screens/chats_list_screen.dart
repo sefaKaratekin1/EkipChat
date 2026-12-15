@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
@@ -8,6 +9,7 @@ import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/hig_context_menu.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
 import '../widgets/message_bubble.dart';
@@ -100,6 +102,145 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
           child: Text(s.cancel),
         ),
       ),
+    );
+  }
+
+  void _confirmDeleteChat(ConversationItem conv) {
+    final s = AppStrings.of(context);
+    final myId = widget.authService.currentProfile?.id ?? '';
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text('${conv.displayTitle(myId)} · ${s.deleteChat}'),
+        content: Text(
+          conv.isGroup
+              ? 'Bu grup sohbetini sohbet listenizden kaldırmak ve mevcut geçmişi cihazınızdan temizlemek istiyor musunuz? Yeni mesaj geldiğinde grup tekrar görünecektir.'
+              : s.deleteChatConfirm,
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              try {
+                await widget.chatService.deleteConversationForMe(conv.id);
+              } catch (e) {
+                if (mounted) _showChatError(e.toString());
+              }
+            },
+            child: Text(s.delete),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmLeaveGroup(ConversationItem conv) {
+    final s = AppStrings.of(context);
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(s.leaveGroup),
+        content: Text(s.leaveGroupConfirm),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              try {
+                await widget.chatService.leaveGroup(conv.id);
+              } catch (e) {
+                if (mounted) _showChatError(e.toString());
+              }
+            },
+            child: Text(s.leaveGroup),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showChatError(String message) {
+    final s = AppStrings.of(context);
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(s.errorTitle),
+        content: Text(message),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.ok),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showChatActionSheet(ConversationItem conv) {
+    final s = AppStrings.of(context);
+    final myId = widget.authService.currentProfile?.id ?? '';
+    HapticFeedback.mediumImpact();
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: Text(conv.displayTitle(myId)),
+        actions: [
+          CupertinoActionSheetAction(
+            isDestructiveAction: true,
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _confirmDeleteChat(conv);
+            },
+            child: Text(s.deleteChat),
+          ),
+          if (conv.isGroup)
+            CupertinoActionSheetAction(
+              isDestructiveAction: true,
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _confirmLeaveGroup(conv);
+              },
+              child: Text(s.leaveGroup),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text(s.cancel),
+        ),
+      ),
+    );
+  }
+
+  void _showDesktopChatMenu(ConversationItem conv, Offset globalPosition) {
+    final s = AppStrings.of(context);
+    showHigCursorMenu(
+      context: context,
+      position: globalPosition,
+      actions: [
+        HigContextMenuAction(
+          label: s.deleteChat,
+          icon: CupertinoIcons.trash,
+          isDestructive: true,
+          onPressed: () => _confirmDeleteChat(conv),
+        ),
+        if (conv.isGroup)
+          HigContextMenuAction(
+            label: s.leaveGroup,
+            icon: CupertinoIcons.square_arrow_right,
+            isDestructive: true,
+            onPressed: () => _confirmLeaveGroup(conv),
+          ),
+      ],
     );
   }
 
@@ -267,6 +408,9 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                   final baseBg =
                       CupertinoColors.systemBackground.resolveFrom(context);
 
+                  final isDesktopWeb =
+                      kIsWeb && MediaQuery.of(context).size.width >= 820;
+
                   return HigHoverSurface(
                     onTap: () {
                       if (widget.onSelectConversation != null) {
@@ -284,6 +428,12 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                         ),
                       );
                     },
+                    onLongPress: isDesktopWeb
+                        ? null
+                        : () => _showChatActionSheet(conv),
+                    onSecondaryTapPosition: kIsWeb
+                        ? (pos) => _showDesktopChatMenu(conv, pos)
+                        : null,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 10,

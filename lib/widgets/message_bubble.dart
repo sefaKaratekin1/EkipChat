@@ -89,6 +89,7 @@ class MessageBubble extends StatefulWidget {
   final String myUserId;
   final MessageDeliveryStatus? deliveryStatus;
   final VoidCallback onLongPress;
+  final ValueChanged<Offset>? onSecondaryTapPosition;
   final VoidCallback? onSwipeReply;
   final VoidCallback? onReactionsTap;
 
@@ -120,6 +121,7 @@ class MessageBubble extends StatefulWidget {
     this.myUserId = '',
     this.deliveryStatus,
     required this.onLongPress,
+    this.onSecondaryTapPosition,
     this.onSwipeReply,
     this.onReactionsTap,
   });
@@ -794,9 +796,16 @@ class _MessageBubbleState extends State<MessageBubble>
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onLongPress: (msg.isDeleted || isDesktopWeb) ? null : widget.onLongPress,
-      onSecondaryTapUp:
-          (kIsWeb && !msg.isDeleted) ? (_) => widget.onLongPress() : null,
+      onLongPress: isDesktopWeb ? null : widget.onLongPress,
+      onSecondaryTapUp: kIsWeb
+          ? (details) {
+              if (widget.onSecondaryTapPosition != null) {
+                widget.onSecondaryTapPosition!(details.globalPosition);
+              } else {
+                widget.onLongPress();
+              }
+            }
+          : null,
       onHorizontalDragStart: canSwipeReply
           ? (_) {
               _resetController.stop();

@@ -26,7 +26,9 @@ class HigPointer extends StatelessWidget {
 /// whenever [onTap] or [onSecondaryTap] is provided.
 class HigHoverBuilder extends StatefulWidget {
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final VoidCallback? onSecondaryTap;
+  final ValueChanged<Offset>? onSecondaryTapPosition;
   final HitTestBehavior behavior;
   final Widget Function(BuildContext context, bool isHovered, bool isPressed)
       builder;
@@ -34,7 +36,9 @@ class HigHoverBuilder extends StatefulWidget {
   const HigHoverBuilder({
     super.key,
     this.onTap,
+    this.onLongPress,
     this.onSecondaryTap,
+    this.onSecondaryTapPosition,
     this.behavior = HitTestBehavior.opaque,
     required this.builder,
   });
@@ -49,7 +53,12 @@ class _HigHoverBuilderState extends State<HigHoverBuilder> {
 
   @override
   Widget build(BuildContext context) {
-    final clickable = widget.onTap != null || widget.onSecondaryTap != null;
+    final clickable = widget.onTap != null ||
+        widget.onLongPress != null ||
+        widget.onSecondaryTap != null ||
+        widget.onSecondaryTapPosition != null;
+    final hasSecondary =
+        widget.onSecondaryTap != null || widget.onSecondaryTapPosition != null;
     return MouseRegion(
       cursor: clickable ? SystemMouseCursors.click : MouseCursor.defer,
       onEnter: (_) {
@@ -66,8 +75,12 @@ class _HigHoverBuilderState extends State<HigHoverBuilder> {
       child: GestureDetector(
         behavior: widget.behavior,
         onTap: widget.onTap,
-        onSecondaryTapUp: widget.onSecondaryTap != null
-            ? (_) => widget.onSecondaryTap!()
+        onLongPress: widget.onLongPress,
+        onSecondaryTapUp: hasSecondary
+            ? (details) {
+                widget.onSecondaryTapPosition?.call(details.globalPosition);
+                widget.onSecondaryTap?.call();
+              }
             : null,
         onTapDown: widget.onTap != null
             ? (_) => setState(() => _pressed = true)
@@ -88,7 +101,9 @@ class _HigHoverBuilderState extends State<HigHoverBuilder> {
 /// press states and a pointing-hand cursor.
 class HigHoverSurface extends StatelessWidget {
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final VoidCallback? onSecondaryTap;
+  final ValueChanged<Offset>? onSecondaryTapPosition;
   final EdgeInsetsGeometry? margin;
   final EdgeInsetsGeometry? padding;
   final double? width;
@@ -107,7 +122,9 @@ class HigHoverSurface extends StatelessWidget {
   const HigHoverSurface({
     super.key,
     this.onTap,
+    this.onLongPress,
     this.onSecondaryTap,
+    this.onSecondaryTapPosition,
     this.margin,
     this.padding,
     this.width,
@@ -134,7 +151,9 @@ class HigHoverSurface extends StatelessWidget {
 
     return HigHoverBuilder(
       onTap: onTap,
+      onLongPress: onLongPress,
       onSecondaryTap: onSecondaryTap,
+      onSecondaryTapPosition: onSecondaryTapPosition,
       builder: (context, hovered, pressed) {
         Color? bg = baseColor;
         if (selected) {

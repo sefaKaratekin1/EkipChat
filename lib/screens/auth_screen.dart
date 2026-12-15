@@ -6,6 +6,7 @@ import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/web_bridge.dart';
+import '../widgets/hig_hover.dart';
 import 'setup_server_screen.dart';
 import 'support_tickets_screen.dart';
 
@@ -77,12 +78,17 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
-  void _openSupportTickets({TicketCategory initial = TicketCategory.connection}) {
+  void _openSupportTickets({
+    TicketCategory initial = TicketCategory.connection,
+    bool showPasswordResetShortcut = false,
+  }) {
     Navigator.of(context).push(
       CupertinoPageRoute(
         builder: (_) => SupportTicketsScreen(
           authService: widget.authService,
           initialCategory: initial,
+          showPasswordResetCodeShortcut: showPasswordResetShortcut,
+          onPasswordResetSuccess: widget.onAuthenticated,
         ),
       ),
     );
@@ -434,22 +440,43 @@ class _AuthScreenState extends State<AuthScreen> {
                     )
                   : Text((!showSignUpTab || _mode == 0) ? s.signIn : s.signUp),
             ),
-            const SizedBox(height: 12),
-            CupertinoButton(
-              color: CupertinoColors.secondarySystemGroupedBackground
-                  .resolveFrom(context),
-              onPressed: () => _openSupportTickets(
-                initial: kIsWeb
-                    ? TicketCategory.webAccount
-                    : TicketCategory.connection,
+            if (!showSignUpTab || _mode == 0) ...[
+              const SizedBox(height: 6),
+              HigPointer(
+                child: CupertinoButton(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  onPressed: () => _openSupportTickets(
+                    initial: TicketCategory.passwordReset,
+                    showPasswordResetShortcut: true,
+                  ),
+                  child: Text(
+                    s.forgotPassword,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               ),
-              child: const Text(
-                kIsWeb
-                    ? 'Web Hesabı Talep Et / Destek Ticket'
-                    : 'Destek & Ticket Aç',
-                style: TextStyle(
-                  color: CupertinoColors.systemBlue,
-                  fontWeight: FontWeight.w600,
+            ],
+            const SizedBox(height: 8),
+            HigPointer(
+              child: CupertinoButton(
+                color: CupertinoColors.secondarySystemGroupedBackground
+                    .resolveFrom(context),
+                onPressed: () => _openSupportTickets(
+                  initial: kIsWeb
+                      ? TicketCategory.webAccount
+                      : TicketCategory.connection,
+                ),
+                child: const Text(
+                  kIsWeb
+                      ? 'Web Hesabı Talep Et / Destek Ticket'
+                      : 'Destek & Ticket Aç',
+                  style: TextStyle(
+                    color: CupertinoColors.systemBlue,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ),

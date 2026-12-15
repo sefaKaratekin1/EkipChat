@@ -136,6 +136,8 @@ class ConversationMember {
   final String role;
   final DateTime lastReadAt;
   final DateTime? lastDeliveredAt;
+  final DateTime? hiddenAt;
+  final DateTime? clearedBeforeAt;
   final UserProfile? profile;
 
   const ConversationMember({
@@ -144,6 +146,8 @@ class ConversationMember {
     required this.role,
     required this.lastReadAt,
     this.lastDeliveredAt,
+    this.hiddenAt,
+    this.clearedBeforeAt,
     this.profile,
   });
 
@@ -153,6 +157,9 @@ class ConversationMember {
     String? role,
     DateTime? lastReadAt,
     DateTime? lastDeliveredAt,
+    DateTime? hiddenAt,
+    bool clearHiddenAt = false,
+    DateTime? clearedBeforeAt,
     UserProfile? profile,
   }) {
     return ConversationMember(
@@ -161,6 +168,8 @@ class ConversationMember {
       role: role ?? this.role,
       lastReadAt: lastReadAt ?? this.lastReadAt,
       lastDeliveredAt: lastDeliveredAt ?? this.lastDeliveredAt,
+      hiddenAt: clearHiddenAt ? null : (hiddenAt ?? this.hiddenAt),
+      clearedBeforeAt: clearedBeforeAt ?? this.clearedBeforeAt,
       profile: profile ?? this.profile,
     );
   }
@@ -175,6 +184,12 @@ class ConversationMember {
           DateTime.fromMillisecondsSinceEpoch(0),
       lastDeliveredAt: map['last_delivered_at'] != null
           ? DateTime.tryParse(map['last_delivered_at'] as String)
+          : null,
+      hiddenAt: map['hidden_at'] != null
+          ? DateTime.tryParse(map['hidden_at'] as String)
+          : null,
+      clearedBeforeAt: map['cleared_before_at'] != null
+          ? DateTime.tryParse(map['cleared_before_at'] as String)
           : null,
       profile: profileRaw is Map<String, dynamic>
           ? UserProfile.fromMap(profileRaw)
@@ -349,8 +364,13 @@ class ConversationItem {
   final String? title;
   final String description;
   final String avatarColor;
+  final String? avatarUrl;
   final bool profanityFilterEnabled;
   final bool nsfwFilterEnabled;
+  final bool allowMemberNameEdit;
+  final bool allowMemberDescEdit;
+  final bool allowMemberAvatarEdit;
+  final bool allowMemberAddUsers;
   final int currentEpoch;
   final String? createdBy;
   final DateTime createdAt;
@@ -365,8 +385,13 @@ class ConversationItem {
     required this.title,
     required this.description,
     required this.avatarColor,
+    this.avatarUrl,
     this.profanityFilterEnabled = false,
     this.nsfwFilterEnabled = false,
+    this.allowMemberNameEdit = false,
+    this.allowMemberDescEdit = false,
+    this.allowMemberAvatarEdit = false,
+    this.allowMemberAddUsers = false,
     required this.currentEpoch,
     required this.createdBy,
     required this.createdAt,
@@ -403,7 +428,7 @@ class ConversationItem {
   }
 
   String? displayAvatarUrl(String myUserId) {
-    if (isGroup) return null;
+    if (isGroup) return avatarUrl;
     return peerProfile(myUserId)?.avatarUrl;
   }
 
@@ -450,8 +475,14 @@ class ConversationItem {
     String? title,
     String? description,
     String? avatarColor,
+    String? avatarUrl,
+    bool clearAvatarUrl = false,
     bool? profanityFilterEnabled,
     bool? nsfwFilterEnabled,
+    bool? allowMemberNameEdit,
+    bool? allowMemberDescEdit,
+    bool? allowMemberAvatarEdit,
+    bool? allowMemberAddUsers,
     int? currentEpoch,
     DateTime? updatedAt,
     List<ConversationMember>? members,
@@ -465,9 +496,15 @@ class ConversationItem {
       title: title ?? this.title,
       description: description ?? this.description,
       avatarColor: avatarColor ?? this.avatarColor,
+      avatarUrl: clearAvatarUrl ? null : (avatarUrl ?? this.avatarUrl),
       profanityFilterEnabled:
           profanityFilterEnabled ?? this.profanityFilterEnabled,
       nsfwFilterEnabled: nsfwFilterEnabled ?? this.nsfwFilterEnabled,
+      allowMemberNameEdit: allowMemberNameEdit ?? this.allowMemberNameEdit,
+      allowMemberDescEdit: allowMemberDescEdit ?? this.allowMemberDescEdit,
+      allowMemberAvatarEdit:
+          allowMemberAvatarEdit ?? this.allowMemberAvatarEdit,
+      allowMemberAddUsers: allowMemberAddUsers ?? this.allowMemberAddUsers,
       currentEpoch: currentEpoch ?? this.currentEpoch,
       createdBy: createdBy,
       createdAt: createdAt,
@@ -604,6 +641,7 @@ class MessageReaction {
 
 enum TicketCategory {
   webAccount('web_account', 'Web Hesap Oluşturma'),
+  passwordReset('password_reset', 'Şifre Sıfırlama'),
   connection('connection', 'Bağlantı'),
   accountAccess('account_access', 'Hesap & Giriş'),
   bugReport('bug_report', 'Hata Bildirimi'),
@@ -768,6 +806,18 @@ class IssuedInviteResult {
   const IssuedInviteResult({
     required this.inviteCode,
     this.allowedUsername,
+    required this.ticket,
+  });
+}
+
+class IssuedPasswordResetResult {
+  final String resetCode;
+  final String targetUsername;
+  final SupportTicket ticket;
+
+  const IssuedPasswordResetResult({
+    required this.resetCode,
+    required this.targetUsername,
     required this.ticket,
   });
 }

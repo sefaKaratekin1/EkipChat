@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/models.dart';
@@ -32,8 +33,10 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
   final _titleController = TextEditingController();
   final _descController = TextEditingController();
   final _searchController = TextEditingController();
+  final _picker = ImagePicker();
 
   String _selectedColor = HigTheme.avatarPaletteHex.first;
+  Uint8List? _avatarBytes;
   List<UserProfile> _allUsers = [];
   final Map<String, UserProfile> _selectedUsers = {};
   bool _loading = true;
@@ -92,6 +95,11 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
         avatarColor: _selectedColor,
         members: _selectedUsers.values.toList(),
       );
+      if (_avatarBytes != null) {
+        try {
+          await widget.chatService.uploadGroupAvatar(conv.id, _avatarBytes!);
+        } catch (_) {}
+      }
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         CupertinoPageRoute(
@@ -146,6 +154,55 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
       child: SafeArea(
         child: ListView(
           children: [
+            const SizedBox(height: 16),
+            Center(
+              child: HigPointer(
+                child: GestureDetector(
+                  onTap: () async {
+                    final picked = await _picker.pickImage(
+                      source: ImageSource.gallery,
+                      maxWidth: 512,
+                      maxHeight: 512,
+                      imageQuality: 84,
+                    );
+                    if (picked != null) {
+                      final bytes = await picked.readAsBytes();
+                      if (mounted) setState(() => _avatarBytes = bytes);
+                    }
+                  },
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 76,
+                        height: 76,
+                        decoration: BoxDecoration(
+                          color: HigTheme.parseHexColor(_selectedColor),
+                          shape: BoxShape.circle,
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: _avatarBytes != null
+                            ? Image.memory(_avatarBytes!, fit: BoxFit.cover)
+                            : const Icon(
+                                CupertinoIcons.camera_fill,
+                                color: CupertinoColors.white,
+                                size: 30,
+                              ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        _avatarBytes != null
+                            ? 'Grup Fotoğrafını Değiştir'
+                            : 'Grup Fotoğrafı Ekle (İsteğe Bağlı)',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: CupertinoColors.systemBlue,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
             CupertinoListSection.insetGrouped(
               children: [
                 CupertinoTextFormFieldRow(

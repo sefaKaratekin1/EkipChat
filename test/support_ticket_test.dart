@@ -18,6 +18,14 @@ void main() {
         equals(TicketCategory.webAccount),
       );
       expect(
+        TicketCategory.fromDb('password_reset'),
+        equals(TicketCategory.passwordReset),
+      );
+      expect(
+        TicketCategory.passwordReset.prefixBadge,
+        equals('[Şifre Sıfırlama]'),
+      );
+      expect(
         TicketCategory.fromDb('connection'),
         equals(TicketCategory.connection),
       );
@@ -25,6 +33,43 @@ void main() {
         TicketCategory.fromDb('unknown_prefix'),
         equals(TicketCategory.other),
       );
+    });
+
+    test('parses group avatar, settings flags, and member hide timestamps', () {
+      final member = ConversationMember.fromMap({
+        'conversation_id': 'c-1',
+        'user_id': 'u-1',
+        'role': 'member',
+        'last_read_at': '2026-12-15T10:00:00Z',
+        'hidden_at': '2026-12-15T11:00:00Z',
+        'cleared_before_at': '2026-12-15T11:00:00Z',
+      });
+      expect(member.hiddenAt, isNotNull);
+      expect(member.clearedBeforeAt, isNotNull);
+      expect(member.copyWith(clearHiddenAt: true).hiddenAt, isNull);
+
+      final group = ConversationItem(
+        id: 'c-1',
+        isGroup: true,
+        title: 'Ekip',
+        description: 'Açıklama',
+        avatarColor: '#007AFF',
+        avatarUrl: 'https://example.com/group.jpg',
+        allowMemberNameEdit: true,
+        allowMemberDescEdit: false,
+        allowMemberAvatarEdit: true,
+        allowMemberAddUsers: true,
+        currentEpoch: 2,
+        createdBy: 'u-1',
+        createdAt: DateTime.utc(2026, 12, 15),
+        updatedAt: DateTime.utc(2026, 12, 15),
+      );
+      expect(group.displayAvatarUrl('u-2'), equals('https://example.com/group.jpg'));
+      expect(group.allowMemberNameEdit, isTrue);
+      expect(group.allowMemberDescEdit, isFalse);
+      expect(group.allowMemberAvatarEdit, isTrue);
+      expect(group.allowMemberAddUsers, isTrue);
+      expect(group.copyWith(clearAvatarUrl: true).displayAvatarUrl('u-2'), isNull);
     });
 
     test('parses SupportTicket and SupportTicketMessage from RPC JSON', () {

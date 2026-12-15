@@ -110,6 +110,16 @@ class AppStrings {
       : 'This message was deleted by an admin';
   String get deleteForEveryone => isTr ? 'Herkesten Sil' : 'Delete for Everyone';
   String get deleteForMe => isTr ? 'Benden Sil' : 'Delete for Me';
+  String get deletedForMeToast =>
+      isTr ? 'Bu mesaj sizden silindi' : 'This message was deleted for you';
+  String get undo => isTr ? 'Geri Al' : 'Undo';
+  String get deleteChat => isTr ? 'Sohbeti Sil' : 'Delete Chat';
+  String get deleteChatConfirm => isTr
+      ? 'Bu sohbeti cihaz listenizden silmek istediğinize emin misiniz?'
+      : 'Delete this conversation from your chat list?';
+  String get forgotPassword => isTr ? 'Şifremi Unuttum' : 'Forgot Password';
+  String get groupSettings => isTr ? 'Grup Ayarları' : 'Group Settings';
+  String get deleteAccount => isTr ? 'Hesabımı Sil' : 'Delete My Account';
   String get nsfwBlurWarning => isTr
       ? 'Bu görüntü bazı kullanıcıları rahatsız edebilir'
       : 'This image may be sensitive for some users';

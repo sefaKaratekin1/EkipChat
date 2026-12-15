@@ -1,5 +1,7 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/models.dart';
@@ -31,8 +33,10 @@ class ChatInfoScreen extends StatefulWidget {
 }
 
 class _ChatInfoScreenState extends State<ChatInfoScreen> {
+  final ImagePicker _picker = ImagePicker();
   bool _togglingFilter = false;
   bool _togglingNsfwFilter = false;
+  bool _uploadingAvatar = false;
 
   @override
   void initState() {
@@ -109,11 +113,90 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
     );
   }
 
+  Future<void> _pickAndUploadGroupAvatar(
+    ConversationItem conv,
+    ImageSource source,
+  ) async {
+    final picked = await _picker.pickImage(
+      source: source,
+      maxWidth: 512,
+      maxHeight: 512,
+      imageQuality: 84,
+    );
+    if (picked == null) return;
+    if (mounted) setState(() => _uploadingAvatar = true);
+    try {
+      final bytes = await picked.readAsBytes();
+      await widget.chatService.uploadGroupAvatar(conv.id, bytes);
+    } catch (e) {
+      if (mounted) _showBlockError(e.toString());
+    } finally {
+      if (mounted) setState(() => _uploadingAvatar = false);
+    }
+  }
+
+  void _showGroupAvatarOptions(ConversationItem conv) {
+    final s = AppStrings.of(context);
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (sheetCtx) => CupertinoActionSheet(
+        actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(sheetCtx).pop();
+              _pickAndUploadGroupAvatar(conv, ImageSource.gallery);
+            },
+            child: Text(s.sendPhotoGallery),
+          ),
+          if (!kIsWeb)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.of(sheetCtx).pop();
+                _pickAndUploadGroupAvatar(conv, ImageSource.camera);
+              },
+              child: Text(s.takePhotoCamera),
+            ),
+          if (conv.avatarUrl != null && conv.avatarUrl!.isNotEmpty)
+            CupertinoActionSheetAction(
+              isDestructiveAction: true,
+              onPressed: () async {
+                Navigator.of(sheetCtx).pop();
+                try {
+                  await widget.chatService.updateGroupDetails(
+                    conv.id,
+                    clearAvatar: true,
+                  );
+                } catch (e) {
+                  if (mounted) _showBlockError(e.toString());
+                }
+              },
+              child: const Text('Fotoğrafı Kaldır'),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.of(sheetCtx).pop(),
+          child: Text(s.cancel),
+        ),
+      ),
+    );
+  }
+
   void _openEditGroupDialog(ConversationItem conv) {
     final s = AppStrings.of(context);
+    final myId = widget.authService.currentProfile?.id ?? '';
+    final amIAdmin = conv.amIAdmin(myId);
+    final canEditName = amIAdmin || conv.allowMemberNameEdit;
+    final canEditDesc = amIAdmin || conv.allowMemberDescEdit;
+    final canEditAvatar = amIAdmin || conv.allowMemberAvatarEdit;
+
     final titleCtrl = TextEditingController(text: conv.title ?? '');
     final descCtrl = TextEditingController(text: conv.description);
     var colorHex = conv.avatarColor;
+    var avatarUrl = conv.avatarUrl;
+    var clearAvatar = false;
+    var saving = false;
+    var uploadingModalAvatar = false;
 
     showCupertinoModalPopup<void>(
       context: context,
@@ -128,76 +211,192 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
             ),
             trailing: CupertinoButton(
               padding: EdgeInsets.zero,
-              onPressed: () async {
-                if (titleCtrl.text.trim().isEmpty) return;
-                await widget.chatService.updateGroupDetails(
-                  conv.id,
-                  title: titleCtrl.text,
-                  description: descCtrl.text,
-                  avatarColor: colorHex,
-                );
-                if (ctx.mounted) Navigator.of(ctx).pop();
-              },
-              child: Text(
-                s.save,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
+              onPressed: saving || uploadingModalAvatar
+                  ? null
+                  : () async {
+                      if (canEditName && titleCtrl.text.trim().isEmpty) return;
+                      setModalState(() => saving = true);
+                      try {
+                        await widget.chatService.updateGroupDetails(
+                          conv.id,
+                          title: canEditName ? titleCtrl.text : null,
+                          description: canEditDesc ? descCtrl.text : null,
+                          avatarColor: canEditAvatar ? colorHex : null,
+                          clearAvatar: canEditAvatar && clearAvatar,
+                        );
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          _showBlockError(e.toString());
+                        }
+                      } finally {
+                        if (ctx.mounted) setModalState(() => saving = false);
+                      }
+                    },
+              child: saving
+                  ? const CupertinoActivityIndicator()
+                  : Text(
+                      s.save,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
             ),
           ),
           child: SafeArea(
             child: ListView(
               children: [
+                const SizedBox(height: 18),
+                Center(
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      HigAvatar(
+                        initials: conv.displayInitials(myId),
+                        colorHex: colorHex,
+                        avatarUrl: avatarUrl,
+                        size: 84,
+                        isGroup: true,
+                      ),
+                      if (uploadingModalAvatar)
+                        Container(
+                          width: 84,
+                          height: 84,
+                          decoration: const BoxDecoration(
+                            color: Color(0x66000000),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const CupertinoActivityIndicator(
+                            color: CupertinoColors.white,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (canEditAvatar)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      CupertinoButton(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        onPressed: uploadingModalAvatar
+                            ? null
+                            : () async {
+                                final picked = await _picker.pickImage(
+                                  source: ImageSource.gallery,
+                                  maxWidth: 512,
+                                  maxHeight: 512,
+                                  imageQuality: 84,
+                                );
+                                if (picked == null) return;
+                                setModalState(
+                                    () => uploadingModalAvatar = true);
+                                try {
+                                  final bytes = await picked.readAsBytes();
+                                  final url = await widget.chatService
+                                      .uploadGroupAvatar(conv.id, bytes);
+                                  if (ctx.mounted) {
+                                    setModalState(() {
+                                      avatarUrl = url;
+                                      clearAvatar = false;
+                                    });
+                                  }
+                                } catch (e) {
+                                  if (ctx.mounted) {
+                                    _showBlockError(e.toString());
+                                  }
+                                } finally {
+                                  if (ctx.mounted) {
+                                    setModalState(
+                                        () => uploadingModalAvatar = false);
+                                  }
+                                }
+                              },
+                        child: const Text(
+                          'Fotoğrafı Değiştir',
+                          style: TextStyle(fontSize: 15),
+                        ),
+                      ),
+                      if (avatarUrl != null && avatarUrl!.isNotEmpty)
+                        CupertinoButton(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          onPressed: uploadingModalAvatar
+                              ? null
+                              : () {
+                                  setModalState(() {
+                                    avatarUrl = null;
+                                    clearAvatar = true;
+                                  });
+                                },
+                          child: const Text(
+                            'Kaldır',
+                            style: TextStyle(
+                              fontSize: 15,
+                              color: CupertinoColors.systemRed,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 CupertinoListSection.insetGrouped(
                   children: [
                     CupertinoTextFormFieldRow(
                       controller: titleCtrl,
                       prefix: Text(s.groupName),
+                      enabled: canEditName,
                       textAlign: TextAlign.end,
                     ),
                     CupertinoTextFormFieldRow(
                       controller: descCtrl,
                       prefix: Text(s.groupDescription),
+                      enabled: canEditDesc,
                       textAlign: TextAlign.end,
                     ),
                   ],
                 ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                  child: Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: HigTheme.avatarPaletteHex.map((hex) {
-                      final selected = hex == colorHex;
-                      return HigPointer(
-                        child: GestureDetector(
-                          onTap: () => setModalState(() => colorHex = hex),
-                          child: Container(
-                            width: 38,
-                            height: 38,
-                            decoration: BoxDecoration(
-                              color: HigTheme.parseHexColor(hex),
-                              shape: BoxShape.circle,
-                              border: selected
-                                  ? Border.all(
-                                      color: CupertinoColors.label
-                                          .resolveFrom(ctx),
-                                      width: 2.5,
+                if (canEditAvatar)
+                  Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                    child: Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: HigTheme.avatarPaletteHex.map((hex) {
+                        final selected = hex == colorHex;
+                        return HigPointer(
+                          child: GestureDetector(
+                            onTap: () => setModalState(() => colorHex = hex),
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: HigTheme.parseHexColor(hex),
+                                shape: BoxShape.circle,
+                                border: selected
+                                    ? Border.all(
+                                        color: CupertinoColors.label
+                                            .resolveFrom(ctx),
+                                        width: 2.5,
+                                      )
+                                    : null,
+                              ),
+                              child: selected
+                                  ? const Icon(
+                                      CupertinoIcons.check_mark,
+                                      color: CupertinoColors.white,
+                                      size: 18,
                                     )
                                   : null,
                             ),
-                            child: selected
-                                ? const Icon(
-                                    CupertinoIcons.check_mark,
-                                    color: CupertinoColors.white,
-                                    size: 18,
-                                  )
-                                : null,
                           ),
-                        ),
-                      );
-                    }).toList(),
+                        );
+                      }).toList(),
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -257,6 +456,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                           leading: HigAvatar(
                             initials: u.initials,
                             colorHex: u.avatarColor,
+                            avatarUrl: u.avatarUrl,
                             size: 40,
                           ),
                           title: Text(u.displayName),
@@ -499,11 +699,18 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
 
     final peer = conv.peerProfile(myId);
     final amIAdmin = conv.amIAdmin(myId);
+    final canEditAnyGroupInfo = conv.isGroup &&
+        (amIAdmin ||
+            conv.allowMemberNameEdit ||
+            conv.allowMemberDescEdit ||
+            conv.allowMemberAvatarEdit);
+    final canEditAvatar = conv.isGroup && (amIAdmin || conv.allowMemberAvatarEdit);
+    final canAddUsers = conv.isGroup && (amIAdmin || conv.allowMemberAddUsers);
 
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
         middle: Text(conv.isGroup ? s.groupInfo : s.chatInfo),
-        trailing: conv.isGroup && amIAdmin
+        trailing: canEditAnyGroupInfo
             ? HigPointer(
                 child: CupertinoButton(
                   padding: EdgeInsets.zero,
@@ -518,12 +725,37 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
           children: [
             const SizedBox(height: 20),
             Center(
-              child: HigAvatar(
-                initials: conv.displayInitials(myId),
-                colorHex: conv.displayColor(myId),
-                avatarUrl: conv.displayAvatarUrl(myId),
-                size: 84,
-                isGroup: conv.isGroup,
+              child: HigPointer(
+                enabled: canEditAvatar && !_uploadingAvatar,
+                child: GestureDetector(
+                  onTap: (canEditAvatar && !_uploadingAvatar)
+                      ? () => _showGroupAvatarOptions(conv)
+                      : null,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      HigAvatar(
+                        initials: conv.displayInitials(myId),
+                        colorHex: conv.displayColor(myId),
+                        avatarUrl: conv.displayAvatarUrl(myId),
+                        size: 84,
+                        isGroup: conv.isGroup,
+                      ),
+                      if (_uploadingAvatar)
+                        Container(
+                          width: 84,
+                          height: 84,
+                          decoration: const BoxDecoration(
+                            color: Color(0x66000000),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const CupertinoActivityIndicator(
+                            color: CupertinoColors.white,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -679,6 +911,32 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                 ],
               ),
             if (conv.isGroup) ...[
+              if (amIAdmin)
+                CupertinoListSection.insetGrouped(
+                  children: [
+                    HigListTile(
+                      leading: const Icon(
+                        CupertinoIcons.slider_horizontal_3,
+                        color: CupertinoColors.systemBlue,
+                      ),
+                      title: Text(s.groupSettings),
+                      subtitle: const Text(
+                        'Grup ismi, açıklama, avatar ve üye ekleme izinleri',
+                      ),
+                      trailing: const CupertinoListTileChevron(),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          CupertinoPageRoute(
+                            builder: (_) => _GroupSettingsScreen(
+                              conversationId: conv.id,
+                              chatService: widget.chatService,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
               CupertinoListSection.insetGrouped(
                 header: const Text('MODERASYON VE FİLTRELER'),
                 footer: Text(
@@ -755,7 +1013,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               CupertinoListSection.insetGrouped(
                 header: Text('${conv.members.length} ${s.membersCount.toUpperCase()}'),
                 children: [
-                  if (amIAdmin)
+                  if (canAddUsers)
                     HigListTile(
                       leading: const Icon(
                         CupertinoIcons.person_add_solid,
@@ -878,6 +1136,200 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _GroupSettingsScreen extends StatefulWidget {
+  final String conversationId;
+  final ChatService chatService;
+
+  const _GroupSettingsScreen({
+    required this.conversationId,
+    required this.chatService,
+  });
+
+  @override
+  State<_GroupSettingsScreen> createState() => _GroupSettingsScreenState();
+}
+
+class _GroupSettingsScreenState extends State<_GroupSettingsScreen> {
+  String? _busyKey;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.chatService.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.chatService.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  ConversationItem? get _conv {
+    for (final c in widget.chatService.conversations) {
+      if (c.id == widget.conversationId) return c;
+    }
+    return null;
+  }
+
+  Future<void> _setSetting(String key, bool allowEveryone) async {
+    if (_busyKey != null) return;
+    setState(() => _busyKey = key);
+    try {
+      await widget.chatService.updateGroupSetting(
+        widget.conversationId,
+        settingKey: key,
+        allowEveryone: allowEveryone,
+      );
+    } catch (e) {
+      if (mounted) {
+        showCupertinoDialog<void>(
+          context: context,
+          builder: (ctx) => CupertinoAlertDialog(
+            title: const Text('Hata'),
+            content: Text(e.toString()),
+            actions: [
+              CupertinoDialogAction(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Tamam'),
+              ),
+            ],
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyKey = null);
+    }
+  }
+
+  Widget _buildPermissionRow({
+    required String settingKey,
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required bool currentAllowEveryone,
+  }) {
+    final isBusy = _busyKey == settingKey;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Row(
+        children: [
+          Icon(icon, color: iconColor, size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  currentAllowEveryone ? 'Herkes' : 'Sadece Yöneticiler',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (isBusy)
+            const CupertinoActivityIndicator()
+          else
+            CupertinoSlidingSegmentedControl<bool>(
+              groupValue: currentAllowEveryone,
+              onValueChanged: (val) {
+                if (val == null || val == currentAllowEveryone) return;
+                HapticFeedback.selectionClick();
+                _setSetting(settingKey, val);
+              },
+              children: const {
+                false: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8),
+                  child: Text('Yöneticiler', style: TextStyle(fontSize: 12)),
+                ),
+                true: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8),
+                  child: Text('Herkes', style: TextStyle(fontSize: 12)),
+                ),
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final conv = _conv;
+
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: Text(s.groupSettings),
+      ),
+      child: SafeArea(
+        child: conv == null
+            ? const Center(child: CupertinoActivityIndicator())
+            : ListView(
+                children: [
+                  CupertinoListSection.insetGrouped(
+                    header: const Text('GRUP DÜZENLEME İZİNLERİ'),
+                    footer: const Text(
+                      'Bu ayarları yalnızca grup yöneticileri görebilir ve değiştirebilir. Yapılan değişiklikler sohbete sistem mesajı olarak bildirilir.',
+                    ),
+                    children: [
+                      _buildPermissionRow(
+                        settingKey: 'name',
+                        icon: CupertinoIcons.textformat,
+                        iconColor: CupertinoColors.systemBlue,
+                        title: 'Grup İsmini Değiştirme',
+                        currentAllowEveryone: conv.allowMemberNameEdit,
+                      ),
+                      _buildPermissionRow(
+                        settingKey: 'description',
+                        icon: CupertinoIcons.text_alignleft,
+                        iconColor: CupertinoColors.systemTeal,
+                        title: 'Grup Açıklamasını Değiştirme',
+                        currentAllowEveryone: conv.allowMemberDescEdit,
+                      ),
+                      _buildPermissionRow(
+                        settingKey: 'avatar',
+                        icon: CupertinoIcons.photo_fill,
+                        iconColor: CupertinoColors.systemPurple,
+                        title: 'Grup Avatarını Değiştirme',
+                        currentAllowEveryone: conv.allowMemberAvatarEdit,
+                      ),
+                    ],
+                  ),
+                  CupertinoListSection.insetGrouped(
+                    header: const Text('ÜYE YÖNETİMİ'),
+                    children: [
+                      _buildPermissionRow(
+                        settingKey: 'add_users',
+                        icon: CupertinoIcons.person_badge_plus_fill,
+                        iconColor: CupertinoColors.systemGreen,
+                        title: 'Kullanıcı Ekleme',
+                        currentAllowEveryone: conv.allowMemberAddUsers,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
       ),
     );
   }

@@ -33,6 +33,7 @@ class ChatService extends ChangeNotifier {
   final Set<String> _blockedByMe = {};
   final Set<String> _blockedMe = {};
   final Set<String> _hiddenMessageIds = {};
+  final Map<String, DateTime?> _clearedBeforeByConv = {};
 
   RealtimeChannel? _dbRealtimeChannel;
   String? _activeConversationId;
@@ -45,8 +46,15 @@ class ChatService extends ChangeNotifier {
   List<ChatMessage> messagesFor(String conversationId) {
     final list = _messagesByConv[conversationId];
     if (list == null || list.isEmpty) return const [];
-    if (_hiddenMessageIds.isEmpty) return list;
-    return list.where((m) => !_hiddenMessageIds.contains(m.id)).toList();
+    final clearedBefore = _clearedBeforeByConv[conversationId];
+    if (_hiddenMessageIds.isEmpty && clearedBefore == null) return list;
+    return list.where((m) {
+      if (_hiddenMessageIds.contains(m.id)) return false;
+      if (clearedBefore != null && !m.createdAt.isAfter(clearedBefore)) {
+        return false;
+      }
+      return true;
+    }).toList();
   }
 
   List<MessageReaction> reactionsFor(String messageId) {
@@ -364,17 +372,24 @@ class ChatService extends ChangeNotifier {
     try {
       final myMemberships = await _client
           .from('conversation_members')
-          .select('conversation_id, last_read_at')
+          .select('conversation_id, last_read_at, hidden_at, cleared_before_at')
           .eq('user_id', myId);
 
       final convIds = <String>[];
       final lastReadMap = <String, DateTime>{};
+      final hiddenAtMap = <String, DateTime?>{};
       for (final row in myMemberships) {
         final cid = row['conversation_id'] as String;
         convIds.add(cid);
         lastReadMap[cid] =
             DateTime.tryParse(row['last_read_at'] as String? ?? '') ??
                 DateTime.fromMillisecondsSinceEpoch(0);
+        hiddenAtMap[cid] = row['hidden_at'] != null
+            ? DateTime.tryParse(row['hidden_at'] as String)
+            : null;
+        _clearedBeforeByConv[cid] = row['cleared_before_at'] != null
+            ? DateTime.tryParse(row['cleared_before_at'] as String)
+            : null;
       }
 
       if (convIds.isEmpty) {
@@ -403,6 +418,8 @@ class ChatService extends ChangeNotifier {
       for (final c in convRows) {
         final cid = c['id'] as String;
         final members = membersByConv[cid] ?? const [];
+        final clearedBefore = _clearedBeforeByConv[cid];
+        final hiddenAt = hiddenAtMap[cid];
 
         // Fetch latest visible message for preview
         final latestRows = await _client
@@ -415,20 +432,31 @@ class ChatService extends ChangeNotifier {
         ChatMessage? lastMsg;
         for (final row in latestRows) {
           final raw = ChatMessage.fromMap(row);
-          if (!_hiddenMessageIds.contains(raw.id)) {
-            lastMsg = await _decryptMessageRow(raw, members);
-            break;
+          if (_hiddenMessageIds.contains(raw.id)) continue;
+          if (clearedBefore != null && !raw.createdAt.isAfter(clearedBefore)) {
+            continue;
           }
+          lastMsg = await _decryptMessageRow(raw, members);
+          break;
         }
 
-        // Count unread messages after last_read_at from others
+        if (hiddenAt != null &&
+            (lastMsg == null || !lastMsg.createdAt.isAfter(hiddenAt))) {
+          continue;
+        }
+
+        // Count unread messages after last_read_at and cleared_before_at from others
         final lastRead = lastReadMap[cid] ?? DateTime.now();
+        final unreadCutoff =
+            (clearedBefore != null && clearedBefore.isAfter(lastRead))
+                ? clearedBefore
+                : lastRead;
         final unreadRows = await _client
             .from('messages')
             .select('id')
             .eq('conversation_id', cid)
             .neq('sender_id', myId)
-            .gt('created_at', lastRead.toUtc().toIso8601String());
+            .gt('created_at', unreadCutoff.toUtc().toIso8601String());
 
         built.add(ConversationItem(
           id: cid,
@@ -436,9 +464,15 @@ class ChatService extends ChangeNotifier {
           title: c['title'] as String?,
           description: c['description'] as String? ?? '',
           avatarColor: c['avatar_color'] as String? ?? '#007AFF',
+          avatarUrl: c['avatar_url'] as String?,
           profanityFilterEnabled:
               c['profanity_filter_enabled'] as bool? ?? false,
           nsfwFilterEnabled: c['nsfw_filter_enabled'] as bool? ?? false,
+          allowMemberNameEdit: c['allow_member_name_edit'] as bool? ?? false,
+          allowMemberDescEdit: c['allow_member_desc_edit'] as bool? ?? false,
+          allowMemberAvatarEdit:
+              c['allow_member_avatar_edit'] as bool? ?? false,
+          allowMemberAddUsers: c['allow_member_add_users'] as bool? ?? false,
           currentEpoch: (c['current_epoch'] as num?)?.toInt() ?? 1,
           createdBy: c['created_by'] as String?,
           createdAt: DateTime.tryParse(c['created_at'] as String? ?? '') ??
@@ -683,6 +717,16 @@ class ChatService extends ChangeNotifier {
         .eq('conversation_id', conversationId);
     final members =
         memberRows.map((m) => ConversationMember.fromMap(m)).toList();
+
+    final myId = _myId;
+    if (myId != null) {
+      for (final m in members) {
+        if (m.userId == myId) {
+          _clearedBeforeByConv[conversationId] = m.clearedBeforeAt;
+          break;
+        }
+      }
+    }
 
     final convIdx = _conversations.indexWhere((c) => c.id == conversationId);
     if (convIdx != -1) {
@@ -1236,14 +1280,55 @@ class ChatService extends ChangeNotifier {
     _syncConvLastMessageLocal(original.conversationId);
     notifyListeners();
 
-    await _client.from('message_hidden_for_users').upsert(
-      {
-        'user_id': myId,
-        'message_id': original.id,
-        'conversation_id': original.conversationId,
-      },
-      onConflict: 'user_id,message_id',
+    try {
+      await _client.from('message_hidden_for_users').upsert(
+        {
+          'user_id': myId,
+          'message_id': original.id,
+          'conversation_id': original.conversationId,
+        },
+        onConflict: 'user_id,message_id',
+        ignoreDuplicates: true,
+      );
+    } catch (_) {
+      _hiddenMessageIds.remove(original.id);
+      _syncConvLastMessageLocal(original.conversationId);
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> restoreMessageForMe(ChatMessage original) async {
+    final myId = _myId;
+    if (myId == null) return;
+
+    _hiddenMessageIds.remove(original.id);
+    _syncConvLastMessageLocal(original.conversationId);
+    notifyListeners();
+
+    try {
+      await _client
+          .from('message_hidden_for_users')
+          .delete()
+          .eq('user_id', myId)
+          .eq('message_id', original.id);
+    } catch (_) {
+      _hiddenMessageIds.add(original.id);
+      _syncConvLastMessageLocal(original.conversationId);
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> deleteConversationForMe(String conversationId) async {
+    await _client.rpc<void>(
+      'delete_conversation_for_me',
+      params: {'p_conv_id': conversationId},
     );
+    _clearedBeforeByConv[conversationId] = DateTime.now().toUtc();
+    _conversations.removeWhere((c) => c.id == conversationId);
+    _messagesByConv.remove(conversationId);
+    notifyListeners();
   }
 
   Future<void> markConversationRead(String conversationId) async {
@@ -1398,6 +1483,7 @@ class ChatService extends ChangeNotifier {
     await _client.from('conversation_members').upsert(
           inserts,
           onConflict: 'conversation_id,user_id',
+          ignoreDuplicates: true,
         );
 
     final newEpoch = await _client.rpc<int>(
@@ -1483,16 +1569,90 @@ class ChatService extends ChangeNotifier {
 
   Future<void> updateGroupDetails(
     String conversationId, {
-    required String title,
-    required String description,
-    required String avatarColor,
+    String? title,
+    String? description,
+    String? avatarColor,
+    String? avatarUrl,
+    bool clearAvatar = false,
   }) async {
-    await _client.from('conversations').update({
-      'title': title.trim(),
-      'description': description.trim(),
-      'avatar_color': avatarColor,
-      'updated_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', conversationId);
+    await _client.rpc<dynamic>(
+      'update_group_details',
+      params: {
+        'p_conv_id': conversationId,
+        'p_title': title?.trim(),
+        'p_description': description?.trim(),
+        'p_avatar_color': avatarColor,
+        'p_avatar_url': avatarUrl,
+        'p_clear_avatar': clearAvatar,
+      },
+    );
+    await refreshConversations();
+  }
+
+  Future<String> uploadGroupAvatar(
+    String conversationId,
+    Uint8List imageBytes,
+  ) async {
+    final myId = _myId;
+    if (myId == null) {
+      throw StateError('Oturum açık değil.');
+    }
+    if (imageBytes.isEmpty || imageBytes.length > AuthService.maxAvatarBytes) {
+      throw StateError('Grup fotoğrafı boş olamaz ve 5 MB sınırını aşamaz.');
+    }
+
+    final filePath =
+        '$myId/group_${conversationId}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+    await _client.storage.from('avatars').uploadBinary(
+          filePath,
+          imageBytes,
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: true,
+          ),
+        );
+    final publicUrl = _client.storage.from('avatars').getPublicUrl(filePath);
+    await updateGroupDetails(conversationId, avatarUrl: publicUrl);
+    return publicUrl;
+  }
+
+  Future<void> updateGroupSetting(
+    String conversationId, {
+    required String settingKey,
+    required bool allowEveryone,
+  }) async {
+    final paramName = switch (settingKey) {
+      'name' => 'p_allow_member_name_edit',
+      'description' => 'p_allow_member_desc_edit',
+      'avatar' => 'p_allow_member_avatar_edit',
+      'add_users' => 'p_allow_member_add_users',
+      _ => throw ArgumentError.value(settingKey, 'settingKey'),
+    };
+    final settingLabel = switch (settingKey) {
+      'name' => 'Grup İsmini Değiştirme',
+      'description' => 'Grup Açıklamasını Değiştirme',
+      'avatar' => 'Grup Avatarını Değiştirme',
+      'add_users' => 'Kullanıcı Ekleme',
+      _ => settingKey,
+    };
+    final valueLabel = allowEveryone ? 'Herkes' : 'Sadece Yöneticiler';
+
+    await _client.rpc<dynamic>(
+      'update_group_settings',
+      params: {
+        'p_conv_id': conversationId,
+        paramName: allowEveryone,
+      },
+    );
+
+    final adminName = authService.currentProfile?.displayName.trim();
+    final actor =
+        (adminName != null && adminName.isNotEmpty) ? adminName : 'Yönetici';
+    await sendMessage(
+      conversationId: conversationId,
+      messageType: 'system',
+      text: '$actor, $settingLabel ayarını $valueLabel olacak şekilde değiştirdi.',
+    );
     await refreshConversations();
   }
 
@@ -1816,6 +1976,7 @@ class ChatService extends ChangeNotifier {
     _reactionsByMessage.clear();
     _blockedByMe.clear();
     _blockedMe.clear();
+    _clearedBeforeByConv.clear();
     _signPubCache.clear();
     super.dispose();
   }

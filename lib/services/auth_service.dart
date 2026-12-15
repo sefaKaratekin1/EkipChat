@@ -484,6 +484,144 @@ class AuthService extends ChangeNotifier {
     }).eq('user_id', profile.id);
   }
 
+  /// Resets an account password using a moderator-issued single-use account-bound code,
+  /// rotates the E2EE identity bundle + key vault, and signs the user in.
+  Future<void> resetPasswordWithModCode({
+    required String username,
+    required String resetCode,
+    required String newPassword,
+    required String creatingKeysLabel,
+    required String unlockingLabel,
+  }) async {
+    final normalized = CryptoService.normalizeUsername(username);
+    if (!usernameRegex.hasMatch(normalized)) {
+      throw const AuthExceptionFriendly('Geçerli bir kullanıcı adı girin.');
+    }
+    final cleanCode = resetCode.trim().toUpperCase();
+    if (!RegExp(r'^RST-[A-Z0-9]{8}$').hasMatch(cleanCode)) {
+      throw const AuthExceptionFriendly(
+        'Geçerli bir moderatör sıfırlama kodu girin (ör. RST-XXXXXXXX).',
+      );
+    }
+    if (newPassword.length < 6) {
+      throw const AuthExceptionFriendly('Yeni şifre en az 6 karakter olmalı.');
+    }
+
+    _isBusy = true;
+    _statusMessage = creatingKeysLabel;
+    notifyListeners();
+
+    try {
+      final newBundle = await CryptoService.generateIdentityKeys();
+      final vaultSalt = CryptoService.randomBytes(16);
+      final sealedVault = await CryptoService.encryptKeyVault(
+        bundle: newBundle,
+        password: newPassword,
+        vaultSalt: vaultSalt,
+      );
+      final newAuthPassword = await CryptoService.deriveAuthPassword(
+        username: normalized,
+        password: newPassword,
+      );
+
+      final response = await _client.functions.invoke(
+        'reset-password-with-code',
+        body: {
+          'username': normalized,
+          'resetCode': cleanCode,
+          'newAuthPassword': newAuthPassword,
+          'identityDhPub': base64Encode(newBundle.dhPublicKey),
+          'identitySignPub': base64Encode(newBundle.signPublicKey),
+          'vaultSalt': base64Encode(vaultSalt),
+          'encryptedBundle': sealedVault.encryptedBundle,
+          'nonce': sealedVault.nonce,
+          'kdfIterations': CryptoService.vaultKdfIterations,
+        },
+      );
+
+      if (response.status >= 400) {
+        throw AuthExceptionFriendly(
+          _extractFunctionError(response.data, 'Şifre sıfırlanamadı.'),
+        );
+      }
+
+      _isBusy = false;
+      _statusMessage = null;
+
+      await signInWithUsername(
+        username: normalized,
+        password: newPassword,
+        unlockingLabel: unlockingLabel,
+      );
+    } on FunctionException catch (e) {
+      throw AuthExceptionFriendly(
+        _extractFunctionError(e.details, 'Şifre sıfırlanamadı.'),
+      );
+    } finally {
+      _isBusy = false;
+      _statusMessage = null;
+      notifyListeners();
+    }
+  }
+
+  /// Permanently deletes the signed-in user's account after verifying current password.
+  Future<void> deleteMyAccount({required String currentPassword}) async {
+    final profile = _currentProfile;
+    if (profile == null) {
+      throw const AuthExceptionFriendly('Oturum açık değil.');
+    }
+    if (currentPassword.isEmpty) {
+      throw const AuthExceptionFriendly('Mevcut şifrenizi girin.');
+    }
+
+    final authPassword = await CryptoService.deriveAuthPassword(
+      username: profile.username,
+      password: currentPassword,
+    );
+
+    try {
+      final response = await _client.functions.invoke(
+        'delete-my-account',
+        body: {'authPassword': authPassword},
+      );
+      if (response.status >= 400) {
+        throw AuthExceptionFriendly(
+          _extractFunctionError(response.data, 'Hesap silinemedi.'),
+        );
+      }
+    } on FunctionException catch (e) {
+      throw AuthExceptionFriendly(
+        _extractFunctionError(e.details, 'Hesap silinemedi.'),
+      );
+    }
+
+    await PushService.clearTokenOnSignOut();
+    await SecureKeyStore.clearAll();
+    try {
+      await _client.auth.signOut();
+    } catch (_) {}
+    _currentProfile = null;
+    _identityBundle = null;
+    notifyListeners();
+  }
+
+  String _extractFunctionError(dynamic data, String fallback) {
+    if (data is Map && data['error'] is String) {
+      final msg = (data['error'] as String).trim();
+      if (msg.isNotEmpty) return msg;
+    }
+    if (data is String && data.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(data);
+        if (decoded is Map && decoded['error'] is String) {
+          return decoded['error'] as String;
+        }
+      } catch (_) {}
+      return data.trim();
+    }
+    return fallback;
+  }
+
   Future<void> _touchLastSeen() async {
     final profile = _currentProfile;
     if (profile == null) return;
