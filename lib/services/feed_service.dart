@@ -12,6 +12,11 @@ class FeedService extends ChangeNotifier {
 
   FeedService({required this.authService});
 
+  static const String _postSelect =
+      '*, profiles!feed_posts_author_id_fkey(${AuthService.publicProfileColumns}), feed_likes(user_id), feed_comments(id)';
+  static const String _commentSelect =
+      '*, profiles!feed_comments_author_id_fkey(${AuthService.publicProfileColumns})';
+
   SupabaseClient get _client => Supabase.instance.client;
 
   String? get _myId => authService.currentProfile?.id;
@@ -83,9 +88,7 @@ class FeedService extends ChangeNotifier {
     notifyListeners();
 
     try {
-      var query = _client.from('feed_posts').select(
-            '*, profiles(${AuthService.publicProfileColumns}), feed_likes(user_id), feed_comments(id)',
-          );
+      var query = _client.from('feed_posts').select(_postSelect);
 
       if (_activeFilter == 'following') {
         final authorPool = <String>{myId, ..._followingIds};
@@ -138,9 +141,7 @@ class FeedService extends ChangeNotifier {
           'media_type': 'text',
           'body': clean,
         })
-        .select(
-          '*, profiles(${AuthService.publicProfileColumns}), feed_likes(user_id), feed_comments(id)',
-        )
+        .select(_postSelect)
         .single();
 
     final created = FeedPost.fromMap(
@@ -197,7 +198,7 @@ class FeedService extends ChangeNotifier {
   Future<List<FeedComment>> loadComments(String postId) async {
     final rows = await _client
         .from('feed_comments')
-        .select('*, profiles(${AuthService.publicProfileColumns})')
+        .select(_commentSelect)
         .eq('post_id', postId)
         .order('created_at', ascending: true);
 
@@ -229,7 +230,7 @@ class FeedService extends ChangeNotifier {
           'author_id': myProfile.id,
           'body': clean,
         })
-        .select('*, profiles(${AuthService.publicProfileColumns})')
+        .select(_commentSelect)
         .single();
 
     final created = FeedComment.fromMap(Map<String, dynamic>.from(row as Map));
