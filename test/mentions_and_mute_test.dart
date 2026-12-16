@@ -13,10 +13,11 @@ void main() {
         id: uid,
         username: username,
         displayName: username,
+        bio: '',
         avatarColor: '#007AFF',
         identityDhPub: 'dh',
         identitySignPub: 'sign',
-        createdAt: DateTime.utc(2026, 12, 15),
+        lastSeenAt: DateTime.utc(2026, 12, 15),
       ),
     );
   }
