@@ -8,6 +8,7 @@ import '../models/models.dart';
 import '../theme/hig_theme.dart';
 import 'crypto_service.dart';
 import 'device_id_service.dart';
+import 'image_metadata_stripper.dart';
 import 'push_service.dart';
 import 'secure_key_store.dart';
 
@@ -343,7 +344,8 @@ class AuthService extends ChangeNotifier {
     if (profile == null) {
       throw const AuthExceptionFriendly('Oturum açık değil.');
     }
-    if (imageBytes.isEmpty || imageBytes.length > maxAvatarBytes) {
+    final cleanBytes = ImageMetadataStripper.strip(imageBytes);
+    if (cleanBytes.isEmpty || cleanBytes.length > maxAvatarBytes) {
       throw const AuthExceptionFriendly(
         'Profil fotoğrafı boş olamaz ve 5 MB sınırını aşamaz.',
       );
@@ -354,7 +356,7 @@ class AuthService extends ChangeNotifier {
     try {
       await _client.storage.from('avatars').uploadBinary(
             filePath,
-            imageBytes,
+            cleanBytes,
             fileOptions: const FileOptions(
               contentType: 'image/jpeg',
               upsert: true,

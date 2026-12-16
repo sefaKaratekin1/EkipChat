@@ -219,7 +219,6 @@ class DecryptedPayload {
   final bool? callIsVideo;
   final String? callStatus;
   final int? callDurationSec;
-  final bool isNsfw;
 
   const DecryptedPayload({
     this.text = '',
@@ -233,7 +232,6 @@ class DecryptedPayload {
     this.callIsVideo,
     this.callStatus,
     this.callDurationSec,
-    this.isNsfw = false,
   });
 
   Map<String, dynamic> toJson() {
@@ -248,7 +246,6 @@ class DecryptedPayload {
     if (callIsVideo != null) map['call_is_video'] = callIsVideo;
     if (callStatus != null) map['call_status'] = callStatus;
     if (callDurationSec != null) map['call_duration_sec'] = callDurationSec;
-    if (isNsfw) map['is_nsfw'] = true;
     return map;
   }
 
@@ -265,7 +262,6 @@ class DecryptedPayload {
       callIsVideo: json['call_is_video'] as bool?,
       callStatus: json['call_status'] as String?,
       callDurationSec: (json['call_duration_sec'] as num?)?.toInt(),
-      isNsfw: json['is_nsfw'] as bool? ?? false,
     );
   }
 }
@@ -384,7 +380,6 @@ class ConversationItem {
   final String avatarColor;
   final String? avatarUrl;
   final bool profanityFilterEnabled;
-  final bool nsfwFilterEnabled;
   final bool allowMemberNameEdit;
   final bool allowMemberDescEdit;
   final bool allowMemberAvatarEdit;
@@ -406,7 +401,6 @@ class ConversationItem {
     required this.avatarColor,
     this.avatarUrl,
     this.profanityFilterEnabled = false,
-    this.nsfwFilterEnabled = false,
     this.allowMemberNameEdit = false,
     this.allowMemberDescEdit = false,
     this.allowMemberAvatarEdit = false,
@@ -512,7 +506,6 @@ class ConversationItem {
     String? avatarUrl,
     bool clearAvatarUrl = false,
     bool? profanityFilterEnabled,
-    bool? nsfwFilterEnabled,
     bool? allowMemberNameEdit,
     bool? allowMemberDescEdit,
     bool? allowMemberAvatarEdit,
@@ -534,7 +527,6 @@ class ConversationItem {
       avatarUrl: clearAvatarUrl ? null : (avatarUrl ?? this.avatarUrl),
       profanityFilterEnabled:
           profanityFilterEnabled ?? this.profanityFilterEnabled,
-      nsfwFilterEnabled: nsfwFilterEnabled ?? this.nsfwFilterEnabled,
       allowMemberNameEdit: allowMemberNameEdit ?? this.allowMemberNameEdit,
       allowMemberDescEdit: allowMemberDescEdit ?? this.allowMemberDescEdit,
       allowMemberAvatarEdit:
@@ -888,7 +880,6 @@ class FeedPost {
   final String? mediaNonce;
   final String? mediaMime;
   final int encryptionVersion;
-  final bool isNsfw;
   final DateTime createdAt;
   final DateTime updatedAt;
   final UserProfile? author;
@@ -907,7 +898,6 @@ class FeedPost {
     this.mediaNonce,
     this.mediaMime,
     this.encryptionVersion = 0,
-    this.isNsfw = false,
     required this.createdAt,
     required this.updatedAt,
     this.author,
@@ -951,7 +941,6 @@ class FeedPost {
       mediaNonce: map['media_nonce'] as String?,
       mediaMime: map['media_mime'] as String?,
       encryptionVersion: (map['encryption_version'] as num?)?.toInt() ?? 0,
-      isNsfw: map['is_nsfw'] as bool? ?? false,
       createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
           DateTime.now(),
       updatedAt: DateTime.tryParse(map['updated_at'] as String? ?? '') ??
@@ -984,7 +973,6 @@ class FeedPost {
       mediaNonce: mediaNonce,
       mediaMime: mediaMime,
       encryptionVersion: encryptionVersion,
-      isNsfw: isNsfw,
       createdAt: createdAt,
       updatedAt: updatedAt,
       author: author ?? this.author,
@@ -993,6 +981,13 @@ class FeedPost {
       likedByMe: likedByMe ?? this.likedByMe,
     );
   }
+
+  bool get hasImage =>
+      mediaType == 'image' &&
+      driveFileId != null &&
+      driveFileId!.isNotEmpty &&
+      mediaKey != null &&
+      mediaNonce != null;
 }
 
 class FeedComment {

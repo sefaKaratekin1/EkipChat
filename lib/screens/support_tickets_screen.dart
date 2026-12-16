@@ -7,6 +7,7 @@ import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/support_service.dart';
 import '../widgets/hig_hover.dart';
+import '../widgets/hig_skeleton.dart';
 import '../widgets/member_tag_badge.dart';
 
 class SupportTicketsScreen extends StatefulWidget {
@@ -323,14 +324,8 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
                         }
                       },
                       children: const {
-                        0: Padding(
-                          padding: EdgeInsets.symmetric(vertical: 8),
-                          child: Text('Yeni Ticket Aç'),
-                        ),
-                        1: Padding(
-                          padding: EdgeInsets.symmetric(vertical: 8),
-                          child: Text('Ticketlarım & Takip'),
-                        ),
+                        0: HigSegmentLabel('Yeni Ticket Aç'),
+                        1: HigSegmentLabel('Ticketlarım & Takip'),
                       },
                     ),
                   ),

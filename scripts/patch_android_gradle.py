@@ -116,9 +116,6 @@ def patch_kts(path: Path, has_google_services: bool) -> None:
             "            }\n"
             "        }\n"
             "    }\n\n"
-            "    androidResources {\n"
-            '        noCompress += listOf("tflite", "lite")\n'
-            "    }\n\n"
             "    packaging {\n"
             "        jniLibs {\n"
             "            useLegacyPackaging = true\n"
@@ -132,14 +129,6 @@ def patch_kts(path: Path, has_google_services: bool) -> None:
         'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
         text,
     )
-
-    if "proguard-rules.pro" not in text:
-        text = re.sub(
-            r'(signingConfig\s*=\s*if\s*\(keystorePropertiesFile\.exists\(\)\)\s*signingConfigs\.getByName\("release"\)\s*else\s*signingConfigs\.getByName\("debug"\))',
-            r'\1\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
-            text,
-            count=1,
-        )
 
     # Enable coreLibraryDesugaringEnabled in compileOptions
     if "isCoreLibraryDesugaringEnabled" not in text:
@@ -189,21 +178,6 @@ def patch_groovy(path: Path, has_google_services: bool) -> None:
     text = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", text)
     text = re.sub(r"targetSdkVersion\s+flutter\.targetSdkVersion", "targetSdkVersion 36", text)
     text = re.sub(r"targetSdk\s*=\s*flutter\.targetSdkVersion", "targetSdk = 36", text)
-
-    if "aaptOptions" not in text and "android {" in text:
-        text = text.replace(
-            "android {",
-            "android {\n    aaptOptions {\n        noCompress 'tflite', 'lite'\n    }",
-            1,
-        )
-
-    if "proguard-rules.pro" not in text and "buildTypes {" in text:
-        text = re.sub(
-            r"(release\s*\{)",
-            r"\1\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'",
-            text,
-            count=1,
-        )
 
     fallback_ndk = os.environ.get("EKIP_NDK_VERSION", "").strip()
     if fallback_ndk:

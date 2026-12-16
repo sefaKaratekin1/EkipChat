@@ -7,8 +7,8 @@ import 'package:uuid/uuid.dart';
 import '../models/models.dart';
 import 'auth_service.dart';
 import 'crypto_service.dart';
+import 'image_metadata_stripper.dart';
 import 'notification_service.dart';
-import 'nsfw_service.dart';
 import 'profanity_filter_service.dart';
 import 'secure_key_store.dart';
 import 'web_bridge.dart';
@@ -477,7 +477,6 @@ class ChatService extends ChangeNotifier {
           avatarUrl: c['avatar_url'] as String?,
           profanityFilterEnabled:
               c['profanity_filter_enabled'] as bool? ?? false,
-          nsfwFilterEnabled: c['nsfw_filter_enabled'] as bool? ?? false,
           allowMemberNameEdit: c['allow_member_name_edit'] as bool? ?? false,
           allowMemberDescEdit: c['allow_member_desc_edit'] as bool? ?? false,
           allowMemberAvatarEdit:
@@ -824,7 +823,6 @@ class ChatService extends ChangeNotifier {
             callIsVideo: payload.callIsVideo,
             callStatus: payload.callStatus,
             callDurationSec: payload.callDurationSec,
-            isNsfw: payload.isNsfw,
           );
         }
       }
@@ -885,24 +883,6 @@ class ChatService extends ChangeNotifier {
       text: enabled
           ? 'Grup yöneticisi küfür filtresini açtı. Küfürler ### ile gizlenecek ve ihlallerde artan susturma/ban uygulanacak.'
           : 'Grup yöneticisi küfür filtresini kapattı.',
-    );
-    await refreshConversations();
-  }
-
-  Future<void> setGroupNsfwFilter(
-    String conversationId,
-    bool enabled,
-  ) async {
-    await _client.rpc<bool>(
-      'set_group_nsfw_filter',
-      params: {'p_conv_id': conversationId, 'p_enabled': enabled},
-    );
-    await sendMessage(
-      conversationId: conversationId,
-      messageType: 'system',
-      text: enabled
-          ? 'Grup yöneticisi NSFW filtresini açtı. Uygunsuz görüntüler gönderilemeyecek.'
-          : 'Grup yöneticisi NSFW filtresini kapattı. Hassas görüntüler bulanıklaştırılacak.',
     );
     await refreshConversations();
   }
@@ -1131,29 +1111,12 @@ class ChatService extends ChangeNotifier {
       throw StateError('Dosya boş olamaz ve 25 MB sınırını aşamaz.');
     }
 
-    var isNsfw = false;
-    if (messageType == 'image') {
-      final conv = _conversations.cast<ConversationItem?>().firstWhere(
-            (c) => c?.id == conversationId,
-            orElse: () => null,
-          );
-      final nsfwLocked =
-          conv?.isGroup == true && conv?.nsfwFilterEnabled == true;
-      final scan = await NsfwService.scanImageBytes(plainBytes);
-      if (nsfwLocked && scan.failed) {
-        throw StateError(
-          'NSFW modeli hazırlanamadığı için görsel gönderilemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.',
-        );
-      }
-      if (nsfwLocked && scan.isNsfw) {
-        throw StateError(
-          'Bu grupta NSFW filtresi açık olduğu için bu görüntü gönderilemiyor.',
-        );
-      }
-      isNsfw = scan.isNsfw;
-    }
+    final isImagePayload =
+        messageType == 'image' || mimeType.toLowerCase().startsWith('image/');
+    final effectiveBytes =
+        isImagePayload ? ImageMetadataStripper.strip(plainBytes) : plainBytes;
 
-    final encrypted = await CryptoService.encryptMediaBytes(plainBytes);
+    final encrypted = await CryptoService.encryptMediaBytes(effectiveBytes);
     final fileId = _uuid.v4();
     final storagePath = '$conversationId/$fileId.enc';
 
@@ -1173,9 +1136,8 @@ class ChatService extends ChangeNotifier {
       fileNonceB64: encrypted.fileNonceB64,
       fileName: fileName,
       mimeType: mimeType,
-      fileSize: plainBytes.length,
+      fileSize: effectiveBytes.length,
       durationMs: durationMs,
-      isNsfw: isNsfw,
     );
 
     await sendMessage(
@@ -1246,7 +1208,6 @@ class ChatService extends ChangeNotifier {
       mimeType: original.payload?.mimeType,
       fileSize: original.payload?.fileSize,
       durationMs: original.payload?.durationMs,
-      isNsfw: original.payload?.isNsfw ?? false,
     );
 
     final sealed = await CryptoService.encryptAndSignMessage(
@@ -1702,7 +1663,8 @@ class ChatService extends ChangeNotifier {
     if (myId == null) {
       throw StateError('Oturum açık değil.');
     }
-    if (imageBytes.isEmpty || imageBytes.length > AuthService.maxAvatarBytes) {
+    final cleanBytes = ImageMetadataStripper.strip(imageBytes);
+    if (cleanBytes.isEmpty || cleanBytes.length > AuthService.maxAvatarBytes) {
       throw StateError('Grup fotoğrafı boş olamaz ve 5 MB sınırını aşamaz.');
     }
 
@@ -1710,7 +1672,7 @@ class ChatService extends ChangeNotifier {
         '$myId/group_${conversationId}_${DateTime.now().millisecondsSinceEpoch}.jpg';
     await _client.storage.from('avatars').uploadBinary(
           filePath,
-          imageBytes,
+          cleanBytes,
           fileOptions: const FileOptions(
             contentType: 'image/jpeg',
             upsert: true,

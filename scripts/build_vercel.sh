@@ -30,15 +30,6 @@ export PATH="$FLUTTER_DIR/bin:$PATH"
 flutter config --enable-web --no-analytics
 flutter pub get
 
-for cache_dir in "${PUB_CACHE:-$HOME/.pub-cache}" "$HOME/.pub-cache" "$FLUTTER_DIR/.pub-cache"; do
-  for f in "$cache_dir"/hosted/pub.dev/nsfw_detect-*/lib/src/io/io_compat_web.dart; do
-    if [ -f "$f" ] && grep -q 'headers\.forEach(jsHeaders\.append);' "$f"; then
-      sed -i 's/headers\.forEach(jsHeaders\.append);/headers.forEach((k, v) => jsHeaders.append(k, v));/g' "$f"
-      echo "Patched JS interop tear-off in $f"
-    fi
-  done
-done
-
 DART_DEFINES=(
   "--dart-define=SUPABASE_URL=$SUPABASE_URL"
   "--dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"

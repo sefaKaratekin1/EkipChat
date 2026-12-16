@@ -248,13 +248,59 @@ Deno.serve(async (req) => {
   }
 
   const isSupportedEvent =
-    payload.type === "INSERT" ||
-    (payload.type === "UPDATE" && payload.table === "call_logs");
+    (payload.type === "INSERT" && payload.table === "messages") ||
+    ((payload.type === "INSERT" || payload.type === "UPDATE") && payload.table === "call_logs") ||
+    (payload.type === "INSERT" && payload.table === "app_releases");
   if (!isSupportedEvent || payload.schema !== "public" || !payload.record) {
     return jsonResponse({ ignored: true });
   }
 
   const record = payload.record;
+
+  if (payload.table === "app_releases") {
+    const relPlatform = String(record.platform ?? "").trim().toLowerCase();
+    if (relPlatform !== "android" && relPlatform !== "all") {
+      return jsonResponse({ ignored: true });
+    }
+
+    const latestVersion = String(record.latest_version ?? "").trim();
+    const title = "Yeni güncelleme geldi";
+    const body = latestVersion
+      ? `EkipChat v${latestVersion} yayınlandı! Yenilikleri görmek ve güncellemek için dokunun.`
+      : "Yeni bir EkipChat güncellemesi yayınlandı!";
+
+    const tokenRows = await supabaseRest<Array<{ user_id: string; token: string }>>(
+      "user_push_tokens?select=user_id,token&platform=eq.android",
+    );
+    if (tokenRows.length === 0) return jsonResponse({ sent: 0 });
+
+    const result = await dispatchFcm(
+      JSON.parse(FIREBASE_SA_RAW) as ServiceAccount,
+      tokenRows,
+      {
+        type: "app_update",
+        latest_version: latestVersion,
+        title,
+        body,
+      },
+      {
+        visibleNotification: {
+          title,
+          body,
+          channelId: "ekipchat_messages",
+          priority: "PRIORITY_HIGH",
+          tag: `update:${latestVersion || "latest"}`,
+        },
+      },
+    );
+
+    return jsonResponse({
+      sent: result.sent,
+      failed: result.failed,
+      pruned: result.pruned,
+    });
+  }
+
   let convId = "";
   let actorId = "";
   let data: Record<string, string> | null = null;

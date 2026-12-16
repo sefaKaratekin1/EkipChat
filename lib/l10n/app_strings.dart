@@ -139,11 +139,6 @@ class AppStrings {
   String get mute1Week => isTr ? '1 Hafta' : '1 Week';
   String get muteAlways => isTr ? 'Süresiz' : 'Always';
   String get deleteAccount => isTr ? 'Hesabımı Sil' : 'Delete My Account';
-  String get nsfwBlurWarning => isTr
-      ? 'Bu görüntü bazı kullanıcıları rahatsız edebilir'
-      : 'This image may be sensitive for some users';
-  String get nsfwShowImage => isTr ? 'Göster' : 'Show';
-  String get nsfwHideImage => isTr ? 'Gizle' : 'Hide';
   String get editedTag => isTr ? 'düzenlendi' : 'edited';
   String get typingText => isTr ? 'yazıyor...' : 'typing...';
   String get onlineText => isTr ? 'çevrimiçi' : 'online';

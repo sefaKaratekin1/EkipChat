@@ -13,6 +13,7 @@ import '../services/chat_service.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_context_menu.dart';
 import '../widgets/hig_hover.dart';
+import '../widgets/hig_skeleton.dart';
 import '../widgets/member_tag_badge.dart';
 import '../widgets/message_bubble.dart';
 import 'chat_room_screen.dart';
@@ -361,9 +362,7 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
         ? '${_senderShortName(conv, msg.senderId)}: '
         : '';
     return switch (msg.messageType) {
-      'image' => msg.payload?.isNsfw == true
-          ? '$prefix🙈 ${s.isTr ? 'Hassas görsel' : 'Sensitive image'}'
-          : '$prefix📷 ${s.photoPreview}',
+      'image' => '$prefix📷 ${s.photoPreview}',
       'file' => '$prefix📎 ${msg.payload?.fileName ?? s.filePreview}',
       'audio' => '$prefix🎤 ${s.audioPreview}',
       'call' => '$prefix📞 ${msg.payload?.text ?? s.callPreview}',
@@ -434,7 +433,9 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
               ),
             ),
           ),
-          if (filtered.isEmpty && !widget.chatService.isLoadingConversations)
+          if (filtered.isEmpty && widget.chatService.isLoadingConversations)
+            const HigChatListSkeletonSliver()
+          else if (filtered.isEmpty && !widget.chatService.isLoadingConversations)
             SliverFillRemaining(
               hasScrollBody: false,
               child: Padding(

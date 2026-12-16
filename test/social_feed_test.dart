@@ -2,7 +2,7 @@ import 'package:ekip_chat/models/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('Social feed Part 1 models and 3-tier visibility', () {
+  group('Social feed models, 3-tier visibility & encrypted photo posts', () {
     test('maps PostVisibility values accurately', () {
       expect(PostVisibility.public.dbValue, equals('public'));
       expect(PostVisibility.followers.dbValue, equals('followers'));
@@ -20,7 +20,7 @@ void main() {
       expect(PostVisibility.fromDb('invalid'), equals(PostVisibility.public));
     });
 
-    test('parses FeedPost with author, likes, comments, and copyWith', () {
+    test('parses FeedPost with author, likes, comments, hasImage, and copyWith', () {
       final post = FeedPost.fromMap(
         {
           'id': 'p-1',
@@ -49,12 +49,32 @@ void main() {
       );
 
       expect(post.visibility, equals(PostVisibility.closeFriends));
+      expect(post.hasImage, isFalse);
       expect(post.body, equals('Sadece yakın arkadaşlara özel not!'));
       expect(post.author?.username, equals('sefa'));
       expect(post.author?.isModerator, isTrue);
       expect(post.likeCount, equals(2));
       expect(post.likedByMe, isTrue);
       expect(post.commentCount, equals(1));
+
+      final photoPost = FeedPost.fromMap(
+        {
+          'id': 'p-2',
+          'author_id': 'u-1',
+          'visibility': 'public',
+          'media_type': 'image',
+          'body': '',
+          'drive_file_id': 'gdrive:abc123',
+          'media_key': 'k1',
+          'media_nonce': 'n1',
+          'media_mime': 'image/jpeg',
+          'encryption_version': 1,
+          'created_at': '2026-12-16T13:00:00Z',
+          'updated_at': '2026-12-16T13:00:00Z',
+        },
+      );
+      expect(photoPost.hasImage, isTrue);
+      expect(photoPost.driveFileId, equals('gdrive:abc123'));
 
       final unliked = post.copyWith(likedByMe: false, likeCount: 1);
       expect(unliked.likedByMe, isFalse);

@@ -70,7 +70,7 @@ class EkipChatApp extends StatefulWidget {
   State<EkipChatApp> createState() => _EkipChatAppState();
 }
 
-class _EkipChatAppState extends State<EkipChatApp> {
+class _EkipChatAppState extends State<EkipChatApp> with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final AuthService _authService = AuthService();
   bool _checkingSession = true;
@@ -80,13 +80,29 @@ class _EkipChatAppState extends State<EkipChatApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.appState.addListener(_onChanged);
     _authService.addListener(_onChanged);
     _restoreIfConfigured();
+    if (_serverReady) {
+      UpdateService.startRealtimeWatch(_navigatorKey);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted && _serverReady) {
+      final navCtx = _navigatorKey.currentContext;
+      if (navCtx != null) {
+        UpdateService.checkAndPrompt(navCtx);
+      }
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    UpdateService.stopRealtimeWatch();
     widget.appState.removeListener(_onChanged);
     _authService.removeListener(_onChanged);
     _authService.dispose();
@@ -170,6 +186,7 @@ class _EkipChatAppState extends State<EkipChatApp> {
             _serverReady = true;
             _checkingSession = true;
           });
+          UpdateService.startRealtimeWatch(_navigatorKey);
           _restoreIfConfigured();
         },
       );

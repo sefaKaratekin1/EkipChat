@@ -3,22 +3,20 @@ import 'package:ekip_chat/services/call_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('NSFW & moderation payload/model fields', () {
-    test('DecryptedPayload serializes and deserializes isNsfw flag', () {
-      const nsfwPayload = DecryptedPayload(
-        text: '',
+  group('Moderation & message payload/model fields', () {
+    test('DecryptedPayload serializes and deserializes fields cleanly', () {
+      const mediaPayload = DecryptedPayload(
+        text: 'Fotoğraf',
         storagePath: 'conv/123.enc',
-        isNsfw: true,
+        mimeType: 'image/jpeg',
       );
-      final encoded = nsfwPayload.toJson();
-      expect(encoded['is_nsfw'], isTrue);
+      final encoded = mediaPayload.toJson();
+      expect(encoded['storage_path'], equals('conv/123.enc'));
+      expect(encoded['mime_type'], equals('image/jpeg'));
 
       final decoded = DecryptedPayload.fromJson(encoded);
-      expect(decoded.isNsfw, isTrue);
-
-      const safePayload = DecryptedPayload(text: 'Merhaba');
-      expect(safePayload.toJson().containsKey('is_nsfw'), isFalse);
-      expect(DecryptedPayload.fromJson(safePayload.toJson()).isNsfw, isFalse);
+      expect(decoded.text, equals('Fotoğraf'));
+      expect(decoded.storagePath, equals('conv/123.enc'));
     });
 
     test('ChatMessage parses deleted_by_admin and supports copyWith', () {
@@ -38,7 +36,7 @@ void main() {
       expect(copied.isDeleted, isTrue);
     });
 
-    test('ConversationItem preserves nsfwFilterEnabled and clearLastMessage', () {
+    test('ConversationItem preserves profanityFilterEnabled and clearLastMessage', () {
       final baseMsg = ChatMessage.fromMap({
         'id': 'm1',
         'conversation_id': 'c1',
@@ -51,7 +49,7 @@ void main() {
         title: 'Test Grup',
         description: '',
         avatarColor: '#007AFF',
-        nsfwFilterEnabled: false,
+        profanityFilterEnabled: false,
         currentEpoch: 1,
         createdBy: 'u1',
         createdAt: DateTime.utc(2026, 12, 14),
@@ -59,8 +57,8 @@ void main() {
         lastMessage: baseMsg,
       );
 
-      final locked = conv.copyWith(nsfwFilterEnabled: true);
-      expect(locked.nsfwFilterEnabled, isTrue);
+      final locked = conv.copyWith(profanityFilterEnabled: true);
+      expect(locked.profanityFilterEnabled, isTrue);
       expect(locked.lastMessage?.id, equals('m1'));
 
       final cleared = locked.copyWith(clearLastMessage: true);

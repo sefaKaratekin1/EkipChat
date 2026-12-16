@@ -43,7 +43,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   late final CallService _callService;
   late final FeedService _feedService;
   String? _selectedConversationId;
-  int _desktopNavIndex = 0; // 0=Chats, 1=Feed, 2=Calls, 3=Support, 4=Mod, 5=Settings
+  int _desktopNavIndex = 0; // 0=Feed, 1=Chats, 2=Calls, 3=Support, 4=Mod, 5=Settings
 
   Timer? _modTicketTimer;
   Timer? _modBannerHideTimer;
@@ -409,6 +409,11 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     Widget content;
     switch (navIndex) {
       case 0:
+        content = FeedScreen(
+          authService: widget.authService,
+          feedService: _feedService,
+        );
+      case 1:
         content = Row(
           children: [
             SizedBox(
@@ -471,11 +476,6 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
             ),
           ],
         );
-      case 1:
-        content = FeedScreen(
-          authService: widget.authService,
-          feedService: _feedService,
-        );
       case 2:
         content = CallsHistoryScreen(
           authService: widget.authService,
@@ -527,17 +527,17 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                 const SizedBox(height: 22),
                 _railItem(
                   context,
-                  icon: CupertinoIcons.chat_bubble_2_fill,
-                  label: s.tabChats,
+                  icon: CupertinoIcons.sparkles,
+                  label: s.tabFeed,
                   selected: navIndex == 0,
-                  badgeCount: unread,
                   onTap: () => setState(() => _desktopNavIndex = 0),
                 ),
                 _railItem(
                   context,
-                  icon: CupertinoIcons.sparkles,
-                  label: s.tabFeed,
+                  icon: CupertinoIcons.chat_bubble_2_fill,
+                  label: s.tabChats,
                   selected: navIndex == 1,
+                  badgeCount: unread,
                   onTap: () => setState(() => _desktopNavIndex = 1),
                 ),
                 _railItem(
@@ -674,6 +674,10 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
       tabBar: CupertinoTabBar(
         items: [
           BottomNavigationBarItem(
+            icon: const Icon(CupertinoIcons.sparkles),
+            label: s.tabFeed,
+          ),
+          BottomNavigationBarItem(
             icon: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -706,10 +710,6 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
             label: s.tabChats,
           ),
           BottomNavigationBarItem(
-            icon: const Icon(CupertinoIcons.sparkles),
-            label: s.tabFeed,
-          ),
-          BottomNavigationBarItem(
             icon: const Icon(CupertinoIcons.phone_fill),
             label: s.tabCalls,
           ),
@@ -724,15 +724,15 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
           builder: (context) {
             switch (index) {
               case 0:
+                return FeedScreen(
+                  authService: widget.authService,
+                  feedService: _feedService,
+                );
+              case 1:
                 return ChatsListScreen(
                   authService: widget.authService,
                   chatService: _chatService,
                   callService: _callService,
-                );
-              case 1:
-                return FeedScreen(
-                  authService: widget.authService,
-                  feedService: _feedService,
                 );
               case 2:
                 return CallsHistoryScreen(

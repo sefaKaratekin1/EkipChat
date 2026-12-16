@@ -185,4 +185,46 @@ class NotificationService {
       payload: 'mod-ticket:$ticketCode',
     );
   }
+
+  static Future<void> showUpdateAvailableNotification({
+    required String latestVersion,
+  }) async {
+    if (!enabled) return;
+    const title = 'Yeni güncelleme geldi';
+    final body =
+        'EkipChat v$latestVersion yayınlandı. Güncellemek için dokunun.';
+    if (kIsWeb) {
+      await showWebNotification(
+        title: title,
+        body: body,
+        tag: 'app-update:$latestVersion',
+      );
+      return;
+    }
+    if (!_initialized) return;
+
+    const androidDetails = AndroidNotificationDetails(
+      'ekipchat_updates',
+      'Uygulama Güncellemeleri',
+      channelDescription: 'Yeni EkipChat sürümü yayınlandığında bildirim verir',
+      importance: Importance.high,
+      priority: Priority.high,
+    );
+    const darwinDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+
+    await _plugin.show(
+      'update:$latestVersion'.hashCode & 0x7FFFFFFF,
+      title,
+      body,
+      const NotificationDetails(
+        android: androidDetails,
+        iOS: darwinDetails,
+      ),
+      payload: 'app_update:$latestVersion',
+    );
+  }
 }

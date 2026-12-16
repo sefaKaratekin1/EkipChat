@@ -307,17 +307,6 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Patch nsfw_detect Dart 3.7+ Web JS interop tear-off
-        run: |
-          for cache_dir in "${PUB_CACHE:-$HOME/.pub-cache}" "$HOME/.pub-cache"; do
-            for f in "$cache_dir"/hosted/pub.dev/nsfw_detect-*/lib/src/io/io_compat_web.dart; do
-              if [ -f "$f" ] && grep -q 'headers\.forEach(jsHeaders\.append);' "$f"; then
-                sed -i 's/headers\.forEach(jsHeaders\.append);/headers.forEach((k, v) => jsHeaders.append(k, v));/g' "$f"
-                echo "Patched JS interop tear-off in $f"
-              fi
-            done
-          done
-
       - name: Build Flutter Web PWA
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

@@ -1,15 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/feed_service.dart';
+import '../services/image_metadata_stripper.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
+import '../widgets/hig_skeleton.dart';
 import '../widgets/member_tag_badge.dart';
 
 class FeedScreen extends StatefulWidget {
@@ -27,6 +31,8 @@ class FeedScreen extends StatefulWidget {
 }
 
 class _FeedScreenState extends State<FeedScreen> {
+  final ImagePicker _imagePicker = ImagePicker();
+
   @override
   void initState() {
     super.initState();
@@ -75,6 +81,8 @@ class _FeedScreenState extends State<FeedScreen> {
     final bodyCtrl = TextEditingController();
     var visibility = PostVisibility.public;
     var posting = false;
+    var pickingPhoto = false;
+    Uint8List? photoBytes;
     String? errMsg;
 
     showCupertinoModalPopup<void>(
@@ -82,6 +90,49 @@ class _FeedScreenState extends State<FeedScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
           final count = bodyCtrl.text.trim().length;
+          final canShare = !posting && !pickingPhoto && (count > 0 || photoBytes != null);
+
+          Future<void> pickPhoto(ImageSource source) async {
+            if (posting || pickingPhoto) return;
+            setModalState(() {
+              pickingPhoto = true;
+              errMsg = null;
+            });
+            try {
+              final picked = await _imagePicker.pickImage(
+                source: source,
+                maxWidth: 1600,
+                maxHeight: 1600,
+                imageQuality: 84,
+              );
+              if (picked == null) {
+                if (ctx.mounted) setModalState(() => pickingPhoto = false);
+                return;
+              }
+              final raw = await picked.readAsBytes();
+              final clean = ImageMetadataStripper.strip(raw);
+              if (!ctx.mounted) return;
+              if (clean.length > FeedService.maxFeedPhotoBytes) {
+                setModalState(() {
+                  pickingPhoto = false;
+                  errMsg = 'Fotoğraf 8 MB sınırını aşıyor.';
+                });
+                return;
+              }
+              setModalState(() {
+                photoBytes = clean;
+                pickingPhoto = false;
+              });
+            } catch (e) {
+              if (ctx.mounted) {
+                setModalState(() {
+                  pickingPhoto = false;
+                  errMsg = e.toString();
+                });
+              }
+            }
+          }
+
           return CupertinoPageScaffold(
             navigationBar: CupertinoNavigationBar(
               middle: Text(s.newPost),
@@ -91,10 +142,10 @@ class _FeedScreenState extends State<FeedScreen> {
                 child: Text(s.cancel),
               ),
               trailing: HigPointer(
-                enabled: !posting && count > 0,
+                enabled: canShare,
                 child: CupertinoButton(
                   padding: EdgeInsets.zero,
-                  onPressed: (posting || count == 0)
+                  onPressed: !canShare
                       ? null
                       : () async {
                           setModalState(() {
@@ -102,9 +153,10 @@ class _FeedScreenState extends State<FeedScreen> {
                             errMsg = null;
                           });
                           try {
-                            await widget.feedService.createTextPost(
+                            await widget.feedService.createPost(
                               body: bodyCtrl.text,
                               visibility: visibility,
+                              imageBytes: photoBytes,
                             );
                             if (!ctx.mounted) return;
                             Navigator.of(ctx).pop();
@@ -236,8 +288,8 @@ class _FeedScreenState extends State<FeedScreen> {
                         child: CupertinoTextField.borderless(
                           controller: bodyCtrl,
                           placeholder: 'Aklından ne geçiyor?',
-                          minLines: 6,
-                          maxLines: 14,
+                          minLines: 4,
+                          maxLines: 12,
                           maxLength: 2000,
                           autofocus: true,
                           onChanged: (_) => setModalState(() {}),
@@ -256,6 +308,147 @@ class _FeedScreenState extends State<FeedScreen> {
                           ),
                         ),
                       ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        children: [
+                          HigHoverSurface(
+                            onTap: () => pickPhoto(ImageSource.gallery),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 9,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            baseColor: CupertinoColors
+                                .secondarySystemGroupedBackground
+                                .resolveFrom(ctx),
+                            border: Border.all(
+                              color: CupertinoColors.separator.resolveFrom(ctx),
+                              width: 0.6,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (pickingPhoto)
+                                  const CupertinoActivityIndicator(radius: 8)
+                                else
+                                  const Icon(
+                                    CupertinoIcons.photo_fill,
+                                    size: 16,
+                                    color: CupertinoColors.systemBlue,
+                                  ),
+                                const SizedBox(width: 7),
+                                Text(
+                                  s.sendPhotoGallery,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (!kIsWeb)
+                            HigHoverSurface(
+                              onTap: () => pickPhoto(ImageSource.camera),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 9,
+                              ),
+                              borderRadius: BorderRadius.circular(12),
+                              baseColor: CupertinoColors
+                                  .secondarySystemGroupedBackground
+                                  .resolveFrom(ctx),
+                              border: Border.all(
+                                color:
+                                    CupertinoColors.separator.resolveFrom(ctx),
+                                width: 0.6,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    CupertinoIcons.camera_fill,
+                                    size: 16,
+                                    color: CupertinoColors.systemBlue,
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Text(
+                                    s.takePhotoCamera,
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (photoBytes != null) ...[
+                        const SizedBox(height: 12),
+                        Stack(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(14),
+                              child: Image.memory(
+                                photoBytes!,
+                                width: double.infinity,
+                                height: 240,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                            Positioned(
+                              top: 8,
+                              right: 8,
+                              child: HigPointer(
+                                child: GestureDetector(
+                                  onTap: posting
+                                      ? null
+                                      : () => setModalState(
+                                            () => photoBytes = null,
+                                          ),
+                                  child: Container(
+                                    width: 30,
+                                    height: 30,
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xB3000000),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      CupertinoIcons.xmark,
+                                      color: CupertinoColors.white,
+                                      size: 16,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        const Row(
+                          children: [
+                            Icon(
+                              CupertinoIcons.lock_shield_fill,
+                              size: 13,
+                              color: CupertinoColors.systemGreen,
+                            ),
+                            SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                'EXIF ve konum verileri temizlendi · Şifreli depolama',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: CupertinoColors.systemGreen,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       if (errMsg != null) ...[
                         const SizedBox(height: 10),
                         Text(
@@ -332,7 +525,6 @@ class _FeedScreenState extends State<FeedScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final s = AppStrings.of(context);
     final me = widget.authService.currentProfile;
     final posts = widget.feedService.posts;
     final activeFilter = widget.feedService.activeFilter;
@@ -344,7 +536,7 @@ class _FeedScreenState extends State<FeedScreen> {
           child: CustomScrollView(
             slivers: [
               CupertinoSliverNavigationBar(
-                largeTitle: Text(s.tabFeed),
+                largeTitle: const Text('EkipChat'),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -366,8 +558,8 @@ class _FeedScreenState extends State<FeedScreen> {
                         minimumSize: const Size(34, 34),
                         onPressed: _openCreatePostSheet,
                         child: const Icon(
-                          CupertinoIcons.square_pencil,
-                          size: 24,
+                          CupertinoIcons.add,
+                          size: 27,
                         ),
                       ),
                     ),
@@ -382,85 +574,22 @@ class _FeedScreenState extends State<FeedScreen> {
               ),
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-                  child: Column(
-                    children: [
-                      SizedBox(
-                        width: double.infinity,
-                        child: CupertinoSlidingSegmentedControl<String>(
-                          groupValue: activeFilter,
-                          onValueChanged: (v) {
-                            if (v == null || v == activeFilter) return;
-                            HapticFeedback.selectionClick();
-                            unawaited(widget.feedService.refreshFeed(filter: v));
-                          },
-                          children: const {
-                            'all': Padding(
-                              padding: EdgeInsets.symmetric(vertical: 6),
-                              child: Text('Tümü', style: TextStyle(fontSize: 13)),
-                            ),
-                            'following': Padding(
-                              padding: EdgeInsets.symmetric(vertical: 6),
-                              child: Text(
-                                'Takip Edilenler',
-                                style: TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            'close_friends': Padding(
-                              padding: EdgeInsets.symmetric(vertical: 6),
-                              child: Text(
-                                'Yakın Arkadaşlar',
-                                style: TextStyle(fontSize: 13),
-                              ),
-                            ),
-                          },
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      HigHoverSurface(
-                        onTap: _openCreatePostSheet,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
-                        ),
-                        baseColor: CupertinoColors
-                            .secondarySystemGroupedBackground
-                            .resolveFrom(context),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: CupertinoColors.separator.resolveFrom(context),
-                          width: 0.5,
-                        ),
-                        child: Row(
-                          children: [
-                            if (me != null)
-                              HigAvatar(
-                                initials: me.initials,
-                                colorHex: me.avatarColor,
-                                avatarUrl: me.avatarUrl,
-                                size: 36,
-                              ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                'Aklından ne geçiyor? Metin gönderisi paylaş...',
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  color: CupertinoColors.secondaryLabel
-                                      .resolveFrom(context),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            const Icon(
-                              CupertinoIcons.plus_circle_fill,
-                              color: CupertinoColors.systemBlue,
-                              size: 22,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: CupertinoSlidingSegmentedControl<String>(
+                      groupValue: activeFilter,
+                      onValueChanged: (v) {
+                        if (v == null || v == activeFilter) return;
+                        HapticFeedback.selectionClick();
+                        unawaited(widget.feedService.refreshFeed(filter: v));
+                      },
+                      children: const {
+                        'all': HigSegmentLabel('Tümü'),
+                        'following': HigSegmentLabel('Takip Edilenler'),
+                        'close_friends': HigSegmentLabel('Yakın Arkadaşlar'),
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -481,9 +610,9 @@ class _FeedScreenState extends State<FeedScreen> {
                   ),
                 ),
               if (widget.feedService.isLoading && posts.isEmpty)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(child: CupertinoActivityIndicator()),
+                const SliverPadding(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 28),
+                  sliver: HigFeedSkeletonSliver(),
                 )
               else if (posts.isEmpty)
                 SliverFillRemaining(
@@ -511,19 +640,12 @@ class _FeedScreenState extends State<FeedScreen> {
                         Text(
                           activeFilter == 'close_friends'
                               ? 'Yakın arkadaşlara özel henüz gönderi yok. Sağ üstteki yıldız simgesinden Yakın Arkadaşlarını düzenleyebilirsin.'
-                              : 'İlk metin gönderisini paylaş veya sağ üstten arkadaşlarını takip et.',
+                              : 'Sağ üstteki + butonundan ilk gönderini paylaşabilir veya yıldız simgesinden arkadaşlarını takip edebilirsin.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 14,
                             color: CupertinoColors.secondaryLabel
                                 .resolveFrom(context),
-                          ),
-                        ),
-                        const SizedBox(height: 18),
-                        HigPointer(
-                          child: CupertinoButton.filled(
-                            onPressed: _openCreatePostSheet,
-                            child: Text(s.newPost),
                           ),
                         ),
                       ],
@@ -544,6 +666,7 @@ class _FeedScreenState extends State<FeedScreen> {
 
                         return _FeedPostCard(
                           post: post,
+                          feedService: widget.feedService,
                           isOwn: isOwn,
                           canDelete: canDelete,
                           isFollowingAuthor: isFollowingAuthor,
@@ -583,8 +706,165 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 }
 
+class _EncryptedFeedPhoto extends StatefulWidget {
+  final FeedPost post;
+  final FeedService feedService;
+
+  const _EncryptedFeedPhoto({
+    required this.post,
+    required this.feedService,
+  });
+
+  @override
+  State<_EncryptedFeedPhoto> createState() => _EncryptedFeedPhotoState();
+}
+
+class _EncryptedFeedPhotoState extends State<_EncryptedFeedPhoto> {
+  Uint8List? _bytes;
+  bool _loading = true;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _EncryptedFeedPhoto oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id != widget.post.id) {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final cached = widget.feedService.getCachedPostImage(widget.post.id);
+    if (cached != null) {
+      if (mounted) {
+        setState(() {
+          _bytes = cached;
+          _loading = false;
+          _failed = false;
+        });
+      }
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _failed = false;
+      });
+    }
+
+    try {
+      final clear = await widget.feedService.loadPostImage(widget.post);
+      if (mounted) {
+        setState(() {
+          _bytes = clear;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
+      }
+    }
+  }
+
+  void _openViewer() {
+    final bytes = _bytes;
+    if (bytes == null) return;
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoPageScaffold(
+        backgroundColor: CupertinoColors.black,
+        navigationBar: CupertinoNavigationBar(
+          backgroundColor: CupertinoColors.black,
+          leading: CupertinoButton(
+            padding: EdgeInsets.zero,
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Icon(
+              CupertinoIcons.xmark,
+              color: CupertinoColors.white,
+            ),
+          ),
+        ),
+        child: SafeArea(
+          child: Center(
+            child: InteractiveViewer(
+              minScale: 0.8,
+              maxScale: 4.0,
+              child: Image.memory(bytes, fit: BoxFit.contain),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const HigSkeletonBox(
+        width: double.infinity,
+        height: 220,
+        borderRadius: 12,
+      );
+    }
+
+    if (_failed || _bytes == null) {
+      return Container(
+        width: double.infinity,
+        height: 150,
+        decoration: BoxDecoration(
+          color: CupertinoColors.tertiarySystemFill.resolveFrom(context),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Center(
+          child: HigPointer(
+            child: CupertinoButton(
+              onPressed: _load,
+              child: const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(CupertinoIcons.arrow_clockwise, size: 22),
+                  SizedBox(height: 4),
+                  Text('Fotoğraf yüklenemedi · Tekrar dene', style: TextStyle(fontSize: 13)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return HigPointer(
+      child: GestureDetector(
+        onTap: _openViewer,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 380),
+            child: Image.memory(
+              _bytes!,
+              width: double.infinity,
+              fit: BoxFit.cover,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _FeedPostCard extends StatelessWidget {
   final FeedPost post;
+  final FeedService feedService;
   final bool isOwn;
   final bool canDelete;
   final bool isFollowingAuthor;
@@ -596,6 +876,7 @@ class _FeedPostCard extends StatelessWidget {
 
   const _FeedPostCard({
     required this.post,
+    required this.feedService,
     required this.isOwn,
     required this.canDelete,
     required this.isFollowingAuthor,
@@ -676,12 +957,16 @@ class _FeedPostCard extends StatelessWidget {
                     const SizedBox(height: 2),
                     Row(
                       children: [
-                        Text(
-                          '@$username · $relativeTime',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: CupertinoColors.secondaryLabel
-                                .resolveFrom(context),
+                        Flexible(
+                          child: Text(
+                            '@$username · $relativeTime',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: CupertinoColors.secondaryLabel
+                                  .resolveFrom(context),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 6),
@@ -753,11 +1038,17 @@ class _FeedPostCard extends StatelessWidget {
               ],
             ],
           ),
-          const SizedBox(height: 10),
-          Text(
-            post.body,
-            style: const TextStyle(fontSize: 15.5, height: 1.38),
-          ),
+          if (post.hasImage) ...[
+            const SizedBox(height: 10),
+            _EncryptedFeedPhoto(post: post, feedService: feedService),
+          ],
+          if (post.body.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              post.body,
+              style: const TextStyle(fontSize: 15.5, height: 1.38),
+            ),
+          ],
           const SizedBox(height: 12),
           Row(
             children: [
@@ -917,23 +1208,12 @@ class _PeopleAndCloseFriendsScreenState
                         _loadCurrentTab();
                       },
                       children: {
-                        0: const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 6),
-                          child: Text('Kişi Bul', style: TextStyle(fontSize: 13)),
+                        0: const HigSegmentLabel('Kişi Bul'),
+                        1: HigSegmentLabel(
+                          'Yakın (${widget.feedService.closeFriendIds.length})',
                         ),
-                        1: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: Text(
-                            'Yakın (${widget.feedService.closeFriendIds.length})',
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                        ),
-                        2: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: Text(
-                            'Takipçi (${widget.feedService.followerIds.length})',
-                            style: const TextStyle(fontSize: 13),
-                          ),
+                        2: HigSegmentLabel(
+                          'Takipçi (${widget.feedService.followerIds.length})',
                         ),
                       },
                     ),
@@ -950,7 +1230,7 @@ class _PeopleAndCloseFriendsScreenState
                   ),
                 Expanded(
                   child: _loading
-                      ? const Center(child: CupertinoActivityIndicator())
+                      ? const HigPeopleSkeletonList()
                       : _people.isEmpty
                           ? Center(
                               child: Padding(
@@ -1162,7 +1442,7 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
               children: [
                 Expanded(
                   child: _loading
-                      ? const Center(child: CupertinoActivityIndicator())
+                      ? const HigCommentsSkeletonList()
                       : _comments.isEmpty
                           ? Center(
                               child: Text(

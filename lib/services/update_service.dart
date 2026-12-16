@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config/app_config.dart';
+import 'notification_service.dart';
 
 class UpdateInfo {
   final String latestVersion;
@@ -47,7 +48,10 @@ class UpdateService {
   UpdateService._();
 
   static const String _prefSkippedVersion = 'ekipchat_skipped_update_version';
-  static bool _checkedThisLaunch = false;
+  static const String _prefNotifiedVersion = 'ekipchat_notified_update_version';
+  static String? _lastPromptedTag;
+  static bool _dialogShowing = false;
+  static RealtimeChannel? _releaseChannel;
 
   /// Compares two semantic version strings (e.g. "1.0.2" vs "1.0.0").
   /// Returns > 0 if [a] > [b], < 0 if [a] < [b], 0 if equal.
@@ -79,9 +83,9 @@ class UpdateService {
   static Future<UpdateInfo?> fetchAvailableUpdate() async {
     if (kIsWeb || !AppConfig.isConfigured) return null;
     try {
-      final platform = Platform.isIOS
+      final platform = defaultTargetPlatform == TargetPlatform.iOS
           ? 'ios'
-          : (Platform.isAndroid ? 'android' : 'all');
+          : (defaultTargetPlatform == TargetPlatform.android ? 'android' : 'all');
 
       final rows = await Supabase.instance.client
           .from('app_releases')
@@ -117,8 +121,18 @@ class UpdateService {
         downloadUrl: newest.downloadUrl,
       );
 
+      final prefs = await SharedPreferences.getInstance();
+      final lastNotified = prefs.getString(_prefNotifiedVersion);
+      if (lastNotified != effective.versionTag) {
+        await prefs.setString(_prefNotifiedVersion, effective.versionTag);
+        unawaited(
+          NotificationService.showUpdateAvailableNotification(
+            latestVersion: effective.latestVersion,
+          ),
+        );
+      }
+
       if (!effective.isCritical) {
-        final prefs = await SharedPreferences.getInstance();
         final skipped = prefs.getString(_prefSkippedVersion);
         if (skipped == effective.versionTag) {
           return null;
@@ -131,69 +145,112 @@ class UpdateService {
     }
   }
 
-  static Future<void> checkAndPrompt(BuildContext context) async {
-    if (_checkedThisLaunch) return;
-    _checkedThisLaunch = true;
+  static Future<void> checkAndPrompt(
+    BuildContext context, {
+    bool force = false,
+  }) async {
+    if (_dialogShowing) return;
 
     final info = await fetchAvailableUpdate();
     if (info == null || !context.mounted) return;
+    if (!force && !info.isCritical && _lastPromptedTag == info.versionTag) {
+      return;
+    }
+    _lastPromptedTag = info.versionTag;
 
     await showUpdateDialog(context, info);
+  }
+
+  /// Watches `app_releases` via Supabase Realtime so already-open apps notify immediately
+  /// with "Yeni güncelleme geldi" as soon as a release is published.
+  static void startRealtimeWatch(GlobalKey<NavigatorState> navigatorKey) {
+    if (kIsWeb || !AppConfig.isConfigured || _releaseChannel != null) return;
+    try {
+      final client = Supabase.instance.client;
+      _releaseChannel = client
+          .channel('public:app_releases_watch')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.insert,
+            schema: 'public',
+            table: 'app_releases',
+            callback: (_) {
+              final ctx = navigatorKey.currentContext;
+              if (ctx != null && ctx.mounted) {
+                unawaited(checkAndPrompt(ctx, force: true));
+              }
+            },
+          )
+          .subscribe();
+    } catch (_) {}
+  }
+
+  static void stopRealtimeWatch() {
+    final ch = _releaseChannel;
+    _releaseChannel = null;
+    if (ch != null) {
+      unawaited(Supabase.instance.client.removeChannel(ch));
+    }
   }
 
   static Future<void> showUpdateDialog(
     BuildContext context,
     UpdateInfo info,
   ) async {
-    await showCupertinoDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => PopScope(
-        canPop: !info.isCritical,
-        child: CupertinoAlertDialog(
-          title: Text(info.title),
-          content: Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Column(
-              children: [
-                Text(info.message),
-                const SizedBox(height: 8),
-                Text(
-                  'Sürüm: v${info.latestVersion} (${info.buildNumber})',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+    if (_dialogShowing) return;
+    _dialogShowing = true;
+    try {
+      await showCupertinoDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => PopScope(
+          canPop: !info.isCritical,
+          child: CupertinoAlertDialog(
+            title: Text(info.title),
+            content: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                children: [
+                  Text(info.message),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Sürüm: v${info.latestVersion} (${info.buildNumber})',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            if (!info.isCritical)
-              CupertinoDialogAction(
-                onPressed: () async {
-                  final prefs = await SharedPreferences.getInstance();
-                  await prefs.setString(_prefSkippedVersion, info.versionTag);
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                },
-                child: const Text('Güncellemeyi Atla'),
+                ],
               ),
-            CupertinoDialogAction(
-              isDefaultAction: true,
-              onPressed: () async {
-                if (isAllowedDownloadUrl(info.downloadUrl)) {
-                  final uri = Uri.parse(info.downloadUrl.trim());
-                  await launchUrl(uri, mode: LaunchMode.externalApplication);
-                }
-                if (!info.isCritical && ctx.mounted) {
-                  Navigator.of(ctx).pop();
-                }
-              },
-              child: const Text('Güncellemeyi İndir'),
             ),
-          ],
+            actions: [
+              if (!info.isCritical)
+                CupertinoDialogAction(
+                  onPressed: () async {
+                    final prefs = await SharedPreferences.getInstance();
+                    await prefs.setString(_prefSkippedVersion, info.versionTag);
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                  },
+                  child: const Text('Güncellemeyi Atla'),
+                ),
+              CupertinoDialogAction(
+                isDefaultAction: true,
+                onPressed: () async {
+                  if (isAllowedDownloadUrl(info.downloadUrl)) {
+                    final uri = Uri.parse(info.downloadUrl.trim());
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  }
+                  if (!info.isCritical && ctx.mounted) {
+                    Navigator.of(ctx).pop();
+                  }
+                },
+                child: const Text('Güncellemeyi İndir'),
+              ),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _dialogShowing = false;
+    }
   }
 }
