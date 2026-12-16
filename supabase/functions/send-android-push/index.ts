@@ -275,8 +275,8 @@ Deno.serve(async (req) => {
     const conv = convs[0];
     if (!conv) return jsonResponse({ ignored: true });
 
-    const members = await supabaseRest<Array<{ user_id: string }>>(
-      `conversation_members?select=user_id&conversation_id=eq.${encodeURIComponent(convId)}`,
+    const members = await supabaseRest<Array<{ user_id: string; muted_until?: string | null }>>(
+      `conversation_members?select=user_id,muted_until&conversation_id=eq.${encodeURIComponent(convId)}`,
     );
     const recipients = await filterAllowedRecipients(
       convId,
@@ -286,47 +286,113 @@ Deno.serve(async (req) => {
     );
     if (recipients.length === 0) return jsonResponse({ sent: 0 });
 
+    const mentionedIds = new Set<string>(
+      Array.isArray(record.mentioned_user_ids)
+        ? record.mentioned_user_ids.map((id) => String(id))
+        : [],
+    );
+    const nowMs = Date.now();
+    const mutedUntilByUser = new Map<string, number>();
+    for (const m of members) {
+      if (m.muted_until) {
+        const ms = Date.parse(m.muted_until);
+        if (Number.isFinite(ms)) mutedUntilByUser.set(m.user_id, ms);
+      }
+    }
+
+    const mentionedRecipients = recipients.filter((uid) => mentionedIds.has(uid));
+    const normalRecipients = recipients.filter((uid) => {
+      if (mentionedIds.has(uid)) return false;
+      const mutedUntilMs = mutedUntilByUser.get(uid) ?? 0;
+      return mutedUntilMs <= nowMs;
+    });
+
+    if (mentionedRecipients.length === 0 && normalRecipients.length === 0) {
+      return jsonResponse({ sent: 0, skipped_muted: recipients.length });
+    }
+
     const senderName = await resolveDisplayName(actorId);
     const label = messageTypeLabel(msgType);
-    const title = conv.is_group ? ((conv.title ?? "").trim() || "Grup Sohbeti") : senderName;
-    const body = conv.is_group ? `${senderName}: ${label}` : label;
+    const convTitle = (conv.title ?? "").trim() || "Grup Sohbeti";
+    const normalTitle = conv.is_group ? convTitle : senderName;
+    const normalBody = conv.is_group ? `${senderName}: ${label}` : label;
+    const mentionTitle = conv.is_group ? convTitle : senderName;
+    const mentionBody = conv.is_group
+      ? `${senderName} seni ${convTitle} grubunda etiketledi`
+      : `${senderName} senden bahsetti`;
 
-    data = {
-      type: "message",
-      title,
-      body,
-      conversation_id: convId,
-    };
-
-    const inList = recipients.map((id) => encodeURIComponent(id)).join(",");
+    const allRecipients = [...mentionedRecipients, ...normalRecipients];
+    const inList = allRecipients.map((id) => encodeURIComponent(id)).join(",");
     const tokenRows = await supabaseRest<Array<{ user_id: string; token: string }>>(
       `user_push_tokens?select=user_id,token&platform=eq.android&user_id=in.(${inList})`,
     );
     if (tokenRows.length === 0) return jsonResponse({ sent: 0, delivered: 0 });
 
-    const result = await dispatchFcm(
-      JSON.parse(FIREBASE_SA_RAW) as ServiceAccount,
-      tokenRows,
-      data,
-      {
+    const sa = JSON.parse(FIREBASE_SA_RAW) as ServiceAccount;
+    const mentionSet = new Set(mentionedRecipients);
+    const mentionTokens = tokenRows.filter((r) => mentionSet.has(r.user_id));
+    const normalTokens = tokenRows.filter((r) => !mentionSet.has(r.user_id));
+
+    let sent = 0;
+    let failed = 0;
+    let pruned = 0;
+    const deliveredSet = new Set<string>();
+
+    if (normalTokens.length > 0) {
+      const normalData = {
+        type: "message",
+        title: normalTitle,
+        body: normalBody,
+        conversation_id: convId,
+      };
+      const resNormal = await dispatchFcm(sa, normalTokens, normalData, {
         ttl,
         visibleNotification: {
-          title,
-          body,
+          title: normalTitle,
+          body: normalBody,
           channelId: "ekipchat_messages",
           priority: "PRIORITY_HIGH",
           tag: `msg:${convId}`,
         },
-      },
-    );
+      });
+      sent += resNormal.sent;
+      failed += resNormal.failed;
+      pruned += resNormal.pruned;
+      for (const uid of resNormal.deliveredUserIds) deliveredSet.add(uid);
+    }
 
-    if (result.deliveredUserIds.length > 0) {
+    if (mentionTokens.length > 0) {
+      const mentionData = {
+        type: "message",
+        is_mention: "true",
+        title: mentionTitle,
+        body: mentionBody,
+        conversation_id: convId,
+      };
+      const resMention = await dispatchFcm(sa, mentionTokens, mentionData, {
+        ttl,
+        visibleNotification: {
+          title: mentionTitle,
+          body: mentionBody,
+          channelId: "ekipchat_messages",
+          priority: "PRIORITY_HIGH",
+          tag: `mention:${convId}`,
+        },
+      });
+      sent += resMention.sent;
+      failed += resMention.failed;
+      pruned += resMention.pruned;
+      for (const uid of resMention.deliveredUserIds) deliveredSet.add(uid);
+    }
+
+    const deliveredUserIds = Array.from(deliveredSet);
+    if (deliveredUserIds.length > 0) {
       try {
         const msgMs = Date.parse(String(record.created_at ?? ""));
         const deliveredIso = new Date(
           Math.max(Date.now(), Number.isFinite(msgMs) ? msgMs + 1 : 0),
         ).toISOString();
-        const deliveredList = result.deliveredUserIds
+        const deliveredList = deliveredUserIds
           .map((id) => encodeURIComponent(id))
           .join(",");
         await supabaseRest(
@@ -342,10 +408,10 @@ Deno.serve(async (req) => {
     }
 
     return jsonResponse({
-      sent: result.sent,
-      failed: result.failed,
-      pruned: result.pruned,
-      delivered: result.deliveredUserIds.length,
+      sent,
+      failed,
+      pruned,
+      delivered: deliveredUserIds.length,
     });
   }
 

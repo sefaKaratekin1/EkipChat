@@ -706,13 +706,10 @@ class _MessageBubbleState extends State<MessageBubble>
                     ),
                   ],
                 ] else
-                  Text(
+                  _buildMessageText(
+                    context,
                     msg.payload?.text ?? '',
-                    style: TextStyle(
-                      fontSize: 16,
-                      height: 1.28,
-                      color: textColor,
-                    ),
+                    textColor,
                   ),
               ],
               const SizedBox(height: 4),
@@ -919,6 +916,58 @@ class _MessageBubbleState extends State<MessageBubble>
       ),
     ),
     );
+  }
+
+  Widget _buildMessageText(
+    BuildContext context,
+    String text,
+    Color textColor,
+  ) {
+    final regex = RegExp(
+      r'(?:^|(?<=[\s(,.:;!?/\[\]{"\x27]))(@[a-zA-Z0-9_.]{3,24})',
+    );
+    final matches = regex.allMatches(text).toList();
+    if (matches.isEmpty) {
+      return Text(
+        text,
+        style: TextStyle(
+          fontSize: 16,
+          height: 1.28,
+          color: textColor,
+        ),
+      );
+    }
+
+    final mentionStyle = TextStyle(
+      fontSize: 16,
+      height: 1.28,
+      fontWeight: FontWeight.w700,
+      color: widget.isOutgoing
+          ? CupertinoColors.white
+          : CupertinoColors.systemBlue.resolveFrom(context),
+      decoration: widget.isOutgoing ? TextDecoration.underline : null,
+      decorationColor: widget.isOutgoing
+          ? CupertinoColors.white.withValues(alpha: 0.72)
+          : null,
+    );
+    final baseStyle = TextStyle(
+      fontSize: 16,
+      height: 1.28,
+      color: textColor,
+    );
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final m in matches) {
+      if (m.start > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, m.start)));
+      }
+      spans.add(TextSpan(text: m.group(1), style: mentionStyle));
+      cursor = m.end;
+    }
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor)));
+    }
+    return Text.rich(TextSpan(style: baseStyle, children: spans));
   }
 
   String _formatBytes(int bytes) {

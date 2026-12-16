@@ -372,7 +372,9 @@ class ChatService extends ChangeNotifier {
     try {
       final myMemberships = await _client
           .from('conversation_members')
-          .select('conversation_id, last_read_at, hidden_at, cleared_before_at')
+          .select(
+            'conversation_id, last_read_at, hidden_at, cleared_before_at, muted_until',
+          )
           .eq('user_id', myId);
 
       final convIds = <String>[];
@@ -453,10 +455,18 @@ class ChatService extends ChangeNotifier {
                 : lastRead;
         final unreadRows = await _client
             .from('messages')
-            .select('id')
+            .select('id, mentioned_user_ids')
             .eq('conversation_id', cid)
             .neq('sender_id', myId)
             .gt('created_at', unreadCutoff.toUtc().toIso8601String());
+
+        var unreadMentions = 0;
+        for (final ur in unreadRows) {
+          final mList = ur['mentioned_user_ids'];
+          if (mList is List && mList.contains(myId)) {
+            unreadMentions++;
+          }
+        }
 
         built.add(ConversationItem(
           id: cid,
@@ -482,6 +492,7 @@ class ChatService extends ChangeNotifier {
           members: members,
           lastMessage: lastMsg,
           unreadCount: (unreadRows as List).length,
+          unreadMentionCount: unreadMentions,
         ));
       }
 
@@ -915,6 +926,41 @@ class ChatService extends ChangeNotifier {
     );
   }
 
+  /// Extracts mentioned member user IDs (`@username` or `@herkes` / `@everyone`)
+  /// from [text] so servers can route notifications without decrypting message bodies.
+  static List<String> extractMentionedUserIds(
+    String text,
+    List<ConversationMember> members, {
+    String? excludeUserId,
+  }) {
+    if (text.trim().isEmpty || members.isEmpty) return const [];
+    final regex = RegExp(
+      r'(?:^|[\s(,.:;!?/\[\]{"\x27])@([a-zA-Z0-9_.]{3,24})',
+    );
+    final handles = <String>{};
+    for (final m in regex.allMatches(text)) {
+      final h = m.group(1)?.toLowerCase();
+      if (h != null && h.isNotEmpty) handles.add(h);
+    }
+    if (handles.isEmpty) return const [];
+
+    final mentionAll =
+        handles.contains('herkes') || handles.contains('everyone');
+    final result = <String>{};
+    for (final member in members) {
+      if (excludeUserId != null && member.userId == excludeUserId) continue;
+      if (mentionAll) {
+        result.add(member.userId);
+        continue;
+      }
+      final uname = member.profile?.username.toLowerCase();
+      if (uname != null && handles.contains(uname)) {
+        result.add(member.userId);
+      }
+    }
+    return result.toList();
+  }
+
   Future<ModerationPenaltyResult?> sendMessage({
     required String conversationId,
     required String text,
@@ -992,6 +1038,30 @@ class ChatService extends ChangeNotifier {
       epoch: currentEpoch,
     );
 
+    List<String> mentionedUserIds = const [];
+    if (messageType != 'system' &&
+        messageType != 'call' &&
+        payload.text.isNotEmpty) {
+      final localConv = _conversations.cast<ConversationItem?>().firstWhere(
+            (c) => c?.id == conversationId,
+            orElse: () => null,
+          );
+      List<ConversationMember> convMembers = localConv?.members ?? const [];
+      if (convMembers.isEmpty) {
+        final memberRows = await _client
+            .from('conversation_members')
+            .select('*, profiles(${AuthService.publicProfileColumns})')
+            .eq('conversation_id', conversationId);
+        convMembers =
+            memberRows.map((m) => ConversationMember.fromMap(m)).toList();
+      }
+      mentionedUserIds = extractMentionedUserIds(
+        payload.text,
+        convMembers,
+        excludeUserId: myId,
+      );
+    }
+
     final inserted = await _client
         .from('messages')
         .insert({
@@ -1004,6 +1074,8 @@ class ChatService extends ChangeNotifier {
           'msg_salt': sealed.msgSalt,
           'signature': sealed.signature,
           'reply_to_id': replyToId,
+          if (mentionedUserIds.isNotEmpty)
+            'mentioned_user_ids': mentionedUserIds,
         })
         .select()
         .single();
@@ -1331,6 +1403,38 @@ class ChatService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setConversationMute(
+    String conversationId,
+    DateTime? mutedUntil,
+  ) async {
+    final myId = _myId;
+    if (myId == null) return;
+
+    await _client.rpc<void>(
+      'set_conversation_mute',
+      params: {
+        'p_conv_id': conversationId,
+        'p_muted_until': mutedUntil?.toUtc().toIso8601String(),
+      },
+    );
+
+    final idx = _conversations.indexWhere((c) => c.id == conversationId);
+    if (idx != -1) {
+      final conv = _conversations[idx];
+      final updatedMembers = conv.members.map((m) {
+        if (m.userId == myId) {
+          return m.copyWith(
+            mutedUntil: mutedUntil,
+            clearMutedUntil: mutedUntil == null,
+          );
+        }
+        return m;
+      }).toList();
+      _conversations[idx] = conv.copyWith(members: updatedMembers);
+      notifyListeners();
+    }
+  }
+
   Future<void> markConversationRead(String conversationId) async {
     final myId = _myId;
     if (myId == null) return;
@@ -1366,6 +1470,7 @@ class ChatService extends ChangeNotifier {
         }).toList();
         _conversations[idx] = conv.copyWith(
           unreadCount: 0,
+          unreadMentionCount: 0,
           members: updatedMembers,
         );
         notifyListeners();
@@ -1713,26 +1818,45 @@ class ChatService extends ChangeNotifier {
     } else if (raw.senderId != _myId &&
         (_activeConversationId != raw.conversationId || hiddenOnWeb)) {
       unawaited(markConversationsDelivered([raw.conversationId]));
-      final senderName = members
-              .cast<ConversationMember?>()
-              .firstWhere((m) => m?.userId == raw.senderId, orElse: () => null)
-              ?.profile
-              ?.displayName ??
-          'Yeni Mesaj';
-      final body = switch (raw.messageType) {
-        'image' => 'Fotoğraf gönderdi',
-        'file' => 'Dosya gönderdi',
-        'audio' => 'Sesli mesaj gönderdi',
-        'call' => 'Arama',
-        _ => (decrypted.payload?.text.isNotEmpty == true)
-            ? decrypted.payload!.text
-            : 'Şifreli mesaj',
-      };
-      unawaited(NotificationService.showMessageNotification(
-        title: senderName,
-        body: body,
-        conversationId: raw.conversationId,
-      ));
+      final conv = _conversations.cast<ConversationItem?>().firstWhere(
+            (c) => c?.id == raw.conversationId,
+            orElse: () => null,
+          );
+      final isMuted = conv?.amIMuted(_myId ?? '') ?? false;
+      final isMentioned =
+          _myId != null && raw.mentionedUserIds.contains(_myId);
+
+      if (!isMuted || isMentioned) {
+        final senderName = members
+                .cast<ConversationMember?>()
+                .firstWhere(
+                  (m) => m?.userId == raw.senderId,
+                  orElse: () => null,
+                )
+                ?.profile
+                ?.displayName ??
+            'Yeni Mesaj';
+        final body = switch (raw.messageType) {
+          'image' => 'Fotoğraf gönderdi',
+          'file' => 'Dosya gönderdi',
+          'audio' => 'Sesli mesaj gönderdi',
+          'call' => 'Arama',
+          _ => (decrypted.payload?.text.isNotEmpty == true)
+              ? decrypted.payload!.text
+              : 'Şifreli mesaj',
+        };
+        final notifTitle = (isMentioned && conv?.isGroup == true)
+            ? conv!.displayTitle(_myId ?? '')
+            : senderName;
+        final notifBody = (isMentioned && conv?.isGroup == true)
+            ? '$senderName seni etiketledi: $body'
+            : body;
+        unawaited(NotificationService.showMessageNotification(
+          title: notifTitle,
+          body: notifBody,
+          conversationId: raw.conversationId,
+        ));
+      }
     }
 
     await refreshConversations();

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -185,15 +187,100 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
     );
   }
 
+  void _openMuteOptions(ConversationItem conv) {
+    final s = AppStrings.of(context);
+    final myId = widget.authService.currentProfile?.id ?? '';
+    final isMuted = conv.amIMuted(myId);
+
+    Future<void> applyMute(DateTime? until) async {
+      try {
+        await widget.chatService.setConversationMute(conv.id, until);
+      } catch (e) {
+        if (mounted) _showChatError(e.toString());
+      }
+    }
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: Text('${conv.displayTitle(myId)} · ${s.muteNotifications}'),
+        message: Text(
+          conv.isGroup
+              ? 'Sessize aldığınızda normal grup bildirimleri gelmez; ancak @etiketlendiğinizde bildirim almaya devam edersiniz.'
+              : 'Sessize aldığınızda bu sohbetten bildirim gelmez.',
+        ),
+        actions: [
+          if (isMuted)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                unawaited(applyMute(null));
+              },
+              child: Text(s.unmuteNotifications),
+            ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              unawaited(applyMute(DateTime.now().add(const Duration(hours: 1))));
+            },
+            child: Text(s.mute1Hour),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              unawaited(applyMute(DateTime.now().add(const Duration(hours: 8))));
+            },
+            child: Text(s.mute8Hours),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              unawaited(applyMute(DateTime.now().add(const Duration(days: 7))));
+            },
+            child: Text(s.mute1Week),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              unawaited(applyMute(DateTime.utc(2099, 1, 1)));
+            },
+            child: Text(s.muteAlways),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text(s.cancel),
+        ),
+      ),
+    );
+  }
+
   void _showChatActionSheet(ConversationItem conv) {
     final s = AppStrings.of(context);
     final myId = widget.authService.currentProfile?.id ?? '';
+    final isMuted = conv.amIMuted(myId);
     HapticFeedback.mediumImpact();
     showCupertinoModalPopup<void>(
       context: context,
       builder: (ctx) => CupertinoActionSheet(
         title: Text(conv.displayTitle(myId)),
         actions: [
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              if (isMuted) {
+                unawaited(widget.chatService
+                    .setConversationMute(conv.id, null)
+                    .catchError((e) {
+                  if (mounted) _showChatError(e.toString());
+                }));
+              } else {
+                _openMuteOptions(conv);
+              }
+            },
+            child: Text(isMuted ? s.unmuteNotifications : s.muteNotifications),
+          ),
           CupertinoActionSheetAction(
             isDestructiveAction: true,
             onPressed: () {
@@ -223,10 +310,29 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
 
   void _showDesktopChatMenu(ConversationItem conv, Offset globalPosition) {
     final s = AppStrings.of(context);
+    final myId = widget.authService.currentProfile?.id ?? '';
+    final isMuted = conv.amIMuted(myId);
     showHigCursorMenu(
       context: context,
       position: globalPosition,
       actions: [
+        HigContextMenuAction(
+          label: isMuted ? s.unmuteNotifications : s.muteNotifications,
+          icon: isMuted
+              ? CupertinoIcons.bell_fill
+              : CupertinoIcons.bell_slash_fill,
+          onPressed: () {
+            if (isMuted) {
+              unawaited(widget.chatService
+                  .setConversationMute(conv.id, null)
+                  .catchError((e) {
+                if (mounted) _showChatError(e.toString());
+              }));
+            } else {
+              _openMuteOptions(conv);
+            }
+          },
+        ),
         HigContextMenuAction(
           label: s.deleteChat,
           icon: CupertinoIcons.trash,
@@ -484,6 +590,16 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                             const SizedBox(width: 6),
                                             const ModBadge(fontSize: 10),
                                           ],
+                                          if (conv.amIMuted(myId)) ...[
+                                            const SizedBox(width: 6),
+                                            Icon(
+                                              CupertinoIcons.bell_slash_fill,
+                                              size: 13,
+                                              color: CupertinoColors
+                                                  .secondaryLabel
+                                                  .resolveFrom(context),
+                                            ),
+                                          ],
                                         ],
                                       ),
                                     ),
@@ -539,6 +655,29 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                                         ),
                                       ),
                                     ),
+                                    if (conv.unreadMentionCount > 0) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: CupertinoColors.systemBlue
+                                              .withValues(alpha: 0.16),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                        ),
+                                        child: const Text(
+                                          '@',
+                                          style: TextStyle(
+                                            color: CupertinoColors.systemBlue,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                     if (conv.unreadCount > 0) ...[
                                       const SizedBox(width: 8),
                                       Container(

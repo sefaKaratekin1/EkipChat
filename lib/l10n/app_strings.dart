@@ -119,6 +119,13 @@ class AppStrings {
       : 'Delete this conversation from your chat list?';
   String get forgotPassword => isTr ? 'Şifremi Unuttum' : 'Forgot Password';
   String get groupSettings => isTr ? 'Grup Ayarları' : 'Group Settings';
+  String get muteNotifications => isTr ? 'Bildirimleri Sessize Al' : 'Mute Notifications';
+  String get unmuteNotifications => isTr ? 'Bildirimlerin Sesini Aç' : 'Unmute Notifications';
+  String get notificationsMuted => isTr ? 'Bildirimler Sessizde' : 'Notifications Muted';
+  String get mute1Hour => isTr ? '1 Saat' : '1 Hour';
+  String get mute8Hours => isTr ? '8 Saat' : '8 Hours';
+  String get mute1Week => isTr ? '1 Hafta' : '1 Week';
+  String get muteAlways => isTr ? 'Süresiz' : 'Always';
   String get deleteAccount => isTr ? 'Hesabımı Sil' : 'Delete My Account';
   String get nsfwBlurWarning => isTr
       ? 'Bu görüntü bazı kullanıcıları rahatsız edebilir'

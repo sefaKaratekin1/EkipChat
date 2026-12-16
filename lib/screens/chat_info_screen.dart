@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/models.dart';
@@ -656,6 +659,86 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
     );
   }
 
+  void _showMuteOptions(ConversationItem conv) {
+    final s = AppStrings.of(context);
+    final myId = widget.authService.currentProfile?.id ?? '';
+    final isMuted = conv.amIMuted(myId);
+
+    Future<void> applyMute(DateTime? until) async {
+      try {
+        await widget.chatService.setConversationMute(conv.id, until);
+      } catch (e) {
+        if (mounted) _showBlockError(e.toString());
+      }
+    }
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: Text(s.muteNotifications),
+        message: Text(
+          conv.isGroup
+              ? 'Sessize alınsa bile @etiketlendiğiniz mesajlarda bildirim almaya devam edersiniz.'
+              : 'Bu sohbetten gelecek bildirimleri geçici veya süresiz olarak kapatın.',
+        ),
+        actions: [
+          if (isMuted)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                unawaited(applyMute(null));
+              },
+              child: Text(s.unmuteNotifications),
+            ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              unawaited(applyMute(DateTime.now().add(const Duration(hours: 1))));
+            },
+            child: Text(s.mute1Hour),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              unawaited(applyMute(DateTime.now().add(const Duration(hours: 8))));
+            },
+            child: Text(s.mute8Hours),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              unawaited(applyMute(DateTime.now().add(const Duration(days: 7))));
+            },
+            child: Text(s.mute1Week),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              unawaited(applyMute(DateTime.utc(2099, 1, 1)));
+            },
+            child: Text(s.muteAlways),
+          ),
+        ],
+        cancelButton: CupertinoActionSheetAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text(s.cancel),
+        ),
+      ),
+    );
+  }
+
+  String _muteStatusLabel(ConversationItem conv, String myId) {
+    final until = conv.myMutedUntil(myId);
+    if (until == null || !until.isAfter(DateTime.now())) {
+      return 'Açık';
+    }
+    if (until.year >= 2090) {
+      return 'Süresiz Sessiz';
+    }
+    return DateFormat('dd.MM HH:mm').format(until.toLocal());
+  }
+
   void _confirmLeaveGroup(ConversationItem conv) {
     final s = AppStrings.of(context);
     showCupertinoDialog<void>(
@@ -871,6 +954,31 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                   ),
                 ],
               ),
+            ),
+            CupertinoListSection.insetGrouped(
+              children: [
+                HigListTile(
+                  leading: Icon(
+                    conv.amIMuted(myId)
+                        ? CupertinoIcons.bell_slash_fill
+                        : CupertinoIcons.bell_fill,
+                    color: conv.amIMuted(myId)
+                        ? CupertinoColors.systemOrange
+                        : CupertinoColors.systemBlue,
+                  ),
+                  title: Text(
+                    conv.amIMuted(myId)
+                        ? s.notificationsMuted
+                        : 'Bildirimler',
+                  ),
+                  subtitle: conv.isGroup && conv.amIMuted(myId)
+                      ? const Text('@etiketlemeler yine de bildirim gönderir')
+                      : null,
+                  additionalInfo: Text(_muteStatusLabel(conv, myId)),
+                  trailing: const CupertinoListTileChevron(),
+                  onTap: () => _showMuteOptions(conv),
+                ),
+              ],
             ),
             if (!conv.isGroup && peer != null)
               CupertinoListSection.insetGrouped(

@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.24+24` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.25+25` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -57,6 +57,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
      - `013_push_service_role_grants.sql`: `send-android-push` Edge Function için en az yetkili `service_role` tablo izinleri (`conversations`, `conversation_members`, `profiles`, `user_blocks`, `group_moderation_states`, `user_push_tokens`).
      - `014_nsfw_moderation_and_calls.sql`: Grup `nsfw_filter_enabled` kilidi & `set_group_nsfw_filter`, yönetici mesaj silme (`messages.deleted_by_admin` & `admin_delete_message`), kişiye özel `"Benden Sil"` (`message_hidden_for_users`) ve `leave_call` sonlandırma düzeltmesi.
       - `015_group_settings_reset_and_account.sql`: `"Benden Sil"` `UPDATE` RLS/izni düzeltmesi (`hidden_update_own`), sohbet gizleme/temizleme (`conversation_members.hidden_at`, `cleared_before_at`, `delete_conversation_for_me`), grup avatarı & granüler grup ayarları (`allow_member_name_edit`, `allow_member_desc_edit`, `allow_member_avatar_edit`, `allow_member_add_users`, `update_group_settings`, `update_group_details`), `password_reset_codes` + `mod_issue_password_reset_code` RPC'si ve `reset-password-with-code` / `delete-my-account` Edge Function'ları için en az yetkili `service_role` izinleri.
+      - `016_mute_and_mentions.sql`: Sohbet/grup sessize alma (`conversation_members.muted_until`, `set_conversation_mute` RPC) ve E2EE uyumlu `@etiketleme` (`messages.mentioned_user_ids` + GIN indeksi); sessizdeki sohbetlerde etiketlenince Android FCM + uygulama içi bildirimlerin iletilmesi.
 3. **iOS Kurulum Aracı (Ücretsiz Apple ID):**
    - Ücretli Apple Developer hesabı olmadığı için `EkipChat-unsigned.ipa` üretilir; kullanıcılar **AltStore / SideStore / Sideloadly / TrollStore** ile kurar.
    - Kısıt: Ücretsiz hesapla APNs / VoIP PushKit çalışmadığından uygulama tamamen kapatıldığında uzak push gelmez; uygulama açıkken/arka planda yerel bildirimler (`flutter_local_notifications`) çalışır.
@@ -94,7 +95,13 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.24+24`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.25+25`)
+
+- **`v1.0.25+25` Güncellemesi:**
+  - **Sohbet & Grup Sessize Alma (`muted_until`):** Sohbet listesinden (basılı tut / sağ tık) veya Sohbet/Grup Bilgisi ekranından 1 saat, 8 saat, 1 hafta veya süresiz sessize alma / sesi açma (`set_conversation_mute` RPC) eklendi; sessize alınan sohbetlerde `🔕` ikonu gösterilir.
+  - **E2EE Uyumlu `@Etiketleme` (`mentioned_user_ids`) ve Sessizliği Delen Bildirimler:** Grup sohbetlerinde `@` yazınca canlı üye + `@herkes` seçici açılır, mesaj balonlarında `@etiket` vurgulanır ve grup sessizde olsa bile etiketlenen kişilere hem kapalı-uygulama Android FCM push (`send-android-push` v7) hem de uygulama içi/Web bildirimi gönderilir; sohbet listesinde etiketlenen gruplarda `@` rozeti gösterilir.
+  - **Web `Enter` Gönderme & iOS Tarzı Geri Al Çubuğu:** Masaüstü Web'de `Enter` mesaj gönderip `Shift+Enter` alt satıra geçer; "Benden Sil" sonrası 3 saniyelik açık gri + iOS mavisi "Geri Al" çubuğu iyileştirildi.
+  - **CI Dayanıklılığı:** `.github/workflows/build.yml` içine Gradle önbelleği, Google Maven Central aynası (`init.d/maven-mirrors.gradle`) ve Android APK derlemesi için 3 denemeli retry eklendi.
 
 - **`v1.0.24+24` Güncellemesi:**
   - **"Benden Sil" `42501` Düzeltmesi ve 3 Saniyelik Geri Al:** `message_hidden_for_users` `UPDATE` izni/politikası eklendi (`015_group_settings_reset_and_account.sql`) ve mesajı kendinden sildikten sonra 3 saniye boyunca altta **"Bu mesaj sizden silindi"** + **"Geri Al"** çubuğu eklendi.

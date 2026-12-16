@@ -138,6 +138,7 @@ class ConversationMember {
   final DateTime? lastDeliveredAt;
   final DateTime? hiddenAt;
   final DateTime? clearedBeforeAt;
+  final DateTime? mutedUntil;
   final UserProfile? profile;
 
   const ConversationMember({
@@ -148,10 +149,12 @@ class ConversationMember {
     this.lastDeliveredAt,
     this.hiddenAt,
     this.clearedBeforeAt,
+    this.mutedUntil,
     this.profile,
   });
 
   bool get isAdmin => role == 'admin';
+  bool get isMuted => mutedUntil != null && mutedUntil!.isAfter(DateTime.now());
 
   ConversationMember copyWith({
     String? role,
@@ -160,6 +163,8 @@ class ConversationMember {
     DateTime? hiddenAt,
     bool clearHiddenAt = false,
     DateTime? clearedBeforeAt,
+    DateTime? mutedUntil,
+    bool clearMutedUntil = false,
     UserProfile? profile,
   }) {
     return ConversationMember(
@@ -170,6 +175,7 @@ class ConversationMember {
       lastDeliveredAt: lastDeliveredAt ?? this.lastDeliveredAt,
       hiddenAt: clearHiddenAt ? null : (hiddenAt ?? this.hiddenAt),
       clearedBeforeAt: clearedBeforeAt ?? this.clearedBeforeAt,
+      mutedUntil: clearMutedUntil ? null : (mutedUntil ?? this.mutedUntil),
       profile: profile ?? this.profile,
     );
   }
@@ -190,6 +196,9 @@ class ConversationMember {
           : null,
       clearedBeforeAt: map['cleared_before_at'] != null
           ? DateTime.tryParse(map['cleared_before_at'] as String)
+          : null,
+      mutedUntil: map['muted_until'] != null
+          ? DateTime.tryParse(map['muted_until'] as String)
           : null,
       profile: profileRaw is Map<String, dynamic>
           ? UserProfile.fromMap(profileRaw)
@@ -275,6 +284,7 @@ class ChatMessage {
   final DateTime? editedAt;
   final bool isDeleted;
   final bool deletedByAdmin;
+  final List<String> mentionedUserIds;
   final DateTime createdAt;
 
   // Client-decrypted fields
@@ -296,6 +306,7 @@ class ChatMessage {
     required this.editedAt,
     required this.isDeleted,
     this.deletedByAdmin = false,
+    this.mentionedUserIds = const [],
     required this.createdAt,
     this.payload,
     this.decryptionFailed = false,
@@ -303,6 +314,10 @@ class ChatMessage {
   });
 
   factory ChatMessage.fromMap(Map<String, dynamic> map) {
+    final rawMentions = map['mentioned_user_ids'];
+    final mentions = rawMentions is List
+        ? rawMentions.map((e) => e.toString()).toList()
+        : const <String>[];
     return ChatMessage(
       id: map['id'] as String,
       conversationId: map['conversation_id'] as String,
@@ -319,6 +334,7 @@ class ChatMessage {
           : null,
       isDeleted: map['is_deleted'] as bool? ?? false,
       deletedByAdmin: map['deleted_by_admin'] as bool? ?? false,
+      mentionedUserIds: mentions,
       createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
           DateTime.now(),
     );
@@ -335,6 +351,7 @@ class ChatMessage {
     DateTime? editedAt,
     bool? isDeleted,
     bool? deletedByAdmin,
+    List<String>? mentionedUserIds,
   }) {
     return ChatMessage(
       id: id,
@@ -350,6 +367,7 @@ class ChatMessage {
       editedAt: editedAt ?? this.editedAt,
       isDeleted: isDeleted ?? this.isDeleted,
       deletedByAdmin: deletedByAdmin ?? this.deletedByAdmin,
+      mentionedUserIds: mentionedUserIds ?? this.mentionedUserIds,
       createdAt: createdAt,
       payload: payload ?? this.payload,
       decryptionFailed: decryptionFailed ?? this.decryptionFailed,
@@ -378,6 +396,7 @@ class ConversationItem {
   final List<ConversationMember> members;
   final ChatMessage? lastMessage;
   final int unreadCount;
+  final int unreadMentionCount;
 
   const ConversationItem({
     required this.id,
@@ -399,6 +418,7 @@ class ConversationItem {
     this.members = const [],
     this.lastMessage,
     this.unreadCount = 0,
+    this.unreadMentionCount = 0,
   });
 
   UserProfile? peerProfile(String myUserId) {
@@ -453,6 +473,20 @@ class ConversationItem {
     return false;
   }
 
+  DateTime? myMutedUntil(String myUserId) {
+    for (final m in members) {
+      if (m.userId == myUserId) return m.mutedUntil;
+    }
+    return null;
+  }
+
+  bool amIMuted(String myUserId) {
+    for (final m in members) {
+      if (m.userId == myUserId) return m.isMuted;
+    }
+    return false;
+  }
+
   MessageDeliveryStatus deliveryStatusFor(ChatMessage msg, String myUserId) {
     final others = members.where((m) => m.userId != myUserId).toList();
     if (others.isEmpty) return MessageDeliveryStatus.sent;
@@ -489,6 +523,7 @@ class ConversationItem {
     ChatMessage? lastMessage,
     bool clearLastMessage = false,
     int? unreadCount,
+    int? unreadMentionCount,
   }) {
     return ConversationItem(
       id: id,
@@ -512,6 +547,7 @@ class ConversationItem {
       members: members ?? this.members,
       lastMessage: clearLastMessage ? null : (lastMessage ?? this.lastMessage),
       unreadCount: unreadCount ?? this.unreadCount,
+      unreadMentionCount: unreadMentionCount ?? this.unreadMentionCount,
     );
   }
 }

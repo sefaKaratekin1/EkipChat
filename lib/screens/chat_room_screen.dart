@@ -86,6 +86,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
   ChatMessage? _editingMessage;
   ChatMessage? _recentlyHiddenMessage;
   Timer? _undoHideTimer;
+  String? _mentionQuery;
+  int _mentionTriggerIndex = -1;
 
   @override
   void initState() {
@@ -176,7 +178,76 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     return null;
   }
 
+  void _updateMentionAutocomplete(String text) {
+    final conv = _conv;
+    if (conv == null || !conv.isGroup) {
+      if (_mentionQuery != null) {
+        _mentionQuery = null;
+        _mentionTriggerIndex = -1;
+      }
+      return;
+    }
+    final sel = _inputController.selection;
+    final cursor = sel.isValid ? sel.baseOffset : text.length;
+    if (cursor <= 0 || cursor > text.length) {
+      _mentionQuery = null;
+      _mentionTriggerIndex = -1;
+      return;
+    }
+    final before = text.substring(0, cursor);
+    final match = RegExp(
+      r'(?:^|[\s(,.:;!?/\[\]{"\x27])@([a-zA-Z0-9_.]{0,24})$',
+    ).firstMatch(before);
+    if (match != null) {
+      _mentionQuery = (match.group(1) ?? '').toLowerCase();
+      _mentionTriggerIndex = before.lastIndexOf('@');
+    } else {
+      _mentionQuery = null;
+      _mentionTriggerIndex = -1;
+    }
+  }
+
+  void _insertMention(String handle) {
+    final text = _inputController.text;
+    final sel = _inputController.selection;
+    final cursor = sel.isValid ? sel.baseOffset : text.length;
+    final start = _mentionTriggerIndex;
+    if (start < 0 || start > cursor || cursor > text.length) return;
+
+    final inserted = '@$handle ';
+    final nextText =
+        text.substring(0, start) + inserted + text.substring(cursor);
+    final nextCursor = start + inserted.length;
+    _inputController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextCursor),
+    );
+    setState(() {
+      _mentionQuery = null;
+      _mentionTriggerIndex = -1;
+    });
+    _inputFocusNode.requestFocus();
+  }
+
+  List<ConversationMember> _matchingMentionMembers(
+    ConversationItem conv,
+    String myId,
+    String query,
+  ) {
+    final matches = conv.members.where((m) {
+      final p = m.profile;
+      if (p == null || m.userId == myId) return false;
+      if (query.isEmpty) return true;
+      return p.username.toLowerCase().contains(query) ||
+          p.displayName.toLowerCase().contains(query);
+    }).toList()
+      ..sort((a, b) => (a.profile?.username ?? '')
+          .compareTo(b.profile?.username ?? ''));
+    return matches;
+  }
+
   void _onTextChanged(String text) {
+    _updateMentionAutocomplete(text);
     setState(() {});
     final hasText = text.trim().isNotEmpty;
     final now = DateTime.now();
@@ -244,6 +315,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     if (text.isEmpty || _sending) return;
 
     _inputController.clear();
+    _mentionQuery = null;
+    _mentionTriggerIndex = -1;
     _typingDebounce?.cancel();
     if (_sentTypingTrue) {
       _sentTypingTrue = false;
@@ -1696,6 +1769,94 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                   ),
                 ),
               ),
+            if (_mentionQuery != null && conv != null && conv.isGroup) ...[
+              Builder(
+                builder: (context) {
+                  final q = _mentionQuery!;
+                  final matches = _matchingMentionMembers(conv, myId, q);
+                  final showEveryone = q.isEmpty ||
+                      'herkes'.startsWith(q) ||
+                      'everyone'.startsWith(q);
+                  if (!showEveryone && matches.isEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  return Container(
+                    constraints: const BoxConstraints(maxHeight: 196),
+                    decoration: BoxDecoration(
+                      color: CupertinoColors.secondarySystemGroupedBackground
+                          .resolveFrom(context),
+                      border: Border(
+                        top: BorderSide(
+                          color: CupertinoColors.separator.resolveFrom(context),
+                          width: 0.5,
+                        ),
+                      ),
+                    ),
+                    child: ListView(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      children: [
+                        if (showEveryone)
+                          HigListTile(
+                            leading: Container(
+                              width: 32,
+                              height: 32,
+                              decoration: BoxDecoration(
+                                color: CupertinoColors.systemBlue
+                                    .withValues(alpha: 0.16),
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: const Text(
+                                '@',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: CupertinoColors.systemBlue,
+                                ),
+                              ),
+                            ),
+                            title: const Text(
+                              '@herkes',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              'Tüm grup üyelerini etiketle (sessizde bile uyarır)',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            onTap: () => _insertMention('herkes'),
+                          ),
+                        ...matches.map((m) {
+                          final p = m.profile!;
+                          return HigListTile(
+                            leading: HigAvatar(
+                              initials: p.initials,
+                              colorHex: p.avatarColor,
+                              avatarUrl: p.avatarUrl,
+                              size: 32,
+                            ),
+                            title: Text(
+                              p.displayName,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14,
+                              ),
+                            ),
+                            subtitle: Text(
+                              '@${p.username}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            onTap: () => _insertMention(p.username),
+                          );
+                        }),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
             if (!isDmBlocked && (_replyingTo != null || _editingMessage != null))
               Container(
                 padding:
