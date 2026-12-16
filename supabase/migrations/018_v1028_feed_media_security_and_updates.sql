@@ -116,10 +116,9 @@ GRANT EXECUTE ON FUNCTION public.is_dm_blocked(uuid, uuid) TO authenticated;
 REVOKE ALL ON FUNCTION public.is_user_restricted_in_conversation(uuid, uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.is_user_restricted_in_conversation(uuid, uuid) TO authenticated;
 
--- 4. Private fallback bucket for encrypted Feed photos (Edge Function service_role access only)
-INSERT INTO storage.buckets (id, name, public, file_size_limit)
-VALUES ('feed-media', 'feed-media', false, 15728640)
-ON CONFLICT (id) DO NOTHING;
+-- 4. Ensure no feed-media bucket exists in Supabase Storage (Feed photos go exclusively to 1 TB Google Drive)
+DELETE FROM storage.objects WHERE bucket_id = 'feed-media';
+DELETE FROM storage.buckets WHERE id = 'feed-media';
 
 -- 5. Enable Supabase Realtime on app_releases for instant in-app update notifications
 DO $$

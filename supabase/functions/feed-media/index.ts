@@ -1,6 +1,6 @@
 // Supabase Edge Function: feed-media
-// Stores and serves AES-256-GCM encrypted Feed photos using 1 TB Google Drive OAuth v3
-// when Google Drive secrets are configured, with seamless private Supabase Storage fallback.
+// Stores and serves AES-256-GCM encrypted Feed photos exclusively via 1 TB Google Drive OAuth v3.
+// Zero feed photos are ever stored inside Supabase Storage.
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -13,7 +13,7 @@ const GOOGLE_DRIVE_FOLDER_ID = (Deno.env.get("GOOGLE_DRIVE_FOLDER_ID") ?? "").tr
 
 const MAX_ENCRYPTED_BYTES = 12 * 1024 * 1024;
 const MIN_ENCRYPTED_BYTES = 28;
-const FEED_BUCKET = "feed-media";
+const DEFAULT_FOLDER_NAME = "EkipChat_Feed_Media";
 
 const corsHeaders: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -22,6 +22,7 @@ const corsHeaders: Record<string, string> = {
 };
 
 let cachedDriveToken: { token: string; expiresAtMs: number } | null = null;
+let cachedFolderId: string | null = GOOGLE_DRIVE_FOLDER_ID || null;
 
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -92,19 +93,63 @@ async function getGoogleDriveAccessToken(): Promise<string> {
   return cachedDriveToken.token;
 }
 
+async function resolveTargetDriveFolderId(token: string): Promise<string> {
+  if (cachedFolderId) return cachedFolderId;
+
+  const query = `name = '${DEFAULT_FOLDER_NAME}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
+  const searchRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id)&pageSize=1`,
+    {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
+  if (searchRes.ok) {
+    const found = (await searchRes.json()) as { files?: Array<{ id?: string }> };
+    const existingId = found.files?.[0]?.id;
+    if (existingId) {
+      cachedFolderId = existingId;
+      return existingId;
+    }
+  }
+
+  const createRes = await fetch(
+    "https://www.googleapis.com/drive/v3/files?fields=id",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: DEFAULT_FOLDER_NAME,
+        mimeType: "application/vnd.google-apps.folder",
+      }),
+    },
+  );
+  if (!createRes.ok) {
+    throw new Error(`Google Drive klasörü oluşturulamadı (${createRes.status}): ${await createRes.text()}`);
+  }
+  const created = (await createRes.json()) as { id?: string };
+  if (!created.id) {
+    throw new Error("Google Drive klasör kimliği alınamadı.");
+  }
+  cachedFolderId = created.id;
+  return created.id;
+}
+
 async function uploadToGoogleDrive(
   userId: string,
   bytes: Uint8Array,
 ): Promise<string> {
   const token = await getGoogleDriveAccessToken();
+  const folderId = await resolveTargetDriveFolderId(token);
   const fileName = `ekipchat_${userId}_${crypto.randomUUID()}.enc`;
   const metadata: Record<string, unknown> = {
     name: fileName,
     mimeType: "application/octet-stream",
+    parents: [folderId],
   };
-  if (GOOGLE_DRIVE_FOLDER_ID) {
-    metadata.parents = [GOOGLE_DRIVE_FOLDER_ID];
-  }
 
   const boundary = `ekipchat_${crypto.randomUUID().replace(/-/g, "")}`;
   const enc = new TextEncoder();
@@ -179,78 +224,6 @@ async function verifyDriveFileOwner(driveFileId: string, userId: string): Promis
   return typeof meta.name === "string" && meta.name.startsWith(`ekipchat_${userId}_`);
 }
 
-function encodeStoragePath(objectPath: string): string {
-  return objectPath
-    .split("/")
-    .map((seg) => encodeURIComponent(seg))
-    .join("/");
-}
-
-async function uploadToFallbackBucket(
-  userId: string,
-  bytes: Uint8Array,
-): Promise<string> {
-  const objectPath = `${userId}/${crypto.randomUUID()}.enc`;
-  const res = await fetch(
-    `${SUPABASE_URL}/storage/v1/object/${FEED_BUCKET}/${encodeStoragePath(objectPath)}`,
-    {
-      method: "POST",
-      headers: {
-        apikey: SUPABASE_SERVICE_ROLE_KEY,
-        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-        "Content-Type": "application/octet-stream",
-        "x-upsert": "false",
-      },
-      body: bytes,
-    },
-  );
-  if (!res.ok) {
-    throw new Error(`Depolama yükleme hatası (${res.status}): ${await res.text()}`);
-  }
-  return `sb:${objectPath}`;
-}
-
-async function downloadFromFallbackBucket(objectPath: string): Promise<Uint8Array> {
-  const res = await fetch(
-    `${SUPABASE_URL}/storage/v1/object/${FEED_BUCKET}/${encodeStoragePath(objectPath)}`,
-    {
-      method: "GET",
-      headers: {
-        apikey: SUPABASE_SERVICE_ROLE_KEY,
-        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-      },
-    },
-  );
-  if (!res.ok) {
-    throw new Error(`Depolama indirme hatası (${res.status})`);
-  }
-  return new Uint8Array(await res.arrayBuffer());
-}
-
-async function deleteFromFallbackBucket(objectPath: string): Promise<void> {
-  await fetch(
-    `${SUPABASE_URL}/storage/v1/object/${FEED_BUCKET}/${encodeStoragePath(objectPath)}`,
-    {
-      method: "DELETE",
-      headers: {
-        apikey: SUPABASE_SERVICE_ROLE_KEY,
-        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-      },
-    },
-  );
-}
-
-async function deleteMediaByRef(fileRef: string): Promise<void> {
-  if (fileRef.startsWith("sb:")) {
-    await deleteFromFallbackBucket(fileRef.slice(3));
-    return;
-  }
-  const driveId = fileRef.startsWith("gdrive:") ? fileRef.slice(7) : fileRef;
-  if (driveId && hasGoogleDriveConfig()) {
-    await deleteFromGoogleDrive(driveId);
-  }
-}
-
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -303,6 +276,16 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    if (!hasGoogleDriveConfig()) {
+      return jsonResponse(
+        {
+          error:
+            "1 TB Google Drive depolama bağlantısı henüz yapılandırılmadı.",
+        },
+        503,
+      );
+    }
+
     if (action === "upload") {
       const encryptedB64 = String(body.encryptedB64 ?? "");
       if (!encryptedB64) {
@@ -316,14 +299,10 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const useDrive = hasGoogleDriveConfig();
-      const fileRef = useDrive
-        ? await uploadToGoogleDrive(viewerId, bytes)
-        : await uploadToFallbackBucket(viewerId, bytes);
-
+      const fileRef = await uploadToGoogleDrive(viewerId, bytes);
       return jsonResponse({
         fileRef,
-        storage: useDrive ? "google_drive" : "supabase_fallback",
+        storage: "google_drive",
       });
     }
 
@@ -378,16 +357,8 @@ Deno.serve(async (req: Request) => {
       }
 
       const fileRef = post.drive_file_id;
-      let bytes: Uint8Array;
-      if (fileRef.startsWith("sb:")) {
-        bytes = await downloadFromFallbackBucket(fileRef.slice(3));
-      } else {
-        if (!hasGoogleDriveConfig()) {
-          return jsonResponse({ error: "Google Drive yapılandırılmamış." }, 503);
-        }
-        const driveId = fileRef.startsWith("gdrive:") ? fileRef.slice(7) : fileRef;
-        bytes = await downloadFromGoogleDrive(driveId);
-      }
+      const driveId = fileRef.startsWith("gdrive:") ? fileRef.slice(7) : fileRef;
+      const bytes = await downloadFromGoogleDrive(driveId);
 
       return jsonResponse({ encryptedB64: bytesToBase64(bytes) });
     }
@@ -438,7 +409,12 @@ Deno.serve(async (req: Request) => {
       }
 
       if (post.drive_file_id) {
-        await deleteMediaByRef(post.drive_file_id).catch(() => {});
+        const driveId = post.drive_file_id.startsWith("gdrive:")
+          ? post.drive_file_id.slice(7)
+          : post.drive_file_id;
+        if (driveId) {
+          await deleteFromGoogleDrive(driveId).catch(() => {});
+        }
       }
       return jsonResponse({ ok: true });
     }
@@ -448,11 +424,7 @@ Deno.serve(async (req: Request) => {
       if (!fileRef) {
         return jsonResponse({ error: "fileRef eksik." }, 400);
       }
-      if (fileRef.startsWith(`sb:${viewerId}/`)) {
-        await deleteFromFallbackBucket(fileRef.slice(3)).catch(() => {});
-        return jsonResponse({ ok: true });
-      }
-      if (fileRef.startsWith("gdrive:") && hasGoogleDriveConfig()) {
+      if (fileRef.startsWith("gdrive:")) {
         const driveId = fileRef.slice(7);
         const owned = await verifyDriveFileOwner(driveId, viewerId);
         if (!owned) {
