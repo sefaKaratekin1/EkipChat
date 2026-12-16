@@ -116,9 +116,7 @@ GRANT EXECUTE ON FUNCTION public.is_dm_blocked(uuid, uuid) TO authenticated;
 REVOKE ALL ON FUNCTION public.is_user_restricted_in_conversation(uuid, uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.is_user_restricted_in_conversation(uuid, uuid) TO authenticated;
 
--- 4. Ensure no feed-media bucket exists in Supabase Storage (Feed photos go exclusively to 1 TB Google Drive)
-DELETE FROM storage.objects WHERE bucket_id = 'feed-media';
-DELETE FROM storage.buckets WHERE id = 'feed-media';
+-- 4. Feed photos are stored exclusively on 1 TB Google Drive via the feed-media Edge Function (zero photos in Supabase Storage)
 
 -- 5. Enable Supabase Realtime on app_releases for instant in-app update notifications
 DO $$
