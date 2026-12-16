@@ -8,7 +8,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ## 1. Proje Özeti ve Hedefler
 - **Uygulama Adı:** EkipChat (`com.ekipchat.ekip_chat`)
-- **Mevcut Sürüm:** `1.0.25+25` (`pubspec.yaml` ve `lib/config/app_config.dart`)
+- **Mevcut Sürüm:** `1.0.26+26` (`pubspec.yaml` ve `lib/config/app_config.dart`)
 - **Teknoloji:** Flutter (Apple Human Interface Guidelines / `Cupertino` ağırlıklı tasarım, TR varsayılan + EN destekli, Sistem/Açık/Koyu tema) + Supabase (Ücretsiz Plan).
 - **Temel Kurallar:**
   - Yalnızca **kullanıcı adı + şifre** ile kayıt/giriş (e-posta veya telefon doğrulaması yok).
@@ -58,6 +58,7 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
      - `014_nsfw_moderation_and_calls.sql`: Grup `nsfw_filter_enabled` kilidi & `set_group_nsfw_filter`, yönetici mesaj silme (`messages.deleted_by_admin` & `admin_delete_message`), kişiye özel `"Benden Sil"` (`message_hidden_for_users`) ve `leave_call` sonlandırma düzeltmesi.
       - `015_group_settings_reset_and_account.sql`: `"Benden Sil"` `UPDATE` RLS/izni düzeltmesi (`hidden_update_own`), sohbet gizleme/temizleme (`conversation_members.hidden_at`, `cleared_before_at`, `delete_conversation_for_me`), grup avatarı & granüler grup ayarları (`allow_member_name_edit`, `allow_member_desc_edit`, `allow_member_avatar_edit`, `allow_member_add_users`, `update_group_settings`, `update_group_details`), `password_reset_codes` + `mod_issue_password_reset_code` RPC'si ve `reset-password-with-code` / `delete-my-account` Edge Function'ları için en az yetkili `service_role` izinleri.
       - `016_mute_and_mentions.sql`: Sohbet/grup sessize alma (`conversation_members.muted_until`, `set_conversation_mute` RPC) ve E2EE uyumlu `@etiketleme` (`messages.mentioned_user_ids` + GIN indeksi); sessizdeki sohbetlerde etiketlenince Android FCM + uygulama içi bildirimlerin iletilmesi.
+      - `017_social_feed_part1.sql`: Sosyal Medya Akışı Part 1 (`user_follows`, `close_friends`, `feed_posts`, `feed_likes`, `feed_comments`, `is_blocked_between`, `can_view_feed_post` 3 seviyeli görünürlük ve engelleme RLS koruması).
 3. **iOS Kurulum Aracı (Ücretsiz Apple ID):**
    - Ücretli Apple Developer hesabı olmadığı için `EkipChat-unsigned.ipa` üretilir; kullanıcılar **AltStore / SideStore / Sideloadly / TrollStore** ile kurar.
    - Kısıt: Ücretsiz hesapla APNs / VoIP PushKit çalışmadığından uygulama tamamen kapatıldığında uzak push gelmez; uygulama açıkken/arka planda yerel bildirimler (`flutter_local_notifications`) çalışır.
@@ -95,7 +96,12 @@ Bu dosya, projeyi sıfırdan devralacak bir yapay zeka asistanının (veya geli�
 
 ---
 
-## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.25+25`)
+## 4. Şu Anki Tam Durum ve Son Güncelleme (`v1.0.26+26`)
+
+- **`v1.0.26+26` Güncellemesi (Sosyal Medya Part 1):**
+  - **Akış Sekmesi & Varsayılan Başlangıç:** Alt barda ve masaüstü sol çubukta **Akış** (`FeedScreen`) sekmesi eklendi; uygulama yine **Sohbetler** sekmesinde açılmaya devam eder.
+  - **3 Seviyeli Metin Gönderileri:** Kullanıcılar yalnızca metin gönderileri paylaşabilir, **Herkese Açık**, **Takipçilerim** veya **Yakın Arkadaşlarım** görünürlüğünü seçebilir, gönderileri silebilir, beğenebilir ve yorum yapabilir.
+  - **Takip & Yakın Arkadaşlarım Sistemi:** `Kişiler ve Yakın Arkadaşlar` ekranından kullanıcı arama (`@kullanıcı` veya `#001`), takip etme/bırakma ve gizli **Yakın Arkadaşlarım** listesi yönetimi eklendi; tüm sorgular engelleme kurallarını (`user_blocks` / `can_view_feed_post`) sunucu tarafında zorunlu kılar.
 
 - **`v1.0.25+25` Güncellemesi:**
   - **Sohbet & Grup Sessize Alma (`muted_until`):** Sohbet listesinden (basılı tut / sağ tık) veya Sohbet/Grup Bilgisi ekranından 1 saat, 8 saat, 1 hafta veya süresiz sessize alma / sesi açma (`set_conversation_mute` RPC) eklendi; sessize alınan sohbetlerde `🔕` ikonu gösterilir.

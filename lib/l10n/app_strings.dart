@@ -21,8 +21,20 @@ class AppStrings {
   // App & Navigation
   String get appName => 'EkipChat';
   String get tabChats => isTr ? 'Sohbetler' : 'Chats';
+  String get tabFeed => isTr ? 'Akış' : 'Feed';
   String get tabCalls => isTr ? 'Aramalar' : 'Calls';
   String get tabSettings => isTr ? 'Ayarlar' : 'Settings';
+
+  // Social Feed
+  String get newPost => isTr ? 'Yeni Gönderi' : 'New Post';
+  String get sharePost => isTr ? 'Paylaş' : 'Share';
+  String get publicVisibility => isTr ? 'Herkese Açık' : 'Public';
+  String get followersVisibility => isTr ? 'Takipçilerim' : 'Followers';
+  String get closeFriendsVisibility =>
+      isTr ? 'Yakın Arkadaşlarım' : 'Close Friends';
+  String get follow => isTr ? 'Takip Et' : 'Follow';
+  String get following => isTr ? 'Takiptesin' : 'Following';
+  String get comments => isTr ? 'Yorumlar' : 'Comments';
 
   // Common Actions
   String get cancel => isTr ? 'İptal' : 'Cancel';

@@ -7,6 +7,7 @@ import '../services/app_state.dart';
 import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
+import '../services/feed_service.dart';
 import '../services/notification_service.dart';
 import '../services/push_service.dart';
 import '../services/support_service.dart';
@@ -15,6 +16,7 @@ import 'call_screen.dart';
 import 'calls_history_screen.dart';
 import 'chat_room_screen.dart';
 import 'chats_list_screen.dart';
+import 'feed_screen.dart';
 import 'mod_tickets_screen.dart';
 import 'settings_screen.dart';
 import 'support_tickets_screen.dart';
@@ -39,8 +41,9 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     with WidgetsBindingObserver {
   late final ChatService _chatService;
   late final CallService _callService;
+  late final FeedService _feedService;
   String? _selectedConversationId;
-  int _desktopNavIndex = 0; // 0=Chats, 1=Calls, 2=Support, 3=Mod, 4=Settings
+  int _desktopNavIndex = 0; // 0=Chats, 1=Feed, 2=Calls, 3=Support, 4=Mod, 5=Settings
 
   Timer? _modTicketTimer;
   Timer? _modBannerHideTimer;
@@ -60,8 +63,10 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
       authService: widget.authService,
       chatService: _chatService,
     );
+    _feedService = FeedService(authService: widget.authService);
     _chatService.addListener(_onStateChanged);
     _callService.addListener(_onStateChanged);
+    _feedService.addListener(_onStateChanged);
     _boot();
   }
 
@@ -70,6 +75,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     if (state == AppLifecycleState.resumed && mounted) {
       unawaited(_chatService.refreshConversations());
       unawaited(_callService.refreshCallHistory());
+      unawaited(_feedService.refreshFeed());
       unawaited(PushService.syncTokenForCurrentUser());
       if (widget.authService.currentProfile?.isModerator == true) {
         unawaited(_checkOpenModTickets());
@@ -80,6 +86,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   Future<void> _boot() async {
     await _chatService.initialize();
     await _callService.initialize();
+    unawaited(_feedService.initialize());
     _scheduleCallOverlaySync();
     unawaited(PushService.syncTokenForCurrentUser());
     if (widget.authService.currentProfile?.isModerator == true) {
@@ -198,6 +205,8 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     _modBannerHideTimer?.cancel();
     _chatService.removeListener(_onStateChanged);
     _callService.removeListener(_onStateChanged);
+    _feedService.removeListener(_onStateChanged);
+    _feedService.dispose();
     _callService.dispose();
     _chatService.dispose();
     super.dispose();
@@ -313,7 +322,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                           _modBannerHideTimer?.cancel();
                           setState(() => _modTicketBannerText = null);
                           if (isDesktop) {
-                            setState(() => _desktopNavIndex = 3);
+                            setState(() => _desktopNavIndex = 4);
                           } else {
                             Navigator.of(context, rootNavigator: true).push(
                               CupertinoPageRoute(
@@ -395,7 +404,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     required bool hasSelectedConv,
   }) {
     final navIndex =
-        (!isMod && _desktopNavIndex == 3) ? 0 : _desktopNavIndex;
+        (!isMod && _desktopNavIndex == 4) ? 0 : _desktopNavIndex;
 
     Widget content;
     switch (navIndex) {
@@ -463,17 +472,22 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
           ],
         );
       case 1:
+        content = FeedScreen(
+          authService: widget.authService,
+          feedService: _feedService,
+        );
+      case 2:
         content = CallsHistoryScreen(
           authService: widget.authService,
           chatService: _chatService,
           callService: _callService,
         );
-      case 2:
+      case 3:
         content = SupportTicketsScreen(
           authService: widget.authService,
           embedded: true,
         );
-      case 3:
+      case 4:
         content = ModTicketsScreen(
           authService: widget.authService,
           embedded: true,
@@ -521,35 +535,42 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                 ),
                 _railItem(
                   context,
-                  icon: CupertinoIcons.phone_fill,
-                  label: s.tabCalls,
+                  icon: CupertinoIcons.sparkles,
+                  label: s.tabFeed,
                   selected: navIndex == 1,
                   onTap: () => setState(() => _desktopNavIndex = 1),
                 ),
                 _railItem(
                   context,
-                  icon: CupertinoIcons.tickets_fill,
-                  label: 'Destek',
+                  icon: CupertinoIcons.phone_fill,
+                  label: s.tabCalls,
                   selected: navIndex == 2,
                   onTap: () => setState(() => _desktopNavIndex = 2),
+                ),
+                _railItem(
+                  context,
+                  icon: CupertinoIcons.tickets_fill,
+                  label: 'Destek',
+                  selected: navIndex == 3,
+                  onTap: () => setState(() => _desktopNavIndex = 3),
                 ),
                 if (isMod)
                   _railItem(
                     context,
                     icon: CupertinoIcons.shield_fill,
                     label: 'MOD',
-                    selected: navIndex == 3,
+                    selected: navIndex == 4,
                     badgeCount: _openModTicketCount,
                     accentColor: CupertinoColors.systemPurple,
-                    onTap: () => setState(() => _desktopNavIndex = 3),
+                    onTap: () => setState(() => _desktopNavIndex = 4),
                   ),
                 const Spacer(),
                 _railItem(
                   context,
                   icon: CupertinoIcons.settings_solid,
                   label: s.tabSettings,
-                  selected: navIndex == 4,
-                  onTap: () => setState(() => _desktopNavIndex = 4),
+                  selected: navIndex == 5,
+                  onTap: () => setState(() => _desktopNavIndex = 5),
                 ),
                 const SizedBox(height: 14),
               ],
@@ -685,6 +706,10 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
             label: s.tabChats,
           ),
           BottomNavigationBarItem(
+            icon: const Icon(CupertinoIcons.sparkles),
+            label: s.tabFeed,
+          ),
+          BottomNavigationBarItem(
             icon: const Icon(CupertinoIcons.phone_fill),
             label: s.tabCalls,
           ),
@@ -705,6 +730,11 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                   callService: _callService,
                 );
               case 1:
+                return FeedScreen(
+                  authService: widget.authService,
+                  feedService: _feedService,
+                );
+              case 2:
                 return CallsHistoryScreen(
                   authService: widget.authService,
                   chatService: _chatService,

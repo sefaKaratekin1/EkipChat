@@ -857,3 +857,173 @@ class IssuedPasswordResetResult {
     required this.ticket,
   });
 }
+
+enum PostVisibility {
+  public('public', 'Herkese Açık'),
+  followers('followers', 'Takipçilerim'),
+  closeFriends('close_friends', 'Yakın Arkadaşlarım');
+
+  final String dbValue;
+  final String label;
+
+  const PostVisibility(this.dbValue, this.label);
+
+  static PostVisibility fromDb(String? raw) {
+    final normalized = (raw ?? '').trim().toLowerCase();
+    for (final v in PostVisibility.values) {
+      if (v.dbValue == normalized) return v;
+    }
+    return PostVisibility.public;
+  }
+}
+
+class FeedPost {
+  final String id;
+  final String authorId;
+  final PostVisibility visibility;
+  final String mediaType;
+  final String body;
+  final String? driveFileId;
+  final String? mediaKey;
+  final String? mediaNonce;
+  final String? mediaMime;
+  final int encryptionVersion;
+  final bool isNsfw;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final UserProfile? author;
+  final int likeCount;
+  final int commentCount;
+  final bool likedByMe;
+
+  const FeedPost({
+    required this.id,
+    required this.authorId,
+    required this.visibility,
+    this.mediaType = 'text',
+    required this.body,
+    this.driveFileId,
+    this.mediaKey,
+    this.mediaNonce,
+    this.mediaMime,
+    this.encryptionVersion = 0,
+    this.isNsfw = false,
+    required this.createdAt,
+    required this.updatedAt,
+    this.author,
+    this.likeCount = 0,
+    this.commentCount = 0,
+    this.likedByMe = false,
+  });
+
+  factory FeedPost.fromMap(
+    Map<String, dynamic> map, {
+    String? myUserId,
+  }) {
+    final rawAuthor = map['profiles'];
+    final rawLikes = map['feed_likes'];
+    final rawComments = map['feed_comments'];
+
+    var likes = (map['like_count'] as num?)?.toInt() ?? 0;
+    var liked = map['liked_by_me'] as bool? ?? false;
+    if (rawLikes is List) {
+      likes = rawLikes.length;
+      if (myUserId != null) {
+        liked = rawLikes.any(
+          (l) => l is Map && l['user_id'] == myUserId,
+        );
+      }
+    }
+
+    var comments = (map['comment_count'] as num?)?.toInt() ?? 0;
+    if (rawComments is List) {
+      comments = rawComments.length;
+    }
+
+    return FeedPost(
+      id: map['id'] as String? ?? '',
+      authorId: map['author_id'] as String? ?? '',
+      visibility: PostVisibility.fromDb(map['visibility'] as String?),
+      mediaType: map['media_type'] as String? ?? 'text',
+      body: map['body'] as String? ?? '',
+      driveFileId: map['drive_file_id'] as String?,
+      mediaKey: map['media_key'] as String?,
+      mediaNonce: map['media_nonce'] as String?,
+      mediaMime: map['media_mime'] as String?,
+      encryptionVersion: (map['encryption_version'] as num?)?.toInt() ?? 0,
+      isNsfw: map['is_nsfw'] as bool? ?? false,
+      createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
+          DateTime.now(),
+      updatedAt: DateTime.tryParse(map['updated_at'] as String? ?? '') ??
+          DateTime.now(),
+      author: rawAuthor is Map
+          ? UserProfile.fromMap(Map<String, dynamic>.from(rawAuthor))
+          : null,
+      likeCount: likes,
+      commentCount: comments,
+      likedByMe: liked,
+    );
+  }
+
+  FeedPost copyWith({
+    PostVisibility? visibility,
+    String? body,
+    int? likeCount,
+    int? commentCount,
+    bool? likedByMe,
+    UserProfile? author,
+  }) {
+    return FeedPost(
+      id: id,
+      authorId: authorId,
+      visibility: visibility ?? this.visibility,
+      mediaType: mediaType,
+      body: body ?? this.body,
+      driveFileId: driveFileId,
+      mediaKey: mediaKey,
+      mediaNonce: mediaNonce,
+      mediaMime: mediaMime,
+      encryptionVersion: encryptionVersion,
+      isNsfw: isNsfw,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+      author: author ?? this.author,
+      likeCount: likeCount ?? this.likeCount,
+      commentCount: commentCount ?? this.commentCount,
+      likedByMe: likedByMe ?? this.likedByMe,
+    );
+  }
+}
+
+class FeedComment {
+  final String id;
+  final String postId;
+  final String authorId;
+  final String body;
+  final DateTime createdAt;
+  final UserProfile? author;
+
+  const FeedComment({
+    required this.id,
+    required this.postId,
+    required this.authorId,
+    required this.body,
+    required this.createdAt,
+    this.author,
+  });
+
+  factory FeedComment.fromMap(Map<String, dynamic> map) {
+    final rawAuthor = map['profiles'];
+    return FeedComment(
+      id: map['id'] as String? ?? '',
+      postId: map['post_id'] as String? ?? '',
+      authorId: map['author_id'] as String? ?? '',
+      body: map['body'] as String? ?? '',
+      createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
+          DateTime.now(),
+      author: rawAuthor is Map
+          ? UserProfile.fromMap(Map<String, dynamic>.from(rawAuthor))
+          : null,
+    );
+  }
+}
