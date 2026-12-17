@@ -1164,7 +1164,7 @@ class _FeedScreenState extends State<FeedScreen> {
                         (context, index) {
                           final post = posts[index];
                           final isOwn = post.authorId == me?.id;
-                          final canDelete = isOwn || (me?.isModerator == true);
+                          final canDelete = me?.isModerator == true;
                           final isFollowingAuthor =
                               widget.feedService.isFollowing(post.authorId);
 
@@ -2520,9 +2520,7 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
     required int childReplyCount,
   }) {
     final author = c.author;
-    final canDel = c.authorId == me?.id ||
-        widget.post.authorId == me?.id ||
-        me?.isModerator == true;
+    final canDel = me?.isModerator == true;
     final secondary = CupertinoColors.secondaryLabel.resolveFrom(ctx);
 
     return Container(

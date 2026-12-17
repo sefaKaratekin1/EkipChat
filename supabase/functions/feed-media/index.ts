@@ -435,22 +435,20 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ ok: true });
       }
 
-      if (post.author_id !== viewerId) {
-        const modRes = await fetch(
-          `${SUPABASE_URL}/rest/v1/profiles?select=is_moderator&id=eq.${encodeURIComponent(viewerId)}&limit=1`,
-          {
-            headers: {
-              apikey: SUPABASE_SERVICE_ROLE_KEY,
-              Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-            },
+      const modRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/profiles?select=is_moderator&id=eq.${encodeURIComponent(viewerId)}&limit=1`,
+        {
+          headers: {
+            apikey: SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
           },
-        );
-        const modRows = modRes.ok
-          ? ((await modRes.json()) as Array<{ is_moderator?: boolean }>)
-          : [];
-        if (modRows[0]?.is_moderator !== true) {
-          return jsonResponse({ error: "Yetkisiz işlem." }, 403);
-        }
+        },
+      );
+      const modRows = modRes.ok
+        ? ((await modRes.json()) as Array<{ is_moderator?: boolean }>)
+        : [];
+      if (modRows[0]?.is_moderator !== true) {
+        return jsonResponse({ error: "Yetkisiz işlem." }, 403);
       }
 
       const refs = collectPostFileRefs(post);
