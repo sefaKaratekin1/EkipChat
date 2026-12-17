@@ -463,6 +463,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                         onTap: () {
                           _socialBannerHideTimer?.cancel();
                           setState(() => _socialBannerText = null);
+                          unawaited(_feedService.refreshFeed());
                           if (isDesktop) {
                             setState(() => _desktopNavIndex = 0);
                             unawaited(_feedAudioController.setFeedActive(true));

@@ -55,6 +55,23 @@ class FeedService extends ChangeNotifier {
     return '${collapsed.substring(0, maxLen - 1).trimRight()}…';
   }
 
+  static String? formatNewPostNotification({
+    required String actorName,
+    required String visibility,
+    required bool isFollowingAuthor,
+  }) {
+    final cleanName =
+        actorName.trim().isNotEmpty ? actorName.trim() : 'Bir kullanıcı';
+    if (visibility == 'close_friends') {
+      return '$cleanName bir yakın arkadaşlar gönderisi paylaştı';
+    }
+    if ((visibility == 'public' || visibility == 'followers') &&
+        isFollowingAuthor) {
+      return '$cleanName yeni bir gönderi paylaştı';
+    }
+    return null;
+  }
+
   List<FeedPost> get posts => _posts;
   Set<String> get followingIds => _followingIds;
   Set<String> get followerIds => _followerIds;
@@ -100,6 +117,12 @@ class FeedService extends ChangeNotifier {
     if (myId == null) return;
 
     _socialRealtimeChannel = _client.channel('ekipchat-social-$myId')
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.insert,
+        schema: 'public',
+        table: 'feed_posts',
+        callback: (payload) => unawaited(_onRealtimeFeedPost(payload.newRecord)),
+      )
       ..onPostgresChanges(
         event: PostgresChangeEvent.insert,
         schema: 'public',
@@ -186,6 +209,36 @@ class FeedService extends ChangeNotifier {
         body: body,
         tag: tag,
       ),
+    );
+  }
+
+  Future<void> _onRealtimeFeedPost(Map<String, dynamic> record) async {
+    final myId = _myId;
+    if (myId == null || record.isEmpty) return;
+    final postId = (record['id'] as String? ?? '').trim();
+    final authorId = (record['author_id'] as String? ?? '').trim();
+    final visibility = (record['visibility'] as String? ?? 'public').trim();
+    if (postId.isEmpty || authorId.isEmpty || authorId == myId) return;
+
+    final isFollowingAuthor = _followingIds.contains(authorId);
+    if (visibility != 'close_friends' &&
+        !((visibility == 'public' || visibility == 'followers') &&
+            isFollowingAuthor)) {
+      return;
+    }
+
+    final actorName = await _resolveActorDisplayName(authorId);
+    final body = formatNewPostNotification(
+      actorName: actorName,
+      visibility: visibility,
+      isFollowingAuthor: _followingIds.contains(authorId),
+    );
+    if (body == null) return;
+
+    _emitSocialNotification(
+      key: 'post:$postId',
+      body: body,
+      tag: 'feed_post:$postId',
     );
   }
 

@@ -207,10 +207,15 @@ async function sendSocialPush(
   const cleanIds = Array.from(new Set(recipientIds.filter((id) => Boolean(id))));
   if (cleanIds.length === 0) return { sent: 0, failed: 0, pruned: 0 };
 
-  const inList = cleanIds.map((id) => encodeURIComponent(id)).join(",");
-  const tokenRows = await supabaseRest<Array<{ user_id: string; token: string }>>(
-    `user_push_tokens?select=user_id,token&platform=eq.android&user_id=in.(${inList})`,
-  );
+  const tokenRows: Array<{ user_id: string; token: string }> = [];
+  for (let i = 0; i < cleanIds.length; i += 100) {
+    const batch = cleanIds.slice(i, i + 100);
+    const inList = batch.map((id) => encodeURIComponent(id)).join(",");
+    const rows = await supabaseRest<Array<{ user_id: string; token: string }>>(
+      `user_push_tokens?select=user_id,token&platform=eq.android&user_id=in.(${inList})`,
+    );
+    tokenRows.push(...rows);
+  }
   if (tokenRows.length === 0) return { sent: 0, failed: 0, pruned: 0 };
 
   const dataPayload: Record<string, string> = {
@@ -241,6 +246,19 @@ async function isDmBlockedBetween(userA: string, userB: string): Promise<boolean
     `user_blocks?select=blocker_id&or=(and(blocker_id.eq.${a},blocked_id.eq.${b}),and(blocker_id.eq.${b},blocked_id.eq.${a}))&limit=1`,
   );
   return rows.length > 0;
+}
+
+async function resolveBlockedCounterparts(userId: string): Promise<Set<string>> {
+  const enc = encodeURIComponent(userId);
+  const rows = await supabaseRest<Array<{ blocker_id: string; blocked_id: string }>>(
+    `user_blocks?select=blocker_id,blocked_id&or=(blocker_id.eq.${enc},blocked_id.eq.${enc})`,
+  );
+  const blocked = new Set<string>();
+  for (const r of rows) {
+    if (r.blocker_id && r.blocker_id !== userId) blocked.add(r.blocker_id);
+    if (r.blocked_id && r.blocked_id !== userId) blocked.add(r.blocked_id);
+  }
+  return blocked;
 }
 
 async function filterAllowedRecipients(
@@ -300,6 +318,7 @@ Deno.serve(async (req) => {
     (payload.type === "INSERT" && payload.table === "messages") ||
     ((payload.type === "INSERT" || payload.type === "UPDATE") && payload.table === "call_logs") ||
     (payload.type === "INSERT" && payload.table === "app_releases") ||
+    (payload.type === "INSERT" && payload.table === "feed_posts") ||
     (payload.type === "INSERT" && payload.table === "feed_likes") ||
     (payload.type === "INSERT" && payload.table === "feed_comments") ||
     (payload.type === "INSERT" && payload.table === "feed_comment_likes");
@@ -351,6 +370,53 @@ Deno.serve(async (req) => {
       failed: result.failed,
       pruned: result.pruned,
     });
+  }
+
+  if (payload.table === "feed_posts") {
+    const postId = String(record.id ?? "").trim();
+    const authorId = String(record.author_id ?? "").trim();
+    const visibility = String(record.visibility ?? "public").trim();
+    if (!postId || !authorId) return jsonResponse({ ignored: true });
+
+    const encAuthor = encodeURIComponent(authorId);
+    let rawRecipients: string[] = [];
+    let notifType = "";
+    let bodySuffix = "";
+
+    if (visibility === "close_friends") {
+      const cfRows = await supabaseRest<Array<{ friend_id: string }>>(
+        `close_friends?select=friend_id&owner_id=eq.${encAuthor}`,
+      );
+      rawRecipients = cfRows.map((r) => r.friend_id);
+      notifType = "feed_close_friends_post";
+      bodySuffix = "bir yakın arkadaşlar gönderisi paylaştı";
+    } else if (visibility === "public" || visibility === "followers") {
+      const followRows = await supabaseRest<Array<{ follower_id: string }>>(
+        `user_follows?select=follower_id&following_id=eq.${encAuthor}`,
+      );
+      rawRecipients = followRows.map((r) => r.follower_id);
+      notifType = "feed_post";
+      bodySuffix = "yeni bir gönderi paylaştı";
+    } else {
+      return jsonResponse({ ignored: true });
+    }
+
+    const blockedSet = await resolveBlockedCounterparts(authorId);
+    const recipientIds = rawRecipients.filter(
+      (id) => Boolean(id) && id !== authorId && !blockedSet.has(id),
+    );
+    if (recipientIds.length === 0) return jsonResponse({ sent: 0 });
+
+    const actorName = await resolveDisplayName(authorId);
+    const sa = JSON.parse(FIREBASE_SA_RAW) as ServiceAccount;
+    const res = await sendSocialPush(sa, recipientIds, {
+      type: notifType,
+      title: "EkipChat",
+      body: `${actorName} ${bodySuffix}`,
+      postId,
+      tag: `feed_post:${postId}`,
+    });
+    return jsonResponse(res);
   }
 
   if (payload.table === "feed_likes") {

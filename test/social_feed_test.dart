@@ -169,6 +169,57 @@ void main() {
       expect(formatted.length, equals(20));
       expect(formatted.endsWith('…'), isTrue);
     });
+
+    test('formats follower and close-friends new post notifications accurately', () {
+      expect(
+        FeedService.formatNewPostNotification(
+          actorName: 'Sefa',
+          visibility: 'public',
+          isFollowingAuthor: true,
+        ),
+        equals('Sefa yeni bir gönderi paylaştı'),
+      );
+      expect(
+        FeedService.formatNewPostNotification(
+          actorName: 'Sefa',
+          visibility: 'followers',
+          isFollowingAuthor: true,
+        ),
+        equals('Sefa yeni bir gönderi paylaştı'),
+      );
+      expect(
+        FeedService.formatNewPostNotification(
+          actorName: 'Sefa',
+          visibility: 'public',
+          isFollowingAuthor: false,
+        ),
+        isNull,
+      );
+      expect(
+        FeedService.formatNewPostNotification(
+          actorName: 'Sefa',
+          visibility: 'close_friends',
+          isFollowingAuthor: false,
+        ),
+        equals('Sefa bir yakın arkadaşlar gönderisi paylaştı'),
+      );
+      expect(
+        FeedService.formatNewPostNotification(
+          actorName: 'Sefa',
+          visibility: 'close_friends',
+          isFollowingAuthor: true,
+        ),
+        equals('Sefa bir yakın arkadaşlar gönderisi paylaştı'),
+      );
+      expect(
+        FeedService.formatNewPostNotification(
+          actorName: 'Sefa',
+          visibility: 'unknown',
+          isFollowingAuthor: true,
+        ),
+        isNull,
+      );
+    });
   });
 
   group('FeedAudioController viewport visibility', () {
