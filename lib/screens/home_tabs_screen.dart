@@ -53,10 +53,12 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
 
   Timer? _modTicketTimer;
   Timer? _modBannerHideTimer;
+  Timer? _socialBannerHideTimer;
   final Set<String> _knownOpenTicketIds = {};
   bool _modTicketsPrimed = false;
   int _openModTicketCount = 0;
   String? _modTicketBannerText;
+  String? _socialBannerText;
   OverlayEntry? _callOverlayEntry;
   bool _overlaySyncScheduled = false;
 
@@ -70,6 +72,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
       chatService: _chatService,
     );
     _feedService = FeedService(authService: widget.authService);
+    _feedService.onSocialNotification = _showSocialBanner;
     _feedAudioController = FeedAudioController();
     _mobileTabController.addListener(_onMobileTabChanged);
     _chatService.addListener(_onStateChanged);
@@ -121,6 +124,17 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
         }
       });
     }
+  }
+
+  void _showSocialBanner(String text) {
+    if (!mounted) return;
+    _socialBannerHideTimer?.cancel();
+    setState(() => _socialBannerText = text);
+    _socialBannerHideTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted) {
+        setState(() => _socialBannerText = null);
+      }
+    });
   }
 
   void _showModBanner(String text) {
@@ -179,6 +193,11 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   }
 
   void _onStateChanged() {
+    if (_selectedConversationId != null &&
+        !_chatService.conversations
+            .any((c) => c.id == _selectedConversationId)) {
+      _selectedConversationId = null;
+    }
     _scheduleCallOverlaySync();
     _syncFeedAudioSuspension();
     if (mounted) setState(() {});
@@ -227,6 +246,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     _callOverlayEntry = null;
     _modTicketTimer?.cancel();
     _modBannerHideTimer?.cancel();
+    _socialBannerHideTimer?.cancel();
     _chatService.removeListener(_onStateChanged);
     _callService.removeListener(_onStateChanged);
     _feedService.removeListener(_onStateChanged);
@@ -412,6 +432,87 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                                 onTap: () {
                                   _modBannerHideTimer?.cancel();
                                   setState(() => _modTicketBannerText = null);
+                                },
+                                child: Icon(
+                                  CupertinoIcons.xmark_circle_fill,
+                                  size: 18,
+                                  color: CupertinoColors.secondaryLabel
+                                      .resolveFrom(context),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (_socialBannerText != null &&
+                _callService.phase == CallPhase.idle)
+              Positioned(
+                top: (isMod && _modTicketBannerText != null) ? 64 : 12,
+                left: 16,
+                right: 16,
+                child: SafeArea(
+                  bottom: false,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 480),
+                      child: HigHoverSurface(
+                        onTap: () {
+                          _socialBannerHideTimer?.cancel();
+                          setState(() => _socialBannerText = null);
+                          if (isDesktop) {
+                            setState(() => _desktopNavIndex = 0);
+                            unawaited(_feedAudioController.setFeedActive(true));
+                          } else {
+                            _mobileTabController.index = 0;
+                            unawaited(_feedAudioController.setFeedActive(true));
+                          }
+                        },
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        baseColor: CupertinoColors.secondarySystemGroupedBackground
+                            .resolveFrom(context),
+                        hoverColor: Color.alphaBlend(
+                          CupertinoColors.systemPink.withValues(alpha: 0.16),
+                          CupertinoColors.secondarySystemGroupedBackground
+                              .resolveFrom(context),
+                        ),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color:
+                              CupertinoColors.systemPink.withValues(alpha: 0.55),
+                          width: 1,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              CupertinoIcons.heart_fill,
+                              color: CupertinoColors.systemPink,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _socialBannerText!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            HigPointer(
+                              child: GestureDetector(
+                                onTap: () {
+                                  _socialBannerHideTimer?.cancel();
+                                  setState(() => _socialBannerText = null);
                                 },
                                 child: Icon(
                                   CupertinoIcons.xmark_circle_fill,

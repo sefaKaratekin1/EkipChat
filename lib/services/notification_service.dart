@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,7 +36,7 @@ class NotificationService {
 
     await _plugin.initialize(initSettings);
 
-    if (Platform.isAndroid) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
       final androidImpl = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       await androidImpl?.requestNotificationsPermission();
@@ -225,6 +223,47 @@ class NotificationService {
         iOS: darwinDetails,
       ),
       payload: 'app_update:$latestVersion',
+    );
+  }
+
+  static Future<void> showSocialNotification({
+    required String title,
+    required String body,
+    required String tag,
+  }) async {
+    if (!enabled) return;
+    if (kIsWeb) {
+      await showWebNotification(
+        title: title,
+        body: body,
+        tag: tag,
+      );
+      return;
+    }
+    if (!_initialized) return;
+
+    const androidDetails = AndroidNotificationDetails(
+      'ekipchat_social',
+      'Akış Bildirimleri',
+      channelDescription: 'Gönderi beğenileri, yorumlar ve yanıt bildirimleri',
+      importance: Importance.high,
+      priority: Priority.high,
+    );
+    const darwinDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+
+    await _plugin.show(
+      tag.hashCode & 0x7FFFFFFF,
+      title,
+      body,
+      const NotificationDetails(
+        android: androidDetails,
+        iOS: darwinDetails,
+      ),
+      payload: tag,
     );
   }
 }

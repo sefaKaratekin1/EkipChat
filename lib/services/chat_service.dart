@@ -34,10 +34,12 @@ class ChatService extends ChangeNotifier {
   final Set<String> _blockedMe = {};
   final Set<String> _hiddenMessageIds = {};
   final Map<String, DateTime?> _clearedBeforeByConv = {};
+  final Map<String, DateTime> _locallyHiddenAtByConv = {};
 
   RealtimeChannel? _dbRealtimeChannel;
   String? _activeConversationId;
   bool _isLoadingConversations = false;
+  int _refreshConversationsSeq = 0;
 
   List<ConversationItem> get conversations => _conversations;
   bool get isLoadingConversations => _isLoadingConversations;
@@ -366,6 +368,7 @@ class ChatService extends ChangeNotifier {
     final myId = _myId;
     if (myId == null) return;
 
+    final seq = ++_refreshConversationsSeq;
     _isLoadingConversations = true;
     notifyListeners();
 
@@ -376,6 +379,7 @@ class ChatService extends ChangeNotifier {
             'conversation_id, last_read_at, hidden_at, cleared_before_at, muted_until',
           )
           .eq('user_id', myId);
+      if (seq != _refreshConversationsSeq) return;
 
       final convIds = <String>[];
       final lastReadMap = <String, DateTime>{};
@@ -386,16 +390,34 @@ class ChatService extends ChangeNotifier {
         lastReadMap[cid] =
             DateTime.tryParse(row['last_read_at'] as String? ?? '') ??
                 DateTime.fromMillisecondsSinceEpoch(0);
-        hiddenAtMap[cid] = row['hidden_at'] != null
+        final serverHiddenAt = row['hidden_at'] != null
             ? DateTime.tryParse(row['hidden_at'] as String)
             : null;
-        _clearedBeforeByConv[cid] = row['cleared_before_at'] != null
+        final localHiddenAt = _locallyHiddenAtByConv[cid];
+        if (serverHiddenAt != null && localHiddenAt != null) {
+          hiddenAtMap[cid] = serverHiddenAt.isAfter(localHiddenAt)
+              ? serverHiddenAt
+              : localHiddenAt;
+        } else {
+          hiddenAtMap[cid] = serverHiddenAt ?? localHiddenAt;
+        }
+        final serverCleared = row['cleared_before_at'] != null
             ? DateTime.tryParse(row['cleared_before_at'] as String)
             : null;
+        final localCleared = _clearedBeforeByConv[cid];
+        if (serverCleared != null && localCleared != null) {
+          _clearedBeforeByConv[cid] = serverCleared.isAfter(localCleared)
+              ? serverCleared
+              : localCleared;
+        } else {
+          _clearedBeforeByConv[cid] = serverCleared ?? localCleared;
+        }
       }
 
       if (convIds.isEmpty) {
-        _conversations = [];
+        if (seq == _refreshConversationsSeq) {
+          _conversations = [];
+        }
         return;
       }
 
@@ -409,6 +431,8 @@ class ChatService extends ChangeNotifier {
           .from('conversation_members')
           .select('*, profiles(${AuthService.publicProfileColumns})')
           .inFilter('conversation_id', convIds);
+
+      if (seq != _refreshConversationsSeq) return;
 
       final membersByConv = <String, List<ConversationMember>>{};
       for (final m in memberRows) {
@@ -446,6 +470,7 @@ class ChatService extends ChangeNotifier {
             (lastMsg == null || !lastMsg.createdAt.isAfter(hiddenAt))) {
           continue;
         }
+        _locallyHiddenAtByConv.remove(cid);
 
         // Count unread messages after last_read_at and cleared_before_at from others
         final lastRead = lastReadMap[cid] ?? DateTime.now();
@@ -495,6 +520,7 @@ class ChatService extends ChangeNotifier {
         ));
       }
 
+      if (seq != _refreshConversationsSeq) return;
       built.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       _conversations = built;
       for (final c in built) {
@@ -502,8 +528,10 @@ class ChatService extends ChangeNotifier {
       }
       unawaited(markConversationsDelivered(convIds));
     } finally {
-      _isLoadingConversations = false;
-      notifyListeners();
+      if (seq == _refreshConversationsSeq) {
+        _isLoadingConversations = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -1354,14 +1382,45 @@ class ChatService extends ChangeNotifier {
   }
 
   Future<void> deleteConversationForMe(String conversationId) async {
-    await _client.rpc<void>(
-      'delete_conversation_for_me',
-      params: {'p_conv_id': conversationId},
-    );
-    _clearedBeforeByConv[conversationId] = DateTime.now().toUtc();
-    _conversations.removeWhere((c) => c.id == conversationId);
+    final prevConversations = List<ConversationItem>.from(_conversations);
+    final prevMessages = _messagesByConv[conversationId];
+    final prevCleared = _clearedBeforeByConv[conversationId];
+    final prevActive = _activeConversationId;
+    final now = DateTime.now().toUtc();
+
+    // Optimistically remove immediately so Web/desktop UI never needs a second click,
+    // and invalidate any in-flight refreshConversations() call.
+    _refreshConversationsSeq++;
+    _clearedBeforeByConv[conversationId] = now;
+    _locallyHiddenAtByConv[conversationId] = now;
+    _conversations =
+        _conversations.where((c) => c.id != conversationId).toList();
     _messagesByConv.remove(conversationId);
+    if (_activeConversationId == conversationId) {
+      _activeConversationId = null;
+    }
     notifyListeners();
+
+    try {
+      await _client.rpc<void>(
+        'delete_conversation_for_me',
+        params: {'p_conv_id': conversationId},
+      );
+    } catch (_) {
+      _locallyHiddenAtByConv.remove(conversationId);
+      if (prevCleared != null) {
+        _clearedBeforeByConv[conversationId] = prevCleared;
+      } else {
+        _clearedBeforeByConv.remove(conversationId);
+      }
+      _conversations = prevConversations;
+      if (prevMessages != null) {
+        _messagesByConv[conversationId] = prevMessages;
+      }
+      _activeConversationId = prevActive;
+      notifyListeners();
+      rethrow;
+    }
   }
 
   Future<void> setConversationMute(
@@ -1500,6 +1559,31 @@ class ChatService extends ChangeNotifier {
       final convId = payload.newRecord['conversation_id'] as String?;
       final userId = payload.newRecord['user_id'] as String?;
       if (convId != null && userId != null) {
+        final rawHiddenAt = payload.newRecord['hidden_at'] as String?;
+        if (userId == _myId && rawHiddenAt != null) {
+          final parsedHiddenAt =
+              DateTime.tryParse(rawHiddenAt)?.toUtc() ?? DateTime.now().toUtc();
+          final currentConvIdx =
+              _conversations.indexWhere((c) => c.id == convId);
+          final existingHiddenAt = _locallyHiddenAtByConv[convId];
+          if (existingHiddenAt == null ||
+              !existingHiddenAt.isAfter(parsedHiddenAt)) {
+            _locallyHiddenAtByConv[convId] = parsedHiddenAt;
+          }
+          if (currentConvIdx != -1) {
+            final lastMsg = _conversations[currentConvIdx].lastMessage;
+            if (lastMsg == null || !lastMsg.createdAt.isAfter(parsedHiddenAt)) {
+              _conversations =
+                  _conversations.where((c) => c.id != convId).toList();
+              if (_activeConversationId == convId) {
+                _activeConversationId = null;
+              }
+              notifyListeners();
+            }
+          }
+          return;
+        }
+
         final convIdx = _conversations.indexWhere((c) => c.id == convId);
         if (convIdx != -1) {
           final conv = _conversations[convIdx];
@@ -2063,6 +2147,7 @@ class ChatService extends ChangeNotifier {
     _blockedByMe.clear();
     _blockedMe.clear();
     _clearedBeforeByConv.clear();
+    _locallyHiddenAtByConv.clear();
     _signPubCache.clear();
     super.dispose();
   }

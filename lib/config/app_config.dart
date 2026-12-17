@@ -8,8 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 class AppConfig {
   AppConfig._();
 
-  static const String appVersion = '1.0.29';
-  static const int appBuildNumber = 29;
+  static const String appVersion = '1.0.30';
+  static const int appBuildNumber = 30;
 
   static const String _envSupabaseUrl = String.fromEnvironment('SUPABASE_URL');
   static const String _envSupabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');

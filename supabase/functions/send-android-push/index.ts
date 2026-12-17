@@ -185,6 +185,55 @@ async function resolveDisplayName(userId: string): Promise<string> {
   return username ? `@${username}` : "EkipChat";
 }
 
+function formatSocialSnippet(rawBody: unknown, maxLen = 80): string {
+  const collapsed = String(rawBody ?? "").replace(/\s+/g, " ").trim();
+  if (!collapsed) return "";
+  if (collapsed.length <= maxLen) return collapsed;
+  return `${collapsed.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+async function sendSocialPush(
+  sa: ServiceAccount,
+  recipientIds: string[],
+  params: {
+    type: string;
+    title: string;
+    body: string;
+    postId?: string;
+    commentId?: string;
+    tag: string;
+  },
+): Promise<{ sent: number; failed: number; pruned: number }> {
+  const cleanIds = Array.from(new Set(recipientIds.filter((id) => Boolean(id))));
+  if (cleanIds.length === 0) return { sent: 0, failed: 0, pruned: 0 };
+
+  const inList = cleanIds.map((id) => encodeURIComponent(id)).join(",");
+  const tokenRows = await supabaseRest<Array<{ user_id: string; token: string }>>(
+    `user_push_tokens?select=user_id,token&platform=eq.android&user_id=in.(${inList})`,
+  );
+  if (tokenRows.length === 0) return { sent: 0, failed: 0, pruned: 0 };
+
+  const dataPayload: Record<string, string> = {
+    type: params.type,
+    title: params.title,
+    body: params.body,
+  };
+  if (params.postId) dataPayload.post_id = params.postId;
+  if (params.commentId) dataPayload.comment_id = params.commentId;
+
+  const res = await dispatchFcm(sa, tokenRows, dataPayload, {
+    visibleNotification: {
+      title: params.title,
+      body: params.body,
+      channelId: "ekipchat_messages",
+      priority: "PRIORITY_HIGH",
+      tag: params.tag,
+    },
+  });
+
+  return { sent: res.sent, failed: res.failed, pruned: res.pruned };
+}
+
 async function isDmBlockedBetween(userA: string, userB: string): Promise<boolean> {
   const a = encodeURIComponent(userA);
   const b = encodeURIComponent(userB);
@@ -250,7 +299,10 @@ Deno.serve(async (req) => {
   const isSupportedEvent =
     (payload.type === "INSERT" && payload.table === "messages") ||
     ((payload.type === "INSERT" || payload.type === "UPDATE") && payload.table === "call_logs") ||
-    (payload.type === "INSERT" && payload.table === "app_releases");
+    (payload.type === "INSERT" && payload.table === "app_releases") ||
+    (payload.type === "INSERT" && payload.table === "feed_likes") ||
+    (payload.type === "INSERT" && payload.table === "feed_comments") ||
+    (payload.type === "INSERT" && payload.table === "feed_comment_likes");
   if (!isSupportedEvent || payload.schema !== "public" || !payload.record) {
     return jsonResponse({ ignored: true });
   }
@@ -298,6 +350,144 @@ Deno.serve(async (req) => {
       sent: result.sent,
       failed: result.failed,
       pruned: result.pruned,
+    });
+  }
+
+  if (payload.table === "feed_likes") {
+    const postId = String(record.post_id ?? "").trim();
+    const likerId = String(record.user_id ?? "").trim();
+    if (!postId || !likerId) return jsonResponse({ ignored: true });
+
+    const posts = await supabaseRest<Array<{ id: string; author_id: string }>>(
+      `feed_posts?select=id,author_id&id=eq.${encodeURIComponent(postId)}&limit=1`,
+    );
+    const post = posts[0];
+    if (!post || !post.author_id || post.author_id === likerId) {
+      return jsonResponse({ ignored: true });
+    }
+    if (await isDmBlockedBetween(likerId, post.author_id)) {
+      return jsonResponse({ ignored: true });
+    }
+
+    const actorName = await resolveDisplayName(likerId);
+    const sa = JSON.parse(FIREBASE_SA_RAW) as ServiceAccount;
+    const res = await sendSocialPush(sa, [post.author_id], {
+      type: "feed_like",
+      title: "EkipChat",
+      body: `${actorName} gönderinizi beğendi`,
+      postId,
+      tag: `feed_like:${postId}`,
+    });
+    return jsonResponse(res);
+  }
+
+  if (payload.table === "feed_comment_likes") {
+    const commentId = String(record.comment_id ?? "").trim();
+    const likerId = String(record.user_id ?? "").trim();
+    if (!commentId || !likerId) return jsonResponse({ ignored: true });
+
+    const comments = await supabaseRest<
+      Array<{ id: string; post_id: string; author_id: string }>
+    >(
+      `feed_comments?select=id,post_id,author_id&id=eq.${encodeURIComponent(commentId)}&limit=1`,
+    );
+    const comment = comments[0];
+    if (!comment || !comment.author_id || comment.author_id === likerId) {
+      return jsonResponse({ ignored: true });
+    }
+    if (await isDmBlockedBetween(likerId, comment.author_id)) {
+      return jsonResponse({ ignored: true });
+    }
+
+    const actorName = await resolveDisplayName(likerId);
+    const sa = JSON.parse(FIREBASE_SA_RAW) as ServiceAccount;
+    const res = await sendSocialPush(sa, [comment.author_id], {
+      type: "feed_comment_like",
+      title: "EkipChat",
+      body: `${actorName} yorumunuzu beğendi`,
+      postId: comment.post_id,
+      commentId,
+      tag: `feed_clike:${commentId}`,
+    });
+    return jsonResponse(res);
+  }
+
+  if (payload.table === "feed_comments") {
+    const commentId = String(record.id ?? "").trim();
+    const postId = String(record.post_id ?? "").trim();
+    const commentAuthorId = String(record.author_id ?? "").trim();
+    const parentCommentId = String(record.parent_comment_id ?? "").trim();
+    if (!commentId || !postId || !commentAuthorId) {
+      return jsonResponse({ ignored: true });
+    }
+
+    const posts = await supabaseRest<Array<{ id: string; author_id: string }>>(
+      `feed_posts?select=id,author_id&id=eq.${encodeURIComponent(postId)}&limit=1`,
+    );
+    const post = posts[0];
+    const snippet = formatSocialSnippet(record.body);
+    const actorName = await resolveDisplayName(commentAuthorId);
+    const sa = JSON.parse(FIREBASE_SA_RAW) as ServiceAccount;
+
+    let parentAuthorId = "";
+    let totalSent = 0;
+    let totalFailed = 0;
+    let totalPruned = 0;
+
+    if (parentCommentId) {
+      const parents = await supabaseRest<Array<{ id: string; author_id: string }>>(
+        `feed_comments?select=id,author_id&id=eq.${encodeURIComponent(parentCommentId)}&limit=1`,
+      );
+      parentAuthorId = String(parents[0]?.author_id ?? "").trim();
+      if (
+        parentAuthorId &&
+        parentAuthorId !== commentAuthorId &&
+        !(await isDmBlockedBetween(commentAuthorId, parentAuthorId))
+      ) {
+        const replyBody = snippet
+          ? `${actorName} yorumunuza yanıt verdi: ${snippet}`
+          : `${actorName} yorumunuza yanıt verdi`;
+        const replyRes = await sendSocialPush(sa, [parentAuthorId], {
+          type: "feed_reply",
+          title: "EkipChat",
+          body: replyBody,
+          postId,
+          commentId,
+          tag: `feed_reply:${commentId}`,
+        });
+        totalSent += replyRes.sent;
+        totalFailed += replyRes.failed;
+        totalPruned += replyRes.pruned;
+      }
+    }
+
+    if (
+      post &&
+      post.author_id &&
+      post.author_id !== commentAuthorId &&
+      post.author_id !== parentAuthorId &&
+      !(await isDmBlockedBetween(commentAuthorId, post.author_id))
+    ) {
+      const commentBody = snippet
+        ? `${actorName} gönderinize yorum yaptı: ${snippet}`
+        : `${actorName} gönderinize yorum yaptı`;
+      const commentRes = await sendSocialPush(sa, [post.author_id], {
+        type: "feed_comment",
+        title: "EkipChat",
+        body: commentBody,
+        postId,
+        commentId,
+        tag: `feed_comment:${commentId}`,
+      });
+      totalSent += commentRes.sent;
+      totalFailed += commentRes.failed;
+      totalPruned += commentRes.pruned;
+    }
+
+    return jsonResponse({
+      sent: totalSent,
+      failed: totalFailed,
+      pruned: totalPruned,
     });
   }
 

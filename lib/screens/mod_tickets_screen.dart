@@ -29,6 +29,7 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
   TicketCategory? _categoryFilter;
   bool _loading = false;
   String? _error;
+  int _loadSeq = 0;
   List<SupportTicket> _tickets = [];
 
   bool get _isMod => widget.authService.currentProfile?.isModerator == true;
@@ -41,7 +42,18 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
     }
   }
 
+  String _formatTicketLoadError(Object e) {
+    final raw = e.toString();
+    if (raw.contains('Failed to fetch') ||
+        raw.contains('ClientException') ||
+        raw.contains('SocketException')) {
+      return 'Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.';
+    }
+    return raw;
+  }
+
   Future<void> _loadTickets() async {
+    final seq = ++_loadSeq;
     setState(() {
       _loading = true;
       _error = null;
@@ -51,11 +63,17 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
         status: _statusFilter,
         category: _categoryFilter,
       );
-      if (mounted) setState(() => _tickets = rows);
+      if (mounted && seq == _loadSeq) {
+        setState(() => _tickets = rows);
+      }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted && seq == _loadSeq) {
+        setState(() => _error = _formatTicketLoadError(e));
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && seq == _loadSeq) {
+        setState(() => _loading = false);
+      }
     }
   }
 
@@ -187,7 +205,7 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
                   ),
                 ),
                 const SizedBox(height: 6),
-                if (_error != null)
+                if (_error != null && _tickets.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Text(
@@ -201,17 +219,53 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
                 Expanded(
                   child: _loading
                       ? const Center(child: CupertinoActivityIndicator())
-                      : _tickets.isEmpty
+                      : (_error != null && _tickets.isEmpty)
                           ? Center(
-                              child: Text(
-                                'Seçili filtrede ticket bulunamadı.',
-                                style: TextStyle(
-                                  color: CupertinoColors.secondaryLabel
-                                      .resolveFrom(context),
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      CupertinoIcons.wifi_exclamationmark,
+                                      size: 40,
+                                      color: CupertinoColors.systemRed,
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      _error!,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: CupertinoColors.systemRed,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    HigPointer(
+                                      child: CupertinoButton.filled(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 20,
+                                          vertical: 10,
+                                        ),
+                                        onPressed: _loadTickets,
+                                        child: const Text('Tekrar Dene'),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             )
-                          : ListView.builder(
+                          : _tickets.isEmpty
+                              ? Center(
+                                  child: Text(
+                                    'Seçili filtrede ticket bulunamadı.',
+                                    style: TextStyle(
+                                      color: CupertinoColors.secondaryLabel
+                                          .resolveFrom(context),
+                                    ),
+                                  ),
+                                )
+                              : ListView.builder(
                               padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                               itemCount: _tickets.length,
                               itemBuilder: (ctx, i) {

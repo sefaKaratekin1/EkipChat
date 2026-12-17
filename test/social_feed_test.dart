@@ -1,4 +1,5 @@
 import 'package:ekip_chat/models/models.dart';
+import 'package:ekip_chat/services/feed_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -154,6 +155,18 @@ void main() {
       expect(toggled.likedByMe, isFalse);
       expect(toggled.likeCount, equals(1));
       expect(toggled.parentCommentId, equals('cm-1'));
+    });
+
+    test('formats social notification snippets cleanly with whitespace collapse and ellipsis', () {
+      expect(
+        FeedService.formatSocialNotificationSnippet('  Selam\n  nasılsın   kanka?  '),
+        equals('Selam nasılsın kanka?'),
+      );
+      final longText = 'A' * 90;
+      final formatted =
+          FeedService.formatSocialNotificationSnippet(longText, maxLen: 20);
+      expect(formatted.length, equals(20));
+      expect(formatted.endsWith('…'), isTrue);
     });
   });
 }

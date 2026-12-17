@@ -43,6 +43,20 @@ class SupportService {
 
   static SupabaseClient get _client => Supabase.instance.client;
 
+  static Future<T> _retryTransient<T>(Future<T> Function() fn) async {
+    try {
+      return await fn();
+    } catch (e) {
+      final msg = e.toString();
+      final isTransient = msg.contains('Failed to fetch') ||
+          msg.contains('ClientException') ||
+          msg.contains('SocketException');
+      if (!isTransient) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      return await fn();
+    }
+  }
+
   static Future<CreatedTicketResult> createTicket({
     required TicketCategory category,
     required String subject,
@@ -102,7 +116,9 @@ class SupportService {
   }
 
   static Future<List<SupportTicket>> listMyTickets() async {
-    final res = await _client.rpc<dynamic>('list_my_tickets');
+    final res = await _retryTransient(
+      () => _client.rpc<dynamic>('list_my_tickets'),
+    );
     if (res is! List) return const [];
     return res
         .whereType<Map>()
@@ -128,12 +144,14 @@ class SupportService {
     String? status,
     TicketCategory? category,
   }) async {
-    final res = await _client.rpc<dynamic>(
-      'mod_list_tickets',
-      params: {
-        'p_status': status,
-        'p_category': category?.dbValue,
-      },
+    final res = await _retryTransient(
+      () => _client.rpc<dynamic>(
+        'mod_list_tickets',
+        params: {
+          'p_status': status,
+          'p_category': category?.dbValue,
+        },
+      ),
     );
     if (res is! List) return const [];
     return res

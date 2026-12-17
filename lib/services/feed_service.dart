@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,7 @@ import 'auth_service.dart';
 import 'chat_service.dart';
 import 'crypto_service.dart';
 import 'image_metadata_stripper.dart';
+import 'notification_service.dart';
 
 /// Manages social feed text/photo posts, visibility filters, likes, comments,
 /// user follows, private close-friends lists, and encrypted Google Drive / fallback media.
@@ -35,9 +37,23 @@ class FeedService extends ChangeNotifier {
   final Set<String> _closeFriendIds = {};
   final Map<String, Uint8List> _mediaCache = {};
   final Map<String, Future<Uint8List>> _inFlightMedia = {};
+  final Map<String, String> _actorNameCache = {};
+  final Set<String> _notifiedSocialKeys = {};
+  RealtimeChannel? _socialRealtimeChannel;
+  ValueChanged<String>? onSocialNotification;
   bool _isLoading = false;
   String? _error;
   String _activeFilter = 'all'; // 'all' | 'following' | 'close_friends'
+
+  static String formatSocialNotificationSnippet(
+    String rawBody, {
+    int maxLen = 70,
+  }) {
+    final collapsed = rawBody.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (collapsed.isEmpty) return '';
+    if (collapsed.length <= maxLen) return collapsed;
+    return '${collapsed.substring(0, maxLen - 1).trimRight()}…';
+  }
 
   List<FeedPost> get posts => _posts;
   Set<String> get followingIds => _followingIds;
@@ -75,6 +91,212 @@ class FeedService extends ChangeNotifier {
   Future<void> initialize() async {
     await refreshSocialGraph();
     await refreshFeed();
+    _startSocialRealtimeListeners();
+  }
+
+  void _startSocialRealtimeListeners() {
+    _socialRealtimeChannel?.unsubscribe();
+    final myId = _myId;
+    if (myId == null) return;
+
+    _socialRealtimeChannel = _client.channel('ekipchat-social-$myId')
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.insert,
+        schema: 'public',
+        table: 'feed_likes',
+        callback: (payload) => unawaited(_onRealtimeFeedLike(payload.newRecord)),
+      )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.insert,
+        schema: 'public',
+        table: 'feed_comments',
+        callback: (payload) =>
+            unawaited(_onRealtimeFeedComment(payload.newRecord)),
+      )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.insert,
+        schema: 'public',
+        table: 'feed_comment_likes',
+        callback: (payload) =>
+            unawaited(_onRealtimeFeedCommentLike(payload.newRecord)),
+      )
+      ..subscribe();
+  }
+
+  Future<String> _resolveActorDisplayName(String userId) async {
+    final cached = _actorNameCache[userId];
+    if (cached != null) return cached;
+
+    for (final p in _posts) {
+      if (p.authorId == userId && p.author != null) {
+        final name = p.author!.displayName.trim();
+        if (name.isNotEmpty) {
+          _actorNameCache[userId] = name;
+          return name;
+        }
+      }
+    }
+
+    try {
+      final row = await _client
+          .from('profiles')
+          .select('display_name, username')
+          .eq('id', userId)
+          .maybeSingle();
+      if (row != null) {
+        final dn = (row['display_name'] as String? ?? '').trim();
+        final un = (row['username'] as String? ?? '').trim();
+        final resolved = dn.isNotEmpty ? dn : (un.isNotEmpty ? '@$un' : 'Bir kullanıcı');
+        _actorNameCache[userId] = resolved;
+        return resolved;
+      }
+    } catch (_) {}
+    return 'Bir kullanıcı';
+  }
+
+  Future<String?> _resolvePostAuthorId(String postId) async {
+    for (final p in _posts) {
+      if (p.id == postId) return p.authorId;
+    }
+    try {
+      final row = await _client
+          .from('feed_posts')
+          .select('author_id')
+          .eq('id', postId)
+          .maybeSingle();
+      return row?['author_id'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _emitSocialNotification({
+    required String key,
+    required String body,
+    required String tag,
+  }) {
+    if (!_notifiedSocialKeys.add(key)) return;
+    if (_notifiedSocialKeys.length > 200) {
+      _notifiedSocialKeys.remove(_notifiedSocialKeys.first);
+    }
+    onSocialNotification?.call(body);
+    unawaited(
+      NotificationService.showSocialNotification(
+        title: 'EkipChat',
+        body: body,
+        tag: tag,
+      ),
+    );
+  }
+
+  Future<void> _onRealtimeFeedLike(Map<String, dynamic> record) async {
+    final myId = _myId;
+    if (myId == null || record.isEmpty) return;
+    final postId = (record['post_id'] as String? ?? '').trim();
+    final likerId = (record['user_id'] as String? ?? '').trim();
+    if (postId.isEmpty || likerId.isEmpty || likerId == myId) return;
+
+    final idx = _posts.indexWhere((p) => p.id == postId);
+    if (idx != -1) {
+      _replacePost(_posts[idx].copyWith(likeCount: _posts[idx].likeCount + 1));
+    }
+
+    final postAuthorId = await _resolvePostAuthorId(postId);
+    if (postAuthorId != myId) return;
+
+    final actorName = await _resolveActorDisplayName(likerId);
+    _emitSocialNotification(
+      key: 'like:$postId:$likerId',
+      body: '$actorName gönderinizi beğendi',
+      tag: 'feed_like:$postId:$likerId',
+    );
+  }
+
+  Future<void> _onRealtimeFeedComment(Map<String, dynamic> record) async {
+    final myId = _myId;
+    if (myId == null || record.isEmpty) return;
+    final commentId = (record['id'] as String? ?? '').trim();
+    final postId = (record['post_id'] as String? ?? '').trim();
+    final actorId = (record['author_id'] as String? ?? '').trim();
+    final parentCommentId = (record['parent_comment_id'] as String? ?? '').trim();
+    if (commentId.isEmpty || postId.isEmpty || actorId.isEmpty || actorId == myId) {
+      return;
+    }
+
+    final idx = _posts.indexWhere((p) => p.id == postId);
+    if (idx != -1) {
+      _replacePost(
+        _posts[idx].copyWith(commentCount: _posts[idx].commentCount + 1),
+      );
+    }
+
+    String? parentAuthorId;
+    if (parentCommentId.isNotEmpty) {
+      try {
+        final parentRow = await _client
+            .from('feed_comments')
+            .select('author_id')
+            .eq('id', parentCommentId)
+            .maybeSingle();
+        parentAuthorId = (parentRow?['author_id'] as String?)?.trim();
+      } catch (_) {}
+    }
+
+    final postAuthorId = await _resolvePostAuthorId(postId);
+    final shouldNotifyReply = parentAuthorId == myId;
+    final shouldNotifyPostComment = !shouldNotifyReply && postAuthorId == myId;
+    if (!shouldNotifyReply && !shouldNotifyPostComment) return;
+
+    final actorName = await _resolveActorDisplayName(actorId);
+    final snippet = formatSocialNotificationSnippet(
+      record['body'] as String? ?? '',
+    );
+
+    if (shouldNotifyReply) {
+      final msg = snippet.isNotEmpty
+          ? '$actorName yorumunuza yanıt verdi: $snippet'
+          : '$actorName yorumunuza yanıt verdi';
+      _emitSocialNotification(
+        key: 'reply:$commentId',
+        body: msg,
+        tag: 'feed_reply:$commentId',
+      );
+    } else {
+      final msg = snippet.isNotEmpty
+          ? '$actorName gönderinize yorum yaptı: $snippet'
+          : '$actorName gönderinize yorum yaptı';
+      _emitSocialNotification(
+        key: 'comment:$commentId',
+        body: msg,
+        tag: 'feed_comment:$commentId',
+      );
+    }
+  }
+
+  Future<void> _onRealtimeFeedCommentLike(Map<String, dynamic> record) async {
+    final myId = _myId;
+    if (myId == null || record.isEmpty) return;
+    final commentId = (record['comment_id'] as String? ?? '').trim();
+    final likerId = (record['user_id'] as String? ?? '').trim();
+    if (commentId.isEmpty || likerId.isEmpty || likerId == myId) return;
+
+    String? commentAuthorId;
+    try {
+      final row = await _client
+          .from('feed_comments')
+          .select('author_id')
+          .eq('id', commentId)
+          .maybeSingle();
+      commentAuthorId = (row?['author_id'] as String?)?.trim();
+    } catch (_) {}
+    if (commentAuthorId != myId) return;
+
+    final actorName = await _resolveActorDisplayName(likerId);
+    _emitSocialNotification(
+      key: 'clike:$commentId:$likerId',
+      body: '$actorName yorumunuzu beğendi',
+      tag: 'feed_clike:$commentId:$likerId',
+    );
   }
 
   Future<void> refreshSocialGraph() async {
@@ -621,12 +843,17 @@ class FeedService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _socialRealtimeChannel?.unsubscribe();
+    _socialRealtimeChannel = null;
+    onSocialNotification = null;
     _posts = [];
     _followingIds.clear();
     _followerIds.clear();
     _closeFriendIds.clear();
     _mediaCache.clear();
     _inFlightMedia.clear();
+    _actorNameCache.clear();
+    _notifiedSocialKeys.clear();
     super.dispose();
   }
 }
