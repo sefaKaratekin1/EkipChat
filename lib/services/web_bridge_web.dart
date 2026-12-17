@@ -8,6 +8,15 @@ external String _jsGetNotifPerm();
 @JS('ekipRequestNotifPerm')
 external JSPromise<JSString> _jsRequestNotifPerm();
 
+@JS('ekipGetWebPushSupport')
+external String _jsGetWebPushSupport();
+
+@JS('ekipSubscribeWebPush')
+external JSPromise<JSString?> _jsSubscribeWebPush(String vapidPublicKey);
+
+@JS('ekipUnsubscribeWebPush')
+external JSPromise<JSString?> _jsUnsubscribeWebPush();
+
 @JS('ekipShowNotification')
 external void _jsShowNotification(String title, String body, String tag);
 
@@ -40,6 +49,34 @@ Future<String> requestWebNotificationPermission() async {
     return res.toDart;
   } catch (_) {
     return 'unsupported';
+  }
+}
+
+String getWebPushSupport() {
+  try {
+    return _jsGetWebPushSupport();
+  } catch (_) {
+    return 'unsupported';
+  }
+}
+
+Future<String?> subscribeWebPush(String vapidPublicKey) async {
+  try {
+    final jsStr = await _jsSubscribeWebPush(vapidPublicKey).toDart;
+    final val = jsStr?.toDart;
+    return (val == null || val.isEmpty) ? null : val;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<String?> unsubscribeWebPush() async {
+  try {
+    final jsStr = await _jsUnsubscribeWebPush().toDart;
+    final val = jsStr?.toDart;
+    return (val == null || val.isEmpty) ? null : val;
+  } catch (_) {
+    return null;
   }
 }
 

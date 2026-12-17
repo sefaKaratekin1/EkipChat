@@ -1,12 +1,25 @@
 // Supabase Edge Function: send-android-push
-// Sends high-priority FCM HTTP v1 data notifications to Android devices
-// on public.messages INSERT and public.call_logs INSERT webhooks.
+// Sends high-priority Android FCM HTTP v1 and Web Push (RFC 8291/8292) notifications
+// for messages, calls, social feed events, app updates, and moderator support tickets.
 // Zero-Knowledge E2EE: Only sender/group metadata and generic type labels are sent.
 
 interface ServiceAccount {
   project_id: string;
   client_email: string;
   private_key: string;
+}
+
+interface VapidKeyConfig {
+  publicKey: string;
+  privateJwk: JsonWebKey;
+  subject: string;
+}
+
+interface WebPushSubscriptionRow {
+  endpoint: string;
+  user_id: string;
+  p256dh: string;
+  auth: string;
 }
 
 interface WebhookPayload {
@@ -21,10 +34,30 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "
 const PUSH_WEBHOOK_SECRET = Deno.env.get("PUSH_WEBHOOK_SECRET") ?? "";
 const FIREBASE_SA_RAW = Deno.env.get("FIREBASE_SERVICE_ACCOUNT_JSON") ?? "";
 
-function jsonResponse(body: Record<string, unknown>, status = 200): Response {
+const CORS_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+const ALLOWED_WEB_PUSH_SUFFIXES = [
+  "push.apple.com",
+  "fcm.googleapis.com",
+  "android.googleapis.com",
+  "push.services.mozilla.com",
+  "notify.windows.com",
+];
+
+let cachedVapidConfig: VapidKeyConfig | null = null;
+
+function jsonResponse(
+  body: Record<string, unknown>,
+  status = 200,
+  extraHeaders: Record<string, string> = {},
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...extraHeaders },
   });
 }
 
@@ -80,6 +113,312 @@ function base64UrlEncode(bytes: Uint8Array): string {
     bin += String.fromCharCode(bytes[i]);
   }
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlDecode(input: string): Uint8Array {
+  const clean = input.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  const pad = (4 - (clean.length % 4)) % 4;
+  const b64 = clean + "=".repeat(pad);
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function concatBytes(chunks: Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
+}
+
+async function hmacSha256(keyBytes: Uint8Array, msgBytes: Uint8Array): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    keyBytes,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, msgBytes);
+  return new Uint8Array(sig);
+}
+
+function isAllowedWebPushEndpoint(endpoint: string): boolean {
+  try {
+    const parsed = new URL(endpoint);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return ALLOWED_WEB_PUSH_SUFFIXES.some(
+      (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function getOrCreateVapidKeys(): Promise<VapidKeyConfig> {
+  if (cachedVapidConfig) return cachedVapidConfig;
+
+  const existing = await supabaseRest<
+    Array<{ public_key: string; private_jwk: JsonWebKey; subject?: string }>
+  >("web_push_vapid_keys?select=public_key,private_jwk,subject&id=eq.default&limit=1");
+
+  if (existing.length > 0 && existing[0].public_key && existing[0].private_jwk) {
+    cachedVapidConfig = {
+      publicKey: existing[0].public_key,
+      privateJwk: existing[0].private_jwk,
+      subject: existing[0].subject || "mailto:support@ekipchat.app",
+    };
+    return cachedVapidConfig;
+  }
+
+  const keyPair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey));
+  const privateJwk = (await crypto.subtle.exportKey("jwk", keyPair.privateKey)) as JsonWebKey;
+  const publicKey = base64UrlEncode(rawPub);
+  const subject = "mailto:support@ekipchat.app";
+
+  await supabaseRest("web_push_vapid_keys", {
+    method: "POST",
+    headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+    body: JSON.stringify({
+      id: "default",
+      public_key: publicKey,
+      private_jwk: privateJwk,
+      subject,
+    }),
+  });
+
+  const confirmed = await supabaseRest<
+    Array<{ public_key: string; private_jwk: JsonWebKey; subject?: string }>
+  >("web_push_vapid_keys?select=public_key,private_jwk,subject&id=eq.default&limit=1");
+
+  const row = confirmed[0];
+  if (!row || !row.public_key || !row.private_jwk) {
+    throw new Error("Failed to load or initialize VAPID keys");
+  }
+
+  cachedVapidConfig = {
+    publicKey: row.public_key,
+    privateJwk: row.private_jwk,
+    subject: row.subject || subject,
+  };
+  return cachedVapidConfig;
+}
+
+async function buildVapidAuthHeader(endpoint: string, vapid: VapidKeyConfig): Promise<string> {
+  const origin = new URL(endpoint).origin;
+  const exp = Math.floor(Date.now() / 1000) + 12 * 3600;
+  const enc = new TextEncoder();
+  const headerB64 = base64UrlEncode(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const claimB64 = base64UrlEncode(
+    enc.encode(JSON.stringify({ aud: origin, exp, sub: vapid.subject })),
+  );
+  const signingInput = `${headerB64}.${claimB64}`;
+
+  const signingKey = await crypto.subtle.importKey(
+    "jwk",
+    vapid.privateJwk,
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"],
+  );
+  const sig = new Uint8Array(
+    await crypto.subtle.sign(
+      { name: "ECDSA", hash: "SHA-256" },
+      signingKey,
+      enc.encode(signingInput),
+    ),
+  );
+  const jwt = `${signingInput}.${base64UrlEncode(sig)}`;
+  return `vapid t=${jwt}, k=${vapid.publicKey}`;
+}
+
+async function encryptWebPushAes128Gcm(
+  plaintextBytes: Uint8Array,
+  p256dhB64Url: string,
+  authB64Url: string,
+): Promise<Uint8Array> {
+  const uaPubRaw = base64UrlDecode(p256dhB64Url);
+  const authSecret = base64UrlDecode(authB64Url);
+  if (uaPubRaw.length !== 65 || uaPubRaw[0] !== 0x04) {
+    throw new Error("Invalid p256dh key length/format");
+  }
+  if (authSecret.length !== 16) {
+    throw new Error("Invalid auth secret length");
+  }
+
+  const uaKey = await crypto.subtle.importKey(
+    "raw",
+    uaPubRaw,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    [],
+  );
+  const asPair = await crypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"],
+  );
+  const asPubRaw = new Uint8Array(await crypto.subtle.exportKey("raw", asPair.publicKey));
+  const sharedSecret = new Uint8Array(
+    await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, asPair.privateKey, 256),
+  );
+
+  const enc = new TextEncoder();
+  const prkKey = await hmacSha256(authSecret, sharedSecret);
+  const keyInfo = concatBytes([
+    enc.encode("WebPush: info"),
+    new Uint8Array([0x00]),
+    uaPubRaw,
+    asPubRaw,
+    new Uint8Array([0x01]),
+  ]);
+  const ikm = await hmacSha256(prkKey, keyInfo);
+
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prk = await hmacSha256(salt, ikm);
+  const cekInfo = concatBytes([
+    enc.encode("Content-Encoding: aes128gcm"),
+    new Uint8Array([0x00, 0x01]),
+  ]);
+  const nonceInfo = concatBytes([
+    enc.encode("Content-Encoding: nonce"),
+    new Uint8Array([0x00, 0x01]),
+  ]);
+
+  const cek = (await hmacSha256(prk, cekInfo)).slice(0, 16);
+  const nonce = (await hmacSha256(prk, nonceInfo)).slice(0, 12);
+
+  const padded = concatBytes([plaintextBytes, new Uint8Array([0x02])]);
+  const aesKey = await crypto.subtle.importKey("raw", cek, { name: "AES-GCM" }, false, ["encrypt"]);
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, tagLength: 128 }, aesKey, padded),
+  );
+
+  const rsBytes = new Uint8Array([0x00, 0x00, 0x10, 0x00]); // 4096
+  const header = concatBytes([
+    salt,
+    rsBytes,
+    new Uint8Array([asPubRaw.length]),
+    asPubRaw,
+  ]);
+  return concatBytes([header, ciphertext]);
+}
+
+async function dispatchWebPush(
+  recipientIds: string[],
+  payload: Record<string, unknown>,
+  options: { ttlSeconds?: number } = {},
+): Promise<{ sent: number; failed: number; pruned: number }> {
+  const cleanIds = Array.from(new Set(recipientIds.filter((id) => Boolean(id))));
+  if (cleanIds.length === 0) return { sent: 0, failed: 0, pruned: 0 };
+
+  const subRows: WebPushSubscriptionRow[] = [];
+  for (let i = 0; i < cleanIds.length; i += 100) {
+    const batch = cleanIds.slice(i, i + 100);
+    const inList = batch.map((id) => encodeURIComponent(id)).join(",");
+    const rows = await supabaseRest<WebPushSubscriptionRow[]>(
+      `web_push_subscriptions?select=endpoint,user_id,p256dh,auth&user_id=in.(${inList})`,
+    );
+    subRows.push(...rows);
+  }
+  if (subRows.length === 0) return { sent: 0, failed: 0, pruned: 0 };
+
+  const uniqueByEndpoint = new Map<string, WebPushSubscriptionRow>();
+  for (const row of subRows) {
+    if (row.endpoint && !uniqueByEndpoint.has(row.endpoint)) {
+      uniqueByEndpoint.set(row.endpoint, row);
+    }
+  }
+
+  const vapid = await getOrCreateVapidKeys();
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  const ttl = String(options.ttlSeconds ?? 86400);
+
+  let sent = 0;
+  let failed = 0;
+  let pruned = 0;
+
+  await Promise.all(
+    Array.from(uniqueByEndpoint.values()).map(async (sub) => {
+      if (!isAllowedWebPushEndpoint(sub.endpoint)) {
+        failed++;
+        return;
+      }
+      try {
+        const authHeader = await buildVapidAuthHeader(sub.endpoint, vapid);
+        const encryptedBody = await encryptWebPushAes128Gcm(plaintext, sub.p256dh, sub.auth);
+        const res = await fetch(sub.endpoint, {
+          method: "POST",
+          headers: {
+            Authorization: authHeader,
+            "Content-Type": "application/octet-stream",
+            "Content-Encoding": "aes128gcm",
+            TTL: ttl,
+            Urgency: "high",
+          },
+          body: encryptedBody,
+        });
+
+        if (res.ok || res.status === 201) {
+          sent++;
+          return;
+        }
+
+        failed++;
+        const errText = await res.text().catch(() => "");
+        console.error("Web Push failed", res.status, errText);
+        if (res.status === 404 || res.status === 410) {
+          try {
+            await supabaseRest(
+              `web_push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`,
+              { method: "DELETE" },
+            );
+            pruned++;
+          } catch {
+            // Ignore prune error
+          }
+        }
+      } catch (e) {
+        failed++;
+        console.error("Web Push dispatch error", e);
+      }
+    }),
+  );
+
+  return { sent, failed, pruned };
+}
+
+function ticketCategoryBadge(rawCategory: unknown): string {
+  switch (String(rawCategory ?? "").trim().toLowerCase()) {
+    case "web_account":
+      return "[Web Hesap Oluşturma]";
+    case "password_reset":
+      return "[Şifre Sıfırlama]";
+    case "connection":
+      return "[Bağlantı]";
+    case "account_access":
+      return "[Hesap & Giriş]";
+    case "bug_report":
+      return "[Hata Bildirimi]";
+    case "call_media":
+      return "[Arama & Medya]";
+    default:
+      return "[Diğer]";
+  }
 }
 
 function pemToArrayBuffer(pem: string): ArrayBuffer {
@@ -216,7 +555,6 @@ async function sendSocialPush(
     );
     tokenRows.push(...rows);
   }
-  if (tokenRows.length === 0) return { sent: 0, failed: 0, pruned: 0 };
 
   const dataPayload: Record<string, string> = {
     type: params.type,
@@ -226,17 +564,29 @@ async function sendSocialPush(
   if (params.postId) dataPayload.post_id = params.postId;
   if (params.commentId) dataPayload.comment_id = params.commentId;
 
-  const res = await dispatchFcm(sa, tokenRows, dataPayload, {
-    visibleNotification: {
-      title: params.title,
-      body: params.body,
-      channelId: "ekipchat_messages",
-      priority: "PRIORITY_HIGH",
+  const [fcmRes, webRes] = await Promise.all([
+    tokenRows.length > 0
+      ? dispatchFcm(sa, tokenRows, dataPayload, {
+          visibleNotification: {
+            title: params.title,
+            body: params.body,
+            channelId: "ekipchat_messages",
+            priority: "PRIORITY_HIGH",
+            tag: params.tag,
+          },
+        })
+      : Promise.resolve({ sent: 0, failed: 0, pruned: 0, deliveredUserIds: [] }),
+    dispatchWebPush(cleanIds, {
+      ...dataPayload,
       tag: params.tag,
-    },
-  });
+    }),
+  ]);
 
-  return { sent: res.sent, failed: res.failed, pruned: res.pruned };
+  return {
+    sent: fcmRes.sent + webRes.sent,
+    failed: fcmRes.failed + webRes.failed,
+    pruned: fcmRes.pruned + webRes.pruned,
+  };
 }
 
 async function isDmBlockedBetween(userA: string, userB: string): Promise<boolean> {
@@ -287,6 +637,22 @@ async function filterAllowedRecipients(
 }
 
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+
+  if (req.method === "GET") {
+    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+      return jsonResponse({ error: "Required server secrets are missing" }, 500, CORS_HEADERS);
+    }
+    try {
+      const vapid = await getOrCreateVapidKeys();
+      return jsonResponse({ publicKey: vapid.publicKey }, 200, CORS_HEADERS);
+    } catch (e) {
+      return jsonResponse({ error: String(e) }, 500, CORS_HEADERS);
+    }
+  }
+
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method not allowed" }, 405);
   }
@@ -318,6 +684,7 @@ Deno.serve(async (req) => {
     (payload.type === "INSERT" && payload.table === "messages") ||
     ((payload.type === "INSERT" || payload.type === "UPDATE") && payload.table === "call_logs") ||
     (payload.type === "INSERT" && payload.table === "app_releases") ||
+    (payload.type === "INSERT" && payload.table === "support_tickets") ||
     (payload.type === "INSERT" && payload.table === "feed_posts") ||
     (payload.type === "INSERT" && payload.table === "feed_likes") ||
     (payload.type === "INSERT" && payload.table === "feed_comments") ||
@@ -370,6 +737,31 @@ Deno.serve(async (req) => {
       failed: result.failed,
       pruned: result.pruned,
     });
+  }
+
+  if (payload.table === "support_tickets") {
+    const ticketCode = String(record.ticket_code ?? "").trim();
+    const subject = formatSocialSnippet(record.subject, 100) || "Yeni destek talebi";
+    const status = String(record.status ?? "open").trim().toLowerCase();
+    if (!ticketCode || (status && status !== "open")) {
+      return jsonResponse({ ignored: true });
+    }
+
+    const prefix = ticketCategoryBadge(record.category);
+    const modRows = await supabaseRest<Array<{ id: string }>>(
+      "profiles?select=id&is_moderator=eq.true",
+    );
+    const modIds = modRows.map((r) => r.id).filter((id) => Boolean(id));
+    if (modIds.length === 0) return jsonResponse({ sent: 0 });
+
+    const sa = JSON.parse(FIREBASE_SA_RAW) as ServiceAccount;
+    const res = await sendSocialPush(sa, modIds, {
+      type: "mod_ticket",
+      title: "İlgilenmeniz gereken bir ticket var",
+      body: `${prefix} ${ticketCode} · ${subject}`,
+      tag: `mod-ticket:${ticketCode}`,
+    });
+    return jsonResponse(res);
   }
 
   if (payload.table === "feed_posts") {
@@ -628,7 +1020,6 @@ Deno.serve(async (req) => {
     const tokenRows = await supabaseRest<Array<{ user_id: string; token: string }>>(
       `user_push_tokens?select=user_id,token&platform=eq.android&user_id=in.(${inList})`,
     );
-    if (tokenRows.length === 0) return jsonResponse({ sent: 0, delivered: 0 });
 
     const sa = JSON.parse(FIREBASE_SA_RAW) as ServiceAccount;
     const mentionSet = new Set(mentionedRecipients);
@@ -685,6 +1076,33 @@ Deno.serve(async (req) => {
       failed += resMention.failed;
       pruned += resMention.pruned;
       for (const uid of resMention.deliveredUserIds) deliveredSet.add(uid);
+    }
+
+    if (normalRecipients.length > 0) {
+      const webNormal = await dispatchWebPush(normalRecipients, {
+        type: "message",
+        title: normalTitle,
+        body: normalBody,
+        conversation_id: convId,
+        tag: `msg:${convId}`,
+      });
+      sent += webNormal.sent;
+      failed += webNormal.failed;
+      pruned += webNormal.pruned;
+    }
+
+    if (mentionedRecipients.length > 0) {
+      const webMention = await dispatchWebPush(mentionedRecipients, {
+        type: "message",
+        is_mention: "true",
+        title: mentionTitle,
+        body: mentionBody,
+        conversation_id: convId,
+        tag: `mention:${convId}`,
+      });
+      sent += webMention.sent;
+      failed += webMention.failed;
+      pruned += webMention.pruned;
     }
 
     const deliveredUserIds = Array.from(deliveredSet);
@@ -784,19 +1202,32 @@ Deno.serve(async (req) => {
     const tokenRows = await supabaseRest<Array<{ user_id: string; token: string }>>(
       `user_push_tokens?select=user_id,token&platform=eq.android&user_id=in.(${inList})`,
     );
-    if (tokenRows.length === 0) return jsonResponse({ sent: 0 });
 
-    const result = await dispatchFcm(
-      JSON.parse(FIREBASE_SA_RAW) as ServiceAccount,
-      tokenRows,
-      data,
-      { ttl, visibleNotification },
-    );
+    const [result, webResult] = await Promise.all([
+      tokenRows.length > 0
+        ? dispatchFcm(
+            JSON.parse(FIREBASE_SA_RAW) as ServiceAccount,
+            tokenRows,
+            data,
+            { ttl, visibleNotification },
+          )
+        : Promise.resolve({ sent: 0, failed: 0, pruned: 0, deliveredUserIds: [] }),
+      isRinging
+        ? dispatchWebPush(
+            recipients,
+            {
+              ...data,
+              tag: `call:${callId}`,
+            },
+            { ttlSeconds: 60 },
+          )
+        : Promise.resolve({ sent: 0, failed: 0, pruned: 0 }),
+    ]);
 
     return jsonResponse({
-      sent: result.sent,
-      failed: result.failed,
-      pruned: result.pruned,
+      sent: result.sent + webResult.sent,
+      failed: result.failed + webResult.failed,
+      pruned: result.pruned + webResult.pruned,
     });
   }
 

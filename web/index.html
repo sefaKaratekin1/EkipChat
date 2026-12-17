@@ -124,6 +124,98 @@
         return Notification.permission || 'default';
       };
 
+      function urlBase64ToUint8Array(base64String) {
+        const clean = String(base64String || '').trim();
+        const padding = '='.repeat((4 - (clean.length % 4)) % 4);
+        const base64 = (clean + padding).replace(/-/g, '+').replace(/_/g, '/');
+        const rawData = atob(base64);
+        const output = new Uint8Array(rawData.length);
+        for (let i = 0; i < rawData.length; i++) {
+          output[i] = rawData.charCodeAt(i);
+        }
+        return output;
+      }
+
+      function arrayBufferToBase64Url(buf) {
+        if (!buf) return '';
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) {
+          bin += String.fromCharCode(bytes[i]);
+        }
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      }
+
+      window.ekipGetWebPushSupport = function () {
+        if (!('Notification' in window)) return 'no-notification';
+        if (!('serviceWorker' in navigator)) return 'no-sw';
+        if (!('PushManager' in window)) return 'no-push-manager';
+        return 'supported';
+      };
+
+      window.ekipSubscribeWebPush = async function (vapidPublicKey) {
+        try {
+          if (window.ekipGetWebPushSupport() !== 'supported') return null;
+          if (Notification.permission !== 'granted') return null;
+          const cleanKey = String(vapidPublicKey || '').trim();
+          if (!cleanKey) return null;
+
+          let reg = swRegPromise ? await swRegPromise : null;
+          if (!reg && navigator.serviceWorker.ready) {
+            reg = await navigator.serviceWorker.ready;
+          }
+          if (!reg || !reg.pushManager) return null;
+
+          const appServerKey = urlBase64ToUint8Array(cleanKey);
+          let sub = await reg.pushManager.getSubscription();
+          if (sub && sub.options && sub.options.applicationServerKey) {
+            const existingKey = arrayBufferToBase64Url(sub.options.applicationServerKey);
+            if (existingKey && existingKey !== cleanKey) {
+              await sub.unsubscribe().catch(function () {});
+              sub = null;
+            }
+          }
+          if (!sub) {
+            sub = await reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: appServerKey,
+            });
+          }
+          if (!sub) return null;
+          const json = typeof sub.toJSON === 'function' ? sub.toJSON() : {};
+          const keys = json.keys || {};
+          const p256dh = keys.p256dh || arrayBufferToBase64Url(sub.getKey && sub.getKey('p256dh'));
+          const auth = keys.auth || arrayBufferToBase64Url(sub.getKey && sub.getKey('auth'));
+          if (!sub.endpoint || !p256dh || !auth) return null;
+          return JSON.stringify({
+            endpoint: sub.endpoint,
+            p256dh: p256dh,
+            auth: auth,
+            userAgent: navigator.userAgent || '',
+          });
+        } catch (_) {
+          return null;
+        }
+      };
+
+      window.ekipUnsubscribeWebPush = async function () {
+        try {
+          if (!('serviceWorker' in navigator)) return null;
+          let reg = swRegPromise ? await swRegPromise : null;
+          if (!reg && navigator.serviceWorker.ready) {
+            reg = await navigator.serviceWorker.ready;
+          }
+          if (!reg || !reg.pushManager) return null;
+          const sub = await reg.pushManager.getSubscription();
+          if (!sub) return null;
+          const endpoint = sub.endpoint || '';
+          await sub.unsubscribe().catch(function () {});
+          return endpoint || null;
+        } catch (_) {
+          return null;
+        }
+      };
+
       window.ekipRequestNotifPerm = async function () {
         if (!('Notification' in window)) return 'unsupported';
         try {

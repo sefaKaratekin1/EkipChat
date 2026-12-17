@@ -25,4 +25,44 @@ void main() {
       );
     });
   });
+
+  group('PushService Web Push subscription validation', () {
+    test('accepts valid HTTPS Web Push subscription and rejects invalid inputs', () {
+      expect(
+        PushService.isValidWebPushSubscription(
+          endpoint: 'https://web.push.apple.com/QABCD1234567890abcdef',
+          p256dh: 'BOr7f5k1X_demoP256dhPublicKeyBase64UrlEncodedValue1234567890',
+          auth: 'demoAuthSecretBase64Url',
+        ),
+        isTrue,
+      );
+
+      expect(
+        PushService.isValidWebPushSubscription(
+          endpoint: 'http://web.push.apple.com/insecure-http-endpoint',
+          p256dh: 'BOr7f5k1X_demoP256dhPublicKeyBase64UrlEncodedValue1234567890',
+          auth: 'demoAuthSecretBase64Url',
+        ),
+        isFalse,
+      );
+
+      expect(
+        PushService.isValidWebPushSubscription(
+          endpoint: 'https://fcm.googleapis.com/fcm/send/validEndpointTokenHere',
+          p256dh: 'too-short',
+          auth: 'demoAuthSecretBase64Url',
+        ),
+        isFalse,
+      );
+
+      expect(
+        PushService.isValidWebPushSubscription(
+          endpoint: 'https://fcm.googleapis.com/fcm/send/validEndpointTokenHere',
+          p256dh: 'BOr7f5k1X_demoP256dhPublicKeyBase64UrlEncodedValue1234567890',
+          auth: 'short',
+        ),
+        isFalse,
+      );
+    });
+  });
 }

@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -7,9 +7,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config/app_config.dart';
 import 'device_id_service.dart';
+import 'notification_service.dart';
+import 'web_bridge.dart';
 
-/// Native Android FCM push token synchronization service.
-/// iOS push is intentionally omitted (no paid Apple Developer account).
+/// Cross-platform background push registration service:
+/// - Android native: FCM token sync via MethodChannel.
+/// - Web & iOS 16.4+ Home Screen PWA: RFC 8291/8292 VAPID Web Push subscription.
 class PushService {
   PushService._();
 
@@ -19,8 +22,12 @@ class PushService {
   static bool _syncedSuccessfully = false;
   static Timer? _retryTimer;
   static String? _cachedToken;
+  static String? _cachedWebEndpoint;
 
-  static bool get isSupported => !kIsWeb && Platform.isAndroid;
+  static bool get isAndroidNative =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  static bool get isSupported => kIsWeb || isAndroidNative;
 
   /// Validates an FCM registration token before sending it to the server.
   static bool isValidToken(String? token) {
@@ -34,8 +41,25 @@ class PushService {
     return true;
   }
 
+  /// Validates a Web Push subscription object returned by PushManager.
+  static bool isValidWebPushSubscription({
+    required String endpoint,
+    required String p256dh,
+    required String auth,
+  }) {
+    final cleanEp = endpoint.trim();
+    final cleanP256dh = p256dh.trim();
+    final cleanAuth = auth.trim();
+    if (cleanEp.length < 20 || cleanEp.length > 2048) return false;
+    final uri = Uri.tryParse(cleanEp);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return false;
+    if (cleanP256dh.length < 40 || cleanP256dh.length > 256) return false;
+    if (cleanAuth.length < 16 || cleanAuth.length > 128) return false;
+    return true;
+  }
+
   static void _scheduleRetryIfNeeded() {
-    if (_syncedSuccessfully || !isSupported) return;
+    if (_syncedSuccessfully || !isAndroidNative) return;
     _retryTimer?.cancel();
     _retryTimer = Timer(const Duration(seconds: 6), () {
       if (!_syncedSuccessfully) {
@@ -44,10 +68,17 @@ class PushService {
     });
   }
 
-  /// Syncs the device's Android FCM token with Supabase for the active user.
+  /// Syncs Android FCM or Web/PWA VAPID push subscription with Supabase for the active user.
   static Future<void> syncTokenForCurrentUser() async {
     if (!isSupported || !AppConfig.isConfigured) return;
     if (Supabase.instance.client.auth.currentUser == null) return;
+
+    if (kIsWeb) {
+      await _syncWebPushForCurrentUser();
+      return;
+    }
+
+    if (!isAndroidNative) return;
 
     if (!_handlerAttached) {
       _handlerAttached = true;
@@ -104,6 +135,85 @@ class PushService {
     }
   }
 
+  static Future<void> _syncWebPushForCurrentUser() async {
+    if (!NotificationService.enabled) {
+      statusNotifier.value = 'Bildirimler kapalı';
+      return;
+    }
+    if (isWebIosSafari() && !isWebStandalonePwa()) {
+      statusNotifier.value =
+          'iOS arka plan bildirimi için Ana Ekrana Ekle gerekli';
+      return;
+    }
+    if (getWebPushSupport() != 'supported') {
+      statusNotifier.value = 'Bu tarayıcı arka plan Web Push desteklemiyor';
+      return;
+    }
+
+    final perm = NotificationService.webPermissionStatus;
+    if (perm == 'denied') {
+      statusNotifier.value = 'Tarayıcı bildirim izni engellendi';
+      return;
+    }
+    if (perm != 'granted') {
+      statusNotifier.value = 'Arka plan bildirimi için bildirim iznini açın';
+      return;
+    }
+
+    final client = Supabase.instance.client;
+    try {
+      final rawKey = await client.rpc<dynamic>('get_web_push_public_key');
+      final publicKey = (rawKey is String ? rawKey : '').trim();
+      if (publicKey.isEmpty) {
+        statusNotifier.value = 'Web Push sunucu anahtarı hazır değil';
+        return;
+      }
+
+      final rawSub = await subscribeWebPush(publicKey);
+      if (rawSub == null || rawSub.isEmpty) {
+        statusNotifier.value = 'Web Push aboneliği oluşturulamadı';
+        return;
+      }
+
+      final decoded = jsonDecode(rawSub);
+      if (decoded is! Map) {
+        statusNotifier.value = 'Web Push abonelik verisi geçersiz';
+        return;
+      }
+
+      final endpoint = (decoded['endpoint'] as String? ?? '').trim();
+      final p256dh = (decoded['p256dh'] as String? ?? '').trim();
+      final auth = (decoded['auth'] as String? ?? '').trim();
+      final userAgent = (decoded['userAgent'] as String? ?? '').trim();
+      if (!isValidWebPushSubscription(
+        endpoint: endpoint,
+        p256dh: p256dh,
+        auth: auth,
+      )) {
+        statusNotifier.value = 'Web Push anahtarları doğrulanamadı';
+        return;
+      }
+
+      final deviceId = await DeviceIdService.getDeviceId();
+      await client.rpc<void>(
+        'register_web_push_subscription',
+        params: {
+          'p_endpoint': endpoint,
+          'p_p256dh': p256dh,
+          'p_auth': auth,
+          'p_device_id': deviceId,
+          'p_user_agent': userAgent,
+        },
+      );
+
+      _cachedWebEndpoint = endpoint;
+      _syncedSuccessfully = true;
+      statusNotifier.value = 'Arka plan Web Push aktif';
+    } catch (_) {
+      statusNotifier.value = 'Web Push kaydı başarısız (tekrar deneyin)';
+    }
+  }
+
   static Future<void> _registerToken(
     String? rawToken, {
     required bool notificationsAllowed,
@@ -138,7 +248,7 @@ class PushService {
     }
   }
 
-  /// Unregisters the Android push token for the signing-out user.
+  /// Unregisters the active device's push token/subscription for the signing-out user.
   static Future<void> clearTokenOnSignOut() async {
     _retryTimer?.cancel();
     _retryTimer = null;
@@ -147,6 +257,23 @@ class PushService {
 
     if (!isSupported || !AppConfig.isConfigured) {
       _cachedToken = null;
+      _cachedWebEndpoint = null;
+      return;
+    }
+
+    if (kIsWeb) {
+      final endpoint = (await unsubscribeWebPush()) ?? _cachedWebEndpoint;
+      _cachedWebEndpoint = null;
+      if (endpoint != null &&
+          endpoint.trim().length >= 20 &&
+          Supabase.instance.client.auth.currentUser != null) {
+        try {
+          await Supabase.instance.client.rpc<void>(
+            'unregister_web_push_subscription',
+            params: {'p_endpoint': endpoint.trim()},
+          );
+        } catch (_) {}
+      }
       return;
     }
 

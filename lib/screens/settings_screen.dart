@@ -750,17 +750,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       title: Text(s.notificationsLabel),
                       subtitle: kIsWeb
-                          ? Text(
-                              switch (NotificationService.webPermissionStatus) {
-                                'granted' => 'Tarayıcı izni açık',
-                                'denied' => 'Tarayıcı bildirimleri engellendi',
-                                'default' =>
-                                  isWebIosSafari() && !isWebStandalonePwa()
-                                      ? 'iOS için Ana Ekrana Ekle gerekli'
-                                      : 'İzin istemek için açın',
-                                _ => 'Bu tarayıcıda desteklenmiyor',
+                          ? ValueListenableBuilder<String>(
+                              valueListenable: PushService.statusNotifier,
+                              builder: (_, status, __) {
+                                final text = status.isNotEmpty
+                                    ? status
+                                    : switch (
+                                        NotificationService.webPermissionStatus) {
+                                        'granted' =>
+                                          'Tarayıcı izni açık — Web Push hazırlanıyor',
+                                        'denied' =>
+                                          'Tarayıcı bildirimleri engellendi',
+                                        'default' =>
+                                          isWebIosSafari() &&
+                                                  !isWebStandalonePwa()
+                                              ? 'iOS için Ana Ekrana Ekle gerekli'
+                                              : 'İzin istemek için açın',
+                                        _ => 'Bu tarayıcıda desteklenmiyor',
+                                      };
+                                return Text(
+                                  text,
+                                  style: const TextStyle(fontSize: 12),
+                                );
                               },
-                              style: const TextStyle(fontSize: 12),
                             )
                           : (defaultTargetPlatform == TargetPlatform.android
                               ? ValueListenableBuilder<String>(
@@ -777,10 +789,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         value: _notificationsEnabled,
                         onChanged: (val) async {
                           await NotificationService.setEnabled(val);
-                          if (val && kIsWeb) {
-                            await NotificationService.requestWebPermission();
+                          if (kIsWeb) {
+                            if (val) {
+                              await NotificationService.requestWebPermission();
+                              await PushService.syncTokenForCurrentUser();
+                            } else {
+                              await PushService.clearTokenOnSignOut();
+                            }
                           } else if (val &&
-                              !kIsWeb &&
                               defaultTargetPlatform == TargetPlatform.android) {
                             await PushService.syncTokenForCurrentUser();
                           }
@@ -789,10 +805,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           }
                         },
                       ),
-                      onTap: !kIsWeb &&
-                              defaultTargetPlatform == TargetPlatform.android
-                          ? () => PushService.syncTokenForCurrentUser()
-                          : null,
+                      onTap: kIsWeb
+                          ? () async {
+                              if (_notificationsEnabled) {
+                                await NotificationService.requestWebPermission();
+                                await PushService.syncTokenForCurrentUser();
+                              }
+                            }
+                          : (defaultTargetPlatform == TargetPlatform.android
+                              ? () => PushService.syncTokenForCurrentUser()
+                              : null),
                     ),
                   ],
                 ),

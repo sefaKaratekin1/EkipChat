@@ -4,6 +4,12 @@ String getWebNotificationPermission() => 'unsupported';
 
 Future<String> requestWebNotificationPermission() async => 'unsupported';
 
+String getWebPushSupport() => 'unsupported';
+
+Future<String?> subscribeWebPush(String vapidPublicKey) async => null;
+
+Future<String?> unsubscribeWebPush() async => null;
+
 Future<void> showWebNotification({
   required String title,
   required String body,
