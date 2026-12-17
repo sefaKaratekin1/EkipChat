@@ -408,7 +408,7 @@ class _FeedScreenState extends State<FeedScreen> {
                                   CupertinoIcons.star_fill,
                                 PostVisibility.followers =>
                                   CupertinoIcons.person_2_fill,
-                                PostVisibility.public => CupertinoColors.globe,
+                                PostVisibility.public => CupertinoIcons.globe,
                               };
                               final baseBg = CupertinoColors
                                   .secondarySystemGroupedBackground
