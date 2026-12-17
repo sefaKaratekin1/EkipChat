@@ -71,7 +71,7 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
           CupertinoActionSheetAction(
             onPressed: () {
               Navigator.of(ctx).pop();
-              Navigator.of(context).push(
+              Navigator.of(context, rootNavigator: true).push(
                 CupertinoPageRoute(
                   builder: (_) => NewChatScreen(
                     authService: widget.authService,
@@ -86,7 +86,7 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
           CupertinoActionSheetAction(
             onPressed: () {
               Navigator.of(ctx).pop();
-              Navigator.of(context).push(
+              Navigator.of(context, rootNavigator: true).push(
                 CupertinoPageRoute(
                   builder: (_) => CreateGroupScreen(
                     authService: widget.authService,
@@ -398,6 +398,7 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
     final s = AppStrings.of(context);
     final myId = widget.authService.currentProfile?.id ?? '';
     final q = _query.trim().toLowerCase();
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
 
     final filtered = widget.chatService.conversations.where((c) {
       if (q.isEmpty) return true;
@@ -439,7 +440,7 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
             SliverFillRemaining(
               hasScrollBody: false,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32),
+                padding: EdgeInsets.fromLTRB(32, 0, 32, 24 + bottomPad),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -712,6 +713,10 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                 },
                 childCount: filtered.length,
               ),
+            ),
+          if (filtered.isNotEmpty)
+            SliverToBoxAdapter(
+              child: SizedBox(height: 24 + bottomPad),
             ),
         ],
       ),

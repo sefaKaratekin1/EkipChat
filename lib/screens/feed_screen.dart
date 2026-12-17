@@ -966,6 +966,7 @@ class _FeedScreenState extends State<FeedScreen> {
     final me = widget.authService.currentProfile;
     final posts = widget.feedService.posts;
     final activeFilter = widget.feedService.activeFilter;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
 
     return CupertinoPageScaffold(
       child: Center(
@@ -1057,15 +1058,15 @@ class _FeedScreenState extends State<FeedScreen> {
                     ),
                   ),
                 if (widget.feedService.isLoading && posts.isEmpty)
-                  const SliverPadding(
-                    padding: EdgeInsets.fromLTRB(16, 4, 16, 28),
-                    sliver: HigFeedSkeletonSliver(),
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(16, 4, 16, 28 + bottomPad),
+                    sliver: const HigFeedSkeletonSliver(),
                   )
                 else if (posts.isEmpty)
                   SliverFillRemaining(
                     hasScrollBody: false,
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 28),
+                      padding: EdgeInsets.fromLTRB(28, 0, 28, 24 + bottomPad),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
@@ -1101,7 +1102,7 @@ class _FeedScreenState extends State<FeedScreen> {
                   )
                 else
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                    padding: EdgeInsets.fromLTRB(16, 4, 16, 28 + bottomPad),
                     sliver: SliverList(
                       delegate: SliverChildBuilderDelegate(
                         (context, index) {

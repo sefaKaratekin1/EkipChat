@@ -72,6 +72,7 @@ class _CallsHistoryScreenState extends State<CallsHistoryScreen> {
     final s = AppStrings.of(context);
     final myId = widget.authService.currentProfile?.id ?? '';
     final logs = widget.callService.callHistory;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
 
     return CupertinoPageScaffold(
       child: CustomScrollView(
@@ -86,7 +87,7 @@ class _CallsHistoryScreenState extends State<CallsHistoryScreen> {
             SliverFillRemaining(
               hasScrollBody: false,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32),
+                padding: EdgeInsets.fromLTRB(32, 0, 32, 24 + bottomPad),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -227,6 +228,10 @@ class _CallsHistoryScreenState extends State<CallsHistoryScreen> {
                 },
                 childCount: logs.length,
               ),
+            ),
+          if (logs.isNotEmpty)
+            SliverToBoxAdapter(
+              child: SizedBox(height: 24 + bottomPad),
             ),
         ],
       ),

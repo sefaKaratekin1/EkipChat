@@ -293,7 +293,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                 isMod: isMod,
                 hasSelectedConv: hasSelectedConv,
               )
-            : _buildMobileTabs(s, unread);
+            : _buildMobileTabs(context, s, unread);
 
         return Stack(
           children: [
@@ -827,53 +827,76 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     );
   }
 
-  Widget _buildMobileTabs(AppStrings s, int unread) {
+  Widget _buildMobileTabs(BuildContext context, AppStrings s, int unread) {
+    final isDark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
     return CupertinoTabScaffold(
       controller: _mobileTabController,
       tabBar: CupertinoTabBar(
+        height: 58,
+        iconSize: 24,
+        backgroundColor:
+            isDark ? const Color(0xFF141416) : const Color(0xFFF8F8FA),
+        border: Border(
+          top: BorderSide(
+            color: CupertinoColors.separator.resolveFrom(context),
+            width: 0.5,
+          ),
+        ),
         items: [
           BottomNavigationBarItem(
-            icon: const Icon(CupertinoIcons.sparkles),
+            icon: const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Icon(CupertinoIcons.sparkles),
+            ),
             label: s.tabFeed,
           ),
           BottomNavigationBarItem(
-            icon: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                const Icon(CupertinoIcons.chat_bubble_2_fill),
-                if (unread > 0)
-                  Positioned(
-                    right: -8,
-                    top: -3,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: CupertinoColors.systemRed,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        unread > 99 ? '99+' : '$unread',
-                        style: const TextStyle(
-                          color: CupertinoColors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
+            icon: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  const Icon(CupertinoIcons.chat_bubble_2_fill),
+                  if (unread > 0)
+                    Positioned(
+                      right: -8,
+                      top: -4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.systemRed,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          unread > 99 ? '99+' : '$unread',
+                          style: const TextStyle(
+                            color: CupertinoColors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
             label: s.tabChats,
           ),
           BottomNavigationBarItem(
-            icon: const Icon(CupertinoIcons.phone_fill),
+            icon: const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Icon(CupertinoIcons.phone_fill),
+            ),
             label: s.tabCalls,
           ),
           BottomNavigationBarItem(
-            icon: const Icon(CupertinoIcons.settings_solid),
+            icon: const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Icon(CupertinoIcons.settings_solid),
+            ),
             label: s.tabSettings,
           ),
         ],

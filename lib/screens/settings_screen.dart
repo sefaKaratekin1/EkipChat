@@ -608,6 +608,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final profile = widget.authService.currentProfile;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
 
     return CupertinoPageScaffold(
       child: CustomScrollView(
@@ -919,7 +920,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 32),
+                SizedBox(height: 32 + bottomPad),
               ],
             ),
           ),
