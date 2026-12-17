@@ -82,24 +82,78 @@ void main() {
       expect(unliked.visibility, equals(PostVisibility.closeFriends));
     });
 
-    test('parses FeedComment cleanly', () {
-      final comment = FeedComment.fromMap({
-        'id': 'cm-1',
-        'post_id': 'p-1',
-        'author_id': 'u-3',
-        'body': 'Harika olmuş!',
-        'created_at': '2026-12-16T12:05:00Z',
-        'profiles': {
-          'id': 'u-3',
-          'username': 'osman',
-          'display_name': 'Osman',
-        },
+    test('parses multi-photo media_items carousel and PostMusic metadata', () {
+      final carouselPost = FeedPost.fromMap({
+        'id': 'p-3',
+        'author_id': 'u-1',
+        'visibility': 'public',
+        'media_type': 'image',
+        'body': 'İki fotoğraflı ve müzikli gönderi',
+        'media_items': [
+          {
+            'drive_file_id': 'gdrive:img1',
+            'media_key': 'k1',
+            'media_nonce': 'n1',
+            'media_mime': 'image/jpeg',
+          },
+          {
+            'drive_file_id': 'gdrive:img2',
+            'media_key': 'k2',
+            'media_nonce': 'n2',
+            'media_mime': 'image/png',
+          },
+        ],
+        'music_track_id': '6773420730',
+        'music_title': 'Kayıp Kalp',
+        'music_artist': 'BLOK3',
+        'music_artwork_url': 'https://example.com/art.jpg',
+        'music_preview_url': 'https://audio-ssl.itunes.apple.com/sample.m4a',
+        'music_start_ms': 5000,
+        'music_duration_ms': 15000,
+        'created_at': '2026-12-17T12:00:00Z',
+        'updated_at': '2026-12-17T12:00:00Z',
       });
 
-      expect(comment.id, equals('cm-1'));
-      expect(comment.postId, equals('p-1'));
-      expect(comment.body, equals('Harika olmuş!'));
-      expect(comment.author?.username, equals('osman'));
+      expect(carouselPost.hasImage, isTrue);
+      expect(carouselPost.mediaItems.length, equals(2));
+      expect(carouselPost.mediaItems[1].driveFileId, equals('gdrive:img2'));
+      expect(carouselPost.hasMusic, isTrue);
+      expect(carouselPost.music?.title, equals('Kayıp Kalp'));
+      expect(carouselPost.music?.startMs, equals(5000));
+      expect(carouselPost.music?.endMs, equals(20000));
+    });
+
+    test('parses FeedComment replies, likes, and copyWith cleanly', () {
+      final comment = FeedComment.fromMap(
+        {
+          'id': 'cm-2',
+          'post_id': 'p-1',
+          'author_id': 'u-3',
+          'parent_comment_id': 'cm-1',
+          'body': '@sefa Kesinlikle harika!',
+          'created_at': '2026-12-17T12:05:00Z',
+          'profiles': {
+            'id': 'u-3',
+            'username': 'osman',
+            'display_name': 'Osman',
+          },
+          'feed_comment_likes': [
+            {'user_id': 'u-1'},
+            {'user_id': 'u-2'},
+          ],
+        },
+        myUserId: 'u-2',
+      );
+
+      expect(comment.id, equals('cm-2'));
+      expect(comment.parentCommentId, equals('cm-1'));
+      expect(comment.likeCount, equals(2));
+      expect(comment.likedByMe, isTrue);
+
+      final toggled = comment.copyWith(likedByMe: false, likeCount: 1);
+      expect(toggled.likedByMe, isFalse);
+      expect(toggled.likeCount, equals(1));
+      expect(toggled.parentCommentId, equals('cm-1'));
     });
   });
 }

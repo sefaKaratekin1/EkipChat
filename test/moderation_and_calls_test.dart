@@ -66,9 +66,32 @@ void main() {
     });
   });
 
-  group('CallPhase enum', () {
+  group('CallPhase enum & HD video bitrate SDP boosting', () {
     test('includes ended phase for remote hangup state', () {
       expect(CallPhase.values, contains(CallPhase.ended));
+    });
+
+    test('boostVideoSdpBitrate raises video bandwidth for 1-to-1 and group without touching audio or RTX', () {
+      const sampleSdp = 'v=0\r\n'
+          'm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n'
+          'c=IN IP4 0.0.0.0\r\n'
+          'a=fmtp:111 minptime=10;useinbandfec=1\r\n'
+          'm=video 9 UDP/TLS/RTP/SAVPF 96 97\r\n'
+          'c=IN IP4 0.0.0.0\r\n'
+          'a=fmtp:96 level-asymmetry-allowed=1\r\n'
+          'a=fmtp:97 apt=96\r\n';
+
+      final boostedDirect =
+          CallService.boostVideoSdpBitrate(sampleSdp, isGroup: false);
+      expect(boostedDirect, contains('m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=fmtp:111 minptime=10;useinbandfec=1\r\n'));
+      expect(boostedDirect, contains('c=IN IP4 0.0.0.0\r\nb=AS:2500\r\n'));
+      expect(boostedDirect, contains('a=fmtp:96 level-asymmetry-allowed=1;x-google-start-bitrate=1200;x-google-min-bitrate=450;x-google-max-bitrate=2500'));
+      expect(boostedDirect, contains('a=fmtp:97 apt=96\r\n'));
+
+      final boostedGroup =
+          CallService.boostVideoSdpBitrate(sampleSdp, isGroup: true);
+      expect(boostedGroup, contains('b=AS:1000\r\n'));
+      expect(boostedGroup, contains('x-google-start-bitrate=600;x-google-min-bitrate=200;x-google-max-bitrate=1000'));
     });
   });
 }

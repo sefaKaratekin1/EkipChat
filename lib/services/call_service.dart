@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -312,7 +311,7 @@ class CallService extends ChangeNotifier {
   Future<void> _configureAudioRouting() async {
     if (kIsWeb) return;
     try {
-      if (Platform.isIOS) {
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
         await Helper.setAppleAudioConfiguration(
           AppleAudioConfiguration(
             appleAudioCategory: AppleAudioCategory.playAndRecord,
@@ -620,6 +619,97 @@ class CallService extends ChangeNotifier {
     await refreshCallHistory();
   }
 
+  static Map<String, dynamic> _buildVideoConstraints({required bool hd}) {
+    if (!hd) {
+      return const <String, dynamic>{
+        'facingMode': 'user',
+        'width': <String, dynamic>{'ideal': 640},
+        'height': <String, dynamic>{'ideal': 480},
+        'frameRate': <String, dynamic>{'ideal': 24},
+      };
+    }
+    if (kIsWeb) {
+      return const <String, dynamic>{
+        'facingMode': 'user',
+        'width': <String, dynamic>{'ideal': 1280, 'min': 640},
+        'height': <String, dynamic>{'ideal': 720, 'min': 360},
+        'frameRate': <String, dynamic>{'ideal': 30, 'min': 20},
+      };
+    }
+    return const <String, dynamic>{
+      'facingMode': 'user',
+      'width': <String, dynamic>{'ideal': 1280},
+      'height': <String, dynamic>{'ideal': 720},
+      'frameRate': <String, dynamic>{'ideal': 30},
+    };
+  }
+
+  /// Raises SDP video bitrate hints (`b=AS:` + `x-google-*`) inside the `m=video` section
+  /// without altering `m=audio` or RTX payload lines (`apt=`).
+  @visibleForTesting
+  static String boostVideoSdpBitrate(
+    String sdp, {
+    required bool isGroup,
+  }) {
+    final eol = sdp.contains('\r\n') ? '\r\n' : '\n';
+    final lines = sdp.split(RegExp(r'\r?\n'));
+    final maxKbps = isGroup ? 1000 : 2500;
+    final startKbps = isGroup ? 600 : 1200;
+    final minKbps = isGroup ? 200 : 450;
+
+    final out = <String>[];
+    var inVideo = false;
+    var insertedBand = false;
+
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      if (line.startsWith('m=')) {
+        inVideo = line.startsWith('m=video ');
+        insertedBand = false;
+        out.add(line);
+        continue;
+      }
+
+      if (!inVideo) {
+        out.add(line);
+        continue;
+      }
+
+      if (line.startsWith('b=AS:')) {
+        if (!insertedBand) {
+          out.add('b=AS:$maxKbps');
+          insertedBand = true;
+        }
+        continue;
+      }
+
+      if (line.startsWith('c=')) {
+        out.add(line);
+        if (!insertedBand) {
+          out.add('b=AS:$maxKbps');
+          insertedBand = true;
+        }
+        continue;
+      }
+
+      if (line.startsWith('a=fmtp:') &&
+          !line.contains('apt=') &&
+          !line.contains('x-google-start-bitrate')) {
+        final suffix =
+            'x-google-start-bitrate=$startKbps;x-google-min-bitrate=$minKbps;x-google-max-bitrate=$maxKbps';
+        final sep = line.contains('=') || line.contains(';') ? ';' : ' ';
+        final cleanLine =
+            line.endsWith(';') ? line.substring(0, line.length - 1) : line;
+        out.add('$cleanLine$sep$suffix');
+        continue;
+      }
+
+      out.add(line);
+    }
+
+    return out.join(eol);
+  }
+
   Future<void> _acquireLocalMedia({required bool video}) async {
     if (!_localRendererReady) {
       await localRenderer.initialize();
@@ -628,23 +718,31 @@ class CallService extends ChangeNotifier {
 
     await _configureAudioRouting();
 
-    final constraints = <String, dynamic>{
-      'audio': {
-        'echoCancellation': true,
-        'noiseSuppression': true,
-        'autoGainControl': true,
-      },
-      'video': video
-          ? {
-              'facingMode': 'user',
-              'width': {'ideal': 640},
-              'height': {'ideal': 480},
-              'frameRate': {'ideal': 24},
-            }
-          : false,
+    final audioConstraints = <String, dynamic>{
+      'echoCancellation': true,
+      'noiseSuppression': true,
+      'autoGainControl': true,
     };
 
-    _localStream = await navigator.mediaDevices.getUserMedia(constraints);
+    if (video) {
+      try {
+        _localStream = await navigator.mediaDevices.getUserMedia({
+          'audio': audioConstraints,
+          'video': _buildVideoConstraints(hd: true),
+        });
+      } catch (_) {
+        _localStream = await navigator.mediaDevices.getUserMedia({
+          'audio': audioConstraints,
+          'video': _buildVideoConstraints(hd: false),
+        });
+      }
+    } else {
+      _localStream = await navigator.mediaDevices.getUserMedia({
+        'audio': audioConstraints,
+        'video': false,
+      });
+    }
+
     if (video || (_localStream?.getVideoTracks().isNotEmpty ?? false)) {
       localRenderer.srcObject = _localStream;
     } else {
@@ -811,10 +909,18 @@ class CallService extends ChangeNotifier {
         _remoteDescriptionSet[from] = true;
         await _flushPendingIceCandidates(from, pc);
 
-        final answer = await pc.createAnswer({
+        final rawAnswer = await pc.createAnswer({
           'offerToReceiveAudio': true,
           'offerToReceiveVideo': true,
         });
+        final isGroup =
+            _peerConnections.length > 1 || _participantsInRoom.length > 2;
+        final boostedSdp = rawAnswer.sdp != null
+            ? boostVideoSdpBitrate(rawAnswer.sdp!, isGroup: isGroup)
+            : null;
+        final answer = boostedSdp != null
+            ? RTCSessionDescription(boostedSdp, rawAnswer.type)
+            : rawAnswer;
         await pc.setLocalDescription(answer);
         await _sendSignal(
           callId: call.id,
@@ -826,6 +932,7 @@ class CallService extends ChangeNotifier {
             'has_video': _isCameraOn,
           },
         );
+        unawaited(_refreshAllVideoSenderQualities());
         notifyListeners();
         break;
 
@@ -878,6 +985,7 @@ class CallService extends ChangeNotifier {
           } catch (_) {}
           await _enterEndedState(conversationId: call.conversationId);
         } else {
+          unawaited(_refreshAllVideoSenderQualities());
           notifyListeners();
         }
         break;
@@ -923,6 +1031,7 @@ class CallService extends ChangeNotifier {
       for (final track in stream.getTracks()) {
         await pc.addTrack(track, stream);
       }
+      await _applyVideoSenderQuality(pc);
     }
 
     pc.onIceCandidate = (RTCIceCandidate candidate) {
@@ -947,6 +1056,7 @@ class CallService extends ChangeNotifier {
         _peerIceState[peerId] = 'connected';
         _callStatusNote = null;
         unawaited(_configureAudioRouting());
+        unawaited(_applyVideoSenderQuality(pc));
         notifyListeners();
       } else if (state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
         _peerIceState[peerId] = 'failed';
@@ -987,14 +1097,74 @@ class CallService extends ChangeNotifier {
     return pc;
   }
 
+  Future<void> _applyVideoSenderQuality(RTCPeerConnection pc) async {
+    try {
+      final isGroup =
+          _peerConnections.length > 1 || _participantsInRoom.length > 2;
+      final senders = await pc.getSenders();
+      for (final sender in senders) {
+        if (sender.track?.kind != 'video') continue;
+        final params = sender.parameters;
+        params.degradationPreference = isGroup
+            ? RTCDegradationPreference.BALANCED
+            : RTCDegradationPreference.MAINTAIN_RESOLUTION;
+        final encodings = (params.encodings != null && params.encodings!.isNotEmpty)
+            ? params.encodings!
+            : [RTCRtpEncoding()];
+        for (final enc in encodings) {
+          enc.maxBitrate = isGroup ? 1000000 : 2500000;
+          enc.minBitrate = isGroup ? 200000 : 450000;
+          enc.maxFramerate = isGroup ? 24 : 30;
+          enc.scaleResolutionDownBy = 1.0;
+          enc.priority = RTCPriorityType.high;
+          enc.networkPriority = RTCPriorityType.high;
+        }
+        params.encodings = encodings;
+        try {
+          await sender.setParameters(params);
+        } catch (_) {
+          // Fallback for Web/mobile drivers rejecting degradationPreference or priority
+          try {
+            final safeParams = sender.parameters;
+            final safeEncodings =
+                (safeParams.encodings != null && safeParams.encodings!.isNotEmpty)
+                    ? safeParams.encodings!
+                    : [RTCRtpEncoding()];
+            for (final enc in safeEncodings) {
+              enc.maxBitrate = isGroup ? 1000000 : 2500000;
+              enc.maxFramerate = isGroup ? 24 : 30;
+              enc.scaleResolutionDownBy = 1.0;
+            }
+            safeParams.encodings = safeEncodings;
+            await sender.setParameters(safeParams);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _refreshAllVideoSenderQualities() async {
+    for (final pc in List<RTCPeerConnection>.of(_peerConnections.values)) {
+      await _applyVideoSenderQuality(pc);
+    }
+  }
+
   Future<void> _initiateOfferToPeer(String peerId) async {
     final call = _activeCall;
     if (call == null) return;
     final pc = await _ensurePeerConnection(peerId);
-    final offer = await pc.createOffer({
+    final rawOffer = await pc.createOffer({
       'offerToReceiveAudio': true,
       'offerToReceiveVideo': true,
     });
+    final isGroup =
+        _peerConnections.length > 1 || _participantsInRoom.length > 2;
+    final boostedSdp = rawOffer.sdp != null
+        ? boostVideoSdpBitrate(rawOffer.sdp!, isGroup: isGroup)
+        : null;
+    final offer = boostedSdp != null
+        ? RTCSessionDescription(boostedSdp, rawOffer.type)
+        : rawOffer;
     await pc.setLocalDescription(offer);
     await _sendSignal(
       callId: call.id,
@@ -1006,6 +1176,7 @@ class CallService extends ChangeNotifier {
         'has_video': _isCameraOn,
       },
     );
+    unawaited(_refreshAllVideoSenderQualities());
   }
 
   Future<void> _removePeer(String peerId) async {
@@ -1048,6 +1219,9 @@ class CallService extends ChangeNotifier {
       for (final t in videoTracks) {
         t.enabled = _isCameraOn;
       }
+      if (_isCameraOn) {
+        unawaited(_refreshAllVideoSenderQualities());
+      }
     } else if (!_isCameraOn) {
       if (!_hasCamera) {
         _callStatusNote = 'Bu cihazda kamera bulunamadı.';
@@ -1057,14 +1231,18 @@ class CallService extends ChangeNotifier {
       final ok = await _ensurePermissions(needVideo: true);
       if (!ok) return;
       try {
-        final vidStream = await navigator.mediaDevices.getUserMedia({
-          'audio': false,
-          'video': {
-            'facingMode': 'user',
-            'width': {'ideal': 640},
-            'height': {'ideal': 480},
-          },
-        });
+        MediaStream vidStream;
+        try {
+          vidStream = await navigator.mediaDevices.getUserMedia({
+            'audio': false,
+            'video': _buildVideoConstraints(hd: true),
+          });
+        } catch (_) {
+          vidStream = await navigator.mediaDevices.getUserMedia({
+            'audio': false,
+            'video': _buildVideoConstraints(hd: false),
+          });
+        }
         final newTrack = vidStream.getVideoTracks().first;
         await _localStream?.addTrack(newTrack);
         localRenderer.srcObject = _localStream;
@@ -1072,6 +1250,7 @@ class CallService extends ChangeNotifier {
         _isVideoCall = true;
         for (final entry in _peerConnections.entries) {
           await entry.value.addTrack(newTrack, _localStream!);
+          await _applyVideoSenderQuality(entry.value);
           await _initiateOfferToPeer(entry.key);
         }
       } catch (_) {

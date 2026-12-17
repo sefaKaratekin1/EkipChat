@@ -210,6 +210,31 @@ async function deleteFromGoogleDrive(driveFileId: string): Promise<void> {
   );
 }
 
+function collectPostFileRefs(post: {
+  drive_file_id?: string | null;
+  media_items?: unknown;
+}): string[] {
+  const refs: string[] = [];
+  const seen = new Set<string>();
+  const addRef = (raw: unknown) => {
+    if (typeof raw !== "string") return;
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    refs.push(trimmed);
+  };
+
+  if (Array.isArray(post.media_items)) {
+    for (const item of post.media_items) {
+      if (item && typeof item === "object") {
+        addRef((item as Record<string, unknown>).drive_file_id);
+      }
+    }
+  }
+  addRef(post.drive_file_id);
+  return refs;
+}
+
 async function verifyDriveFileOwner(driveFileId: string, userId: string): Promise<boolean> {
   const token = await getGoogleDriveAccessToken();
   const res = await fetch(
@@ -313,7 +338,7 @@ Deno.serve(async (req: Request) => {
       }
 
       const postRes = await fetch(
-        `${SUPABASE_URL}/rest/v1/feed_posts?select=id,author_id,visibility,drive_file_id&id=eq.${encodeURIComponent(postId)}&limit=1`,
+        `${SUPABASE_URL}/rest/v1/feed_posts?select=id,author_id,visibility,drive_file_id,media_items&id=eq.${encodeURIComponent(postId)}&limit=1`,
         {
           headers: {
             apikey: SUPABASE_SERVICE_ROLE_KEY,
@@ -329,9 +354,29 @@ Deno.serve(async (req: Request) => {
         author_id: string;
         visibility: string;
         drive_file_id?: string | null;
+        media_items?: unknown;
       }>;
       const post = posts[0];
-      if (!post || !post.drive_file_id) {
+      const refs = post ? collectPostFileRefs(post) : [];
+      if (!post || refs.length === 0) {
+        return jsonResponse({ error: "Gönderi medyası bulunamadı." }, 404);
+      }
+
+      const requestedFileRef = String(body.fileRef ?? "").trim();
+      const rawIdx = typeof body.mediaIndex === "number" ? body.mediaIndex : 0;
+      const mediaIndex = Number.isInteger(rawIdx) && rawIdx >= 0 ? rawIdx : 0;
+
+      let targetRef: string | undefined;
+      if (requestedFileRef) {
+        if (!refs.includes(requestedFileRef)) {
+          return jsonResponse({ error: "İstenen medya bu gönderiye ait değil." }, 403);
+        }
+        targetRef = requestedFileRef;
+      } else if (mediaIndex < refs.length) {
+        targetRef = refs[mediaIndex];
+      }
+
+      if (!targetRef) {
         return jsonResponse({ error: "Gönderi medyası bulunamadı." }, 404);
       }
 
@@ -356,8 +401,7 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: "Bu gönderi medyasını görüntüleme yetkiniz yok." }, 403);
       }
 
-      const fileRef = post.drive_file_id;
-      const driveId = fileRef.startsWith("gdrive:") ? fileRef.slice(7) : fileRef;
+      const driveId = targetRef.startsWith("gdrive:") ? targetRef.slice(7) : targetRef;
       const bytes = await downloadFromGoogleDrive(driveId);
 
       return jsonResponse({ encryptedB64: bytesToBase64(bytes) });
@@ -369,7 +413,7 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: "postId eksik." }, 400);
       }
       const postRes = await fetch(
-        `${SUPABASE_URL}/rest/v1/feed_posts?select=id,author_id,drive_file_id&id=eq.${encodeURIComponent(postId)}&limit=1`,
+        `${SUPABASE_URL}/rest/v1/feed_posts?select=id,author_id,drive_file_id,media_items&id=eq.${encodeURIComponent(postId)}&limit=1`,
         {
           headers: {
             apikey: SUPABASE_SERVICE_ROLE_KEY,
@@ -384,6 +428,7 @@ Deno.serve(async (req: Request) => {
         id: string;
         author_id: string;
         drive_file_id?: string | null;
+        media_items?: unknown;
       }>;
       const post = posts[0];
       if (!post) {
@@ -408,14 +453,13 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      if (post.drive_file_id) {
-        const driveId = post.drive_file_id.startsWith("gdrive:")
-          ? post.drive_file_id.slice(7)
-          : post.drive_file_id;
-        if (driveId) {
-          await deleteFromGoogleDrive(driveId).catch(() => {});
-        }
-      }
+      const refs = collectPostFileRefs(post);
+      await Promise.allSettled(
+        refs.map((ref) => {
+          const driveId = ref.startsWith("gdrive:") ? ref.slice(7) : ref;
+          return driveId ? deleteFromGoogleDrive(driveId) : Promise.resolve();
+        }),
+      );
       return jsonResponse({ ok: true });
     }
 

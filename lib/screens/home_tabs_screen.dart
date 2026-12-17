@@ -7,6 +7,7 @@ import '../services/app_state.dart';
 import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
+import '../services/feed_audio_controller.dart';
 import '../services/feed_service.dart';
 import '../services/notification_service.dart';
 import '../services/push_service.dart';
@@ -42,8 +43,13 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   late final ChatService _chatService;
   late final CallService _callService;
   late final FeedService _feedService;
+  late final FeedAudioController _feedAudioController;
+  final CupertinoTabController _mobileTabController =
+      CupertinoTabController(initialIndex: 0);
   String? _selectedConversationId;
   int _desktopNavIndex = 0; // 0=Feed, 1=Chats, 2=Calls, 3=Support, 4=Mod, 5=Settings
+  bool _appBackgrounded = false;
+  bool _lastDesktopMode = false;
 
   Timer? _modTicketTimer;
   Timer? _modBannerHideTimer;
@@ -64,14 +70,31 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
       chatService: _chatService,
     );
     _feedService = FeedService(authService: widget.authService);
+    _feedAudioController = FeedAudioController();
+    _mobileTabController.addListener(_onMobileTabChanged);
     _chatService.addListener(_onStateChanged);
     _callService.addListener(_onStateChanged);
     _feedService.addListener(_onStateChanged);
     _boot();
   }
 
+  void _onMobileTabChanged() {
+    if (!_lastDesktopMode) {
+      unawaited(
+        _feedAudioController.setFeedActive(_mobileTabController.index == 0),
+      );
+    }
+  }
+
+  void _syncFeedAudioSuspension() {
+    final inCall = _callService.phase != CallPhase.idle;
+    unawaited(_feedAudioController.setSuspended(_appBackgrounded || inCall));
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appBackgrounded = state != AppLifecycleState.resumed;
+    _syncFeedAudioSuspension();
     if (state == AppLifecycleState.resumed && mounted) {
       unawaited(_chatService.refreshConversations());
       unawaited(_callService.refreshCallHistory());
@@ -157,6 +180,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
 
   void _onStateChanged() {
     _scheduleCallOverlaySync();
+    _syncFeedAudioSuspension();
     if (mounted) setState(() {});
   }
 
@@ -206,6 +230,9 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     _chatService.removeListener(_onStateChanged);
     _callService.removeListener(_onStateChanged);
     _feedService.removeListener(_onStateChanged);
+    _mobileTabController.removeListener(_onMobileTabChanged);
+    _mobileTabController.dispose();
+    _feedAudioController.dispose();
     _feedService.dispose();
     _callService.dispose();
     _chatService.dispose();
@@ -227,6 +254,17 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     return LayoutBuilder(
       builder: (context, constraints) {
         final isDesktop = constraints.maxWidth >= 820;
+        if (_lastDesktopMode != isDesktop) {
+          _lastDesktopMode = isDesktop;
+          final active = isDesktop
+              ? _desktopNavIndex == 0
+              : _mobileTabController.index == 0;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              unawaited(_feedAudioController.setFeedActive(active));
+            }
+          });
+        }
         final Widget mainView = isDesktop
             ? _buildDesktopShell(
                 context,
@@ -412,6 +450,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
         content = FeedScreen(
           authService: widget.authService,
           feedService: _feedService,
+          feedAudioController: _feedAudioController,
         );
       case 1:
         content = Row(
@@ -530,7 +569,10 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                   icon: CupertinoIcons.sparkles,
                   label: s.tabFeed,
                   selected: navIndex == 0,
-                  onTap: () => setState(() => _desktopNavIndex = 0),
+                  onTap: () {
+                    setState(() => _desktopNavIndex = 0);
+                    unawaited(_feedAudioController.setFeedActive(true));
+                  },
                 ),
                 _railItem(
                   context,
@@ -538,21 +580,30 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                   label: s.tabChats,
                   selected: navIndex == 1,
                   badgeCount: unread,
-                  onTap: () => setState(() => _desktopNavIndex = 1),
+                  onTap: () {
+                    setState(() => _desktopNavIndex = 1);
+                    unawaited(_feedAudioController.setFeedActive(false));
+                  },
                 ),
                 _railItem(
                   context,
                   icon: CupertinoIcons.phone_fill,
                   label: s.tabCalls,
                   selected: navIndex == 2,
-                  onTap: () => setState(() => _desktopNavIndex = 2),
+                  onTap: () {
+                    setState(() => _desktopNavIndex = 2);
+                    unawaited(_feedAudioController.setFeedActive(false));
+                  },
                 ),
                 _railItem(
                   context,
                   icon: CupertinoIcons.tickets_fill,
                   label: 'Destek',
                   selected: navIndex == 3,
-                  onTap: () => setState(() => _desktopNavIndex = 3),
+                  onTap: () {
+                    setState(() => _desktopNavIndex = 3);
+                    unawaited(_feedAudioController.setFeedActive(false));
+                  },
                 ),
                 if (isMod)
                   _railItem(
@@ -562,7 +613,10 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                     selected: navIndex == 4,
                     badgeCount: _openModTicketCount,
                     accentColor: CupertinoColors.systemPurple,
-                    onTap: () => setState(() => _desktopNavIndex = 4),
+                    onTap: () {
+                      setState(() => _desktopNavIndex = 4);
+                      unawaited(_feedAudioController.setFeedActive(false));
+                    },
                   ),
                 const Spacer(),
                 _railItem(
@@ -570,7 +624,10 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                   icon: CupertinoIcons.settings_solid,
                   label: s.tabSettings,
                   selected: navIndex == 5,
-                  onTap: () => setState(() => _desktopNavIndex = 5),
+                  onTap: () {
+                    setState(() => _desktopNavIndex = 5);
+                    unawaited(_feedAudioController.setFeedActive(false));
+                  },
                 ),
                 const SizedBox(height: 14),
               ],
@@ -671,6 +728,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
 
   Widget _buildMobileTabs(AppStrings s, int unread) {
     return CupertinoTabScaffold(
+      controller: _mobileTabController,
       tabBar: CupertinoTabBar(
         items: [
           BottomNavigationBarItem(
@@ -727,6 +785,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                 return FeedScreen(
                   authService: widget.authService,
                   feedService: _feedService,
+                  feedAudioController: _feedAudioController,
                 );
               case 1:
                 return ChatsListScreen(

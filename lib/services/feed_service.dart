@@ -17,12 +17,13 @@ class FeedService extends ChangeNotifier {
   FeedService({required this.authService});
 
   static const int maxFeedPhotoBytes = 8 * 1024 * 1024;
-  static const int _maxCachedPhotos = 40;
+  static const int maxFeedPhotosPerPost = 5;
+  static const int _maxCachedPhotos = 80;
 
   static const String _postSelect =
       '*, profiles!feed_posts_author_id_fkey(${AuthService.publicProfileColumns}), feed_likes(user_id), feed_comments(id)';
   static const String _commentSelect =
-      '*, profiles!feed_comments_author_id_fkey(${AuthService.publicProfileColumns})';
+      '*, profiles!feed_comments_author_id_fkey(${AuthService.publicProfileColumns}), feed_comment_likes(user_id)';
 
   SupabaseClient get _client => Supabase.instance.client;
 
@@ -50,11 +51,14 @@ class FeedService extends ChangeNotifier {
   bool isFollower(String userId) => _followerIds.contains(userId);
   bool isCloseFriend(String userId) => _closeFriendIds.contains(userId);
 
-  Uint8List? getCachedPostImage(String postId) => _mediaCache[postId];
+  String _mediaCacheKey(String postId, String fileRef) => '$postId::$fileRef';
 
-  void _putMediaCache(String postId, Uint8List bytes) {
-    _mediaCache.remove(postId);
-    _mediaCache[postId] = bytes;
+  Uint8List? getCachedPostMedia(String postId, String fileRef) =>
+      _mediaCache[_mediaCacheKey(postId, fileRef)];
+
+  void _putMediaCache(String key, Uint8List bytes) {
+    _mediaCache.remove(key);
+    _mediaCache[key] = bytes;
     while (_mediaCache.length > _maxCachedPhotos) {
       _mediaCache.remove(_mediaCache.keys.first);
     }
@@ -153,8 +157,10 @@ class FeedService extends ChangeNotifier {
   Future<void> createPost({
     required String body,
     required PostVisibility visibility,
+    List<Uint8List> images = const [],
     Uint8List? imageBytes,
     String imageMime = 'image/jpeg',
+    PostMusic? music,
   }) async {
     final myProfile = authService.currentProfile;
     if (myProfile == null) {
@@ -162,30 +168,45 @@ class FeedService extends ChangeNotifier {
     }
 
     final clean = body.trim();
-    final hasRawPhoto = imageBytes != null && imageBytes.isNotEmpty;
-    if (!hasRawPhoto && clean.isEmpty) {
+    final rawPhotos = <Uint8List>[
+      for (final img in images)
+        if (img.isNotEmpty) img,
+      if (images.isEmpty && imageBytes != null && imageBytes.isNotEmpty) imageBytes,
+    ];
+    if (rawPhotos.length > maxFeedPhotosPerPost) {
+      throw ArgumentError(
+        'Bir gönderiye en fazla $maxFeedPhotosPerPost fotoğraf ekleyebilirsiniz.',
+      );
+    }
+    if (rawPhotos.isEmpty && clean.isEmpty) {
       throw ArgumentError('Gönderi metni veya fotoğraf eklemelisiniz.');
     }
     if (clean.length > 2000) {
       throw ArgumentError('Gönderi metni en fazla 2000 karakter olabilir.');
     }
 
-    String? uploadedFileRef;
-    String? mediaKeyB64;
-    String? mediaNonceB64;
-    Uint8List? cleanPhoto;
+    final uploadedItems = <FeedMediaItem>[];
+    final cleanPhotos = <Uint8List>[];
 
-    if (hasRawPhoto) {
-      cleanPhoto = ImageMetadataStripper.strip(imageBytes);
-      if (cleanPhoto.isEmpty || cleanPhoto.length > maxFeedPhotoBytes) {
-        throw ArgumentError('Fotoğraf boş olamaz ve 8 MB sınırını aşamaz.');
+    Future<void> cleanupUploaded() async {
+      for (final item in uploadedItems) {
+        try {
+          await _client.functions.invoke(
+            'feed-media',
+            body: {'action': 'delete_ref', 'fileRef': item.driveFileId},
+          );
+        } catch (_) {}
       }
+    }
 
-      final enc = await CryptoService.encryptMediaBytes(cleanPhoto);
-      mediaKeyB64 = enc.fileKeyB64;
-      mediaNonceB64 = enc.fileNonceB64;
+    try {
+      for (final rawBytes in rawPhotos) {
+        final cleanPhoto = ImageMetadataStripper.strip(rawBytes);
+        if (cleanPhoto.isEmpty || cleanPhoto.length > maxFeedPhotoBytes) {
+          throw ArgumentError('Fotoğraf boş olamaz ve 8 MB sınırını aşamaz.');
+        }
 
-      try {
+        final enc = await CryptoService.encryptMediaBytes(cleanPhoto);
         final res = await _client.functions.invoke(
           'feed-media',
           body: {
@@ -202,28 +223,43 @@ class FeedService extends ChangeNotifier {
         if (fileRef.isEmpty) {
           throw StateError('Sunucudan dosya referansı dönmedi.');
         }
-        uploadedFileRef = fileRef;
-      } on FunctionException catch (e) {
-        throw StateError(
-          _extractFunctionError(e.details, 'Fotoğraf yüklenemedi.'),
+        uploadedItems.add(
+          FeedMediaItem(
+            driveFileId: fileRef,
+            mediaKey: enc.fileKeyB64,
+            mediaNonce: enc.fileNonceB64,
+            mediaMime: imageMime,
+          ),
         );
+        cleanPhotos.add(cleanPhoto);
       }
-    }
 
-    try {
+      final firstItem = uploadedItems.isNotEmpty ? uploadedItems.first : null;
+      final insertMap = <String, dynamic>{
+        'author_id': myProfile.id,
+        'visibility': visibility.dbValue,
+        'media_type': uploadedItems.isNotEmpty ? 'image' : 'text',
+        'body': clean,
+        'media_items': uploadedItems.map((e) => e.toJson()).toList(),
+        if (firstItem != null) 'drive_file_id': firstItem.driveFileId,
+        if (firstItem != null) 'media_key': firstItem.mediaKey,
+        if (firstItem != null) 'media_nonce': firstItem.mediaNonce,
+        if (firstItem != null) 'media_mime': firstItem.mediaMime,
+        'encryption_version': uploadedItems.isNotEmpty ? 1 : 0,
+        if (music != null) 'music_track_id': music.trackId,
+        if (music != null) 'music_title': music.title,
+        if (music != null) 'music_artist': music.artist,
+        if (music != null && music.artworkUrl.isNotEmpty)
+          'music_artwork_url': music.artworkUrl,
+        if (music != null && music.previewUrl.isNotEmpty)
+          'music_preview_url': music.previewUrl,
+        if (music != null) 'music_start_ms': music.startMs,
+        if (music != null) 'music_duration_ms': music.clipDurationMs,
+      };
+
       final inserted = await _client
           .from('feed_posts')
-          .insert({
-            'author_id': myProfile.id,
-            'visibility': visibility.dbValue,
-            'media_type': uploadedFileRef != null ? 'image' : 'text',
-            'body': clean,
-            if (uploadedFileRef != null) 'drive_file_id': uploadedFileRef,
-            if (mediaKeyB64 != null) 'media_key': mediaKeyB64,
-            if (mediaNonceB64 != null) 'media_nonce': mediaNonceB64,
-            if (uploadedFileRef != null) 'media_mime': imageMime,
-            'encryption_version': uploadedFileRef != null ? 1 : 0,
-          })
+          .insert(insertMap)
           .select(_postSelect)
           .single();
 
@@ -231,51 +267,62 @@ class FeedService extends ChangeNotifier {
         Map<String, dynamic>.from(inserted as Map),
         myUserId: myProfile.id,
       );
-      if (cleanPhoto != null) {
-        _putMediaCache(created.id, cleanPhoto);
+      for (var i = 0; i < uploadedItems.length && i < cleanPhotos.length; i++) {
+        _putMediaCache(
+          _mediaCacheKey(created.id, uploadedItems[i].driveFileId),
+          cleanPhotos[i],
+        );
       }
       _posts = [created, ..._posts];
       notifyListeners();
+    } on FunctionException catch (e) {
+      await cleanupUploaded();
+      throw StateError(
+        _extractFunctionError(e.details, 'Fotoğraf yüklenemedi.'),
+      );
     } catch (_) {
-      if (uploadedFileRef != null) {
-        try {
-          await _client.functions.invoke(
-            'feed-media',
-            body: {'action': 'delete_ref', 'fileRef': uploadedFileRef},
-          );
-        } catch (_) {}
-      }
+      await cleanupUploaded();
       rethrow;
     }
   }
 
-  Future<Uint8List> loadPostImage(FeedPost post) async {
-    final cached = _mediaCache[post.id];
+  Future<Uint8List> loadPostMediaItem(
+    FeedPost post,
+    FeedMediaItem item,
+  ) async {
+    final cacheKey = _mediaCacheKey(post.id, item.driveFileId);
+    final cached = _mediaCache[cacheKey];
     if (cached != null) return cached;
 
-    final existing = _inFlightMedia[post.id];
+    final existing = _inFlightMedia[cacheKey];
     if (existing != null) return existing;
 
-    final future = _fetchAndDecryptPostImage(post);
-    _inFlightMedia[post.id] = future;
+    final future = _fetchAndDecryptPostMediaItem(post, item, cacheKey);
+    _inFlightMedia[cacheKey] = future;
     try {
       return await future;
     } finally {
-      _inFlightMedia.remove(post.id);
+      _inFlightMedia.remove(cacheKey);
     }
   }
 
-  Future<Uint8List> _fetchAndDecryptPostImage(FeedPost post) async {
-    final keyB64 = post.mediaKey;
-    final nonceB64 = post.mediaNonce;
-    if (keyB64 == null || nonceB64 == null || post.driveFileId == null) {
+  Future<Uint8List> _fetchAndDecryptPostMediaItem(
+    FeedPost post,
+    FeedMediaItem item,
+    String cacheKey,
+  ) async {
+    if (!item.isValid) {
       throw StateError('Gönderi medya anahtarı eksik.');
     }
 
     try {
       final res = await _client.functions.invoke(
         'feed-media',
-        body: {'action': 'download', 'postId': post.id},
+        body: {
+          'action': 'download',
+          'postId': post.id,
+          'fileRef': item.driveFileId,
+        },
       );
       if (res.status >= 400 || res.data is! Map) {
         throw StateError(
@@ -289,10 +336,10 @@ class FeedService extends ChangeNotifier {
 
       final clearBytes = await CryptoService.decryptMediaBytes(
         encryptedBytes: base64Decode(encryptedB64),
-        fileKeyB64: keyB64,
-        fileNonceB64: nonceB64,
+        fileKeyB64: item.mediaKey,
+        fileNonceB64: item.mediaNonce,
       );
-      _putMediaCache(post.id, clearBytes);
+      _putMediaCache(cacheKey, clearBytes);
       return clearBytes;
     } on FunctionException catch (e) {
       throw StateError(
@@ -315,7 +362,7 @@ class FeedService extends ChangeNotifier {
     notifyListeners();
 
     try {
-      if (target?.driveFileId != null) {
+      if (target?.hasImage == true || target?.driveFileId != null) {
         try {
           await _client.functions.invoke(
             'feed-media',
@@ -324,7 +371,8 @@ class FeedService extends ChangeNotifier {
         } catch (_) {}
       }
       await _client.from('feed_posts').delete().eq('id', postId);
-      _mediaCache.remove(postId);
+      final prefix = '$postId::';
+      _mediaCache.removeWhere((key, _) => key == postId || key.startsWith(prefix));
     } catch (_) {
       _posts = prev;
       notifyListeners();
@@ -369,13 +417,19 @@ class FeedService extends ChangeNotifier {
         .order('created_at', ascending: true);
 
     return rows
-        .map((r) => FeedComment.fromMap(Map<String, dynamic>.from(r as Map)))
+        .map(
+          (r) => FeedComment.fromMap(
+            Map<String, dynamic>.from(r as Map),
+            myUserId: _myId,
+          ),
+        )
         .toList();
   }
 
   Future<FeedComment> addComment({
     required String postId,
     required String body,
+    String? parentCommentId,
   }) async {
     final myProfile = authService.currentProfile;
     if (myProfile == null) {
@@ -389,17 +443,23 @@ class FeedService extends ChangeNotifier {
       throw ArgumentError('Yorum en fazla 600 karakter olabilir.');
     }
 
+    final cleanParent = parentCommentId?.trim();
     final row = await _client
         .from('feed_comments')
         .insert({
           'post_id': postId,
           'author_id': myProfile.id,
           'body': clean,
+          if (cleanParent != null && cleanParent.isNotEmpty)
+            'parent_comment_id': cleanParent,
         })
         .select(_commentSelect)
         .single();
 
-    final created = FeedComment.fromMap(Map<String, dynamic>.from(row as Map));
+    final created = FeedComment.fromMap(
+      Map<String, dynamic>.from(row as Map),
+      myUserId: myProfile.id,
+    );
     final idx = _posts.indexWhere((p) => p.id == postId);
     if (idx != -1) {
       _replacePost(_posts[idx].copyWith(commentCount: _posts[idx].commentCount + 1));
@@ -407,14 +467,33 @@ class FeedService extends ChangeNotifier {
     return created;
   }
 
+  Future<void> toggleCommentLike(FeedComment comment) async {
+    final myId = _myId;
+    if (myId == null) return;
+    if (!comment.likedByMe) {
+      await _client.from('feed_comment_likes').insert({
+        'comment_id': comment.id,
+        'user_id': myId,
+      });
+    } else {
+      await _client
+          .from('feed_comment_likes')
+          .delete()
+          .eq('comment_id', comment.id)
+          .eq('user_id', myId);
+    }
+  }
+
   Future<void> deleteComment({
     required String postId,
     required String commentId,
+    int decrementBy = 1,
   }) async {
     await _client.from('feed_comments').delete().eq('id', commentId);
     final idx = _posts.indexWhere((p) => p.id == postId);
     if (idx != -1 && _posts[idx].commentCount > 0) {
-      _replacePost(_posts[idx].copyWith(commentCount: _posts[idx].commentCount - 1));
+      final nextCount = (_posts[idx].commentCount - decrementBy).clamp(0, 1 << 30);
+      _replacePost(_posts[idx].copyWith(commentCount: nextCount));
     }
   }
 

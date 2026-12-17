@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
@@ -9,21 +10,40 @@ import 'package:intl/intl.dart';
 import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
+import '../services/feed_audio_controller.dart';
 import '../services/feed_service.dart';
 import '../services/image_metadata_stripper.dart';
+import '../widgets/feed_music_picker.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/hig_skeleton.dart';
 import '../widgets/member_tag_badge.dart';
 
+String _formatFeedRelativeTime(DateTime dt) {
+  final local = dt.toLocal();
+  final diff = DateTime.now().difference(local);
+  if (diff.inSeconds < 45) return 'az önce';
+  if (diff.inMinutes < 60) return '${diff.inMinutes} dk';
+  if (diff.inHours < 24) return '${diff.inHours} sa';
+  if (diff.inDays < 7) return '${diff.inDays} g';
+  return DateFormat('dd.MM.yyyy').format(local);
+}
+
+String _formatClipSeconds(int ms) {
+  final secs = (ms / 1000).round().clamp(0, 59);
+  return '0:${secs.toString().padLeft(2, '0')}';
+}
+
 class FeedScreen extends StatefulWidget {
   final AuthService authService;
   final FeedService feedService;
+  final FeedAudioController feedAudioController;
 
   const FeedScreen({
     super.key,
     required this.authService,
     required this.feedService,
+    required this.feedAudioController,
   });
 
   @override
@@ -32,21 +52,95 @@ class FeedScreen extends StatefulWidget {
 
 class _FeedScreenState extends State<FeedScreen> {
   final ImagePicker _imagePicker = ImagePicker();
+  final ScrollController _scrollController = ScrollController();
+  final Map<String, GlobalKey> _musicPostKeys = {};
+  Timer? _visibilityTimer;
 
   @override
   void initState() {
     super.initState();
     widget.feedService.addListener(_onUpdate);
+    widget.feedAudioController.addListener(_onAudioUpdate);
   }
 
   @override
   void dispose() {
+    _visibilityTimer?.cancel();
+    _scrollController.dispose();
     widget.feedService.removeListener(_onUpdate);
+    widget.feedAudioController.removeListener(_onAudioUpdate);
     super.dispose();
   }
 
   void _onUpdate() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    _scheduleVisibilityAudioCheck();
+  }
+
+  void _onAudioUpdate() {
+    if (!mounted) return;
+    final audio = widget.feedAudioController;
+    if (!audio.isMuted &&
+        audio.isFeedActive &&
+        !audio.suspended &&
+        !audio.isPlaying &&
+        !audio.isBuffering &&
+        audio.activePostId == null) {
+      _scheduleVisibilityAudioCheck();
+    }
+    setState(() {});
+  }
+
+  GlobalKey _musicKeyFor(String postId) =>
+      _musicPostKeys.putIfAbsent(postId, () => GlobalKey());
+
+  void _scheduleVisibilityAudioCheck() {
+    _visibilityTimer?.cancel();
+    _visibilityTimer = Timer(const Duration(milliseconds: 140), () {
+      if (mounted) {
+        _evaluateMostVisibleMusicPost();
+      }
+    });
+  }
+
+  void _evaluateMostVisibleMusicPost() {
+    if (!mounted) return;
+    final audio = widget.feedAudioController;
+    if (audio.isMuted || !audio.isFeedActive || audio.suspended) {
+      return;
+    }
+
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    final targetCenter = viewportHeight * 0.45;
+    FeedPost? bestPost;
+    var bestDistance = double.infinity;
+
+    for (final post in widget.feedService.posts) {
+      if (!post.hasMusic) continue;
+      final ctx = _musicPostKeys[post.id]?.currentContext;
+      if (ctx == null) continue;
+      final renderObj = ctx.findRenderObject();
+      if (renderObj is! RenderBox || !renderObj.hasSize) continue;
+
+      final top = renderObj.localToGlobal(Offset.zero).dy;
+      final bottom = top + renderObj.size.height;
+      final overlap = math.min(bottom, viewportHeight) - math.max(top, 0.0);
+      if (overlap < 48.0) continue;
+
+      final center = (top + bottom) * 0.5;
+      final dist = (center - targetCenter).abs();
+      if (dist < bestDistance) {
+        bestDistance = dist;
+        bestPost = post;
+      }
+    }
+
+    if (bestPost != null) {
+      unawaited(audio.playPost(bestPost));
+    } else {
+      unawaited(audio.pauseCurrent(clearPost: true));
+    }
   }
 
   void _showError(String msg) {
@@ -66,14 +160,16 @@ class _FeedScreenState extends State<FeedScreen> {
     );
   }
 
-  String _formatRelativeTime(DateTime dt) {
-    final local = dt.toLocal();
-    final diff = DateTime.now().difference(local);
-    if (diff.inSeconds < 45) return 'az önce';
-    if (diff.inMinutes < 60) return '${diff.inMinutes} dk';
-    if (diff.inHours < 24) return '${diff.inHours} sa';
-    if (diff.inDays < 7) return '${diff.inDays} g';
-    return DateFormat('dd.MM.yyyy').format(local);
+  Future<void> _runWithSuspendedFeedAudio(Future<void> Function() action) async {
+    unawaited(widget.feedAudioController.setSuspended(true));
+    try {
+      await action();
+    } finally {
+      if (mounted) {
+        unawaited(widget.feedAudioController.setSuspended(false));
+        _scheduleVisibilityAudioCheck();
+      }
+    }
   }
 
   void _openCreatePostSheet() {
@@ -82,412 +178,754 @@ class _FeedScreenState extends State<FeedScreen> {
     var visibility = PostVisibility.public;
     var posting = false;
     var pickingPhoto = false;
-    Uint8List? photoBytes;
+    final selectedPhotos = <Uint8List>[];
+    PostMusic? selectedMusic;
     String? errMsg;
 
-    showCupertinoModalPopup<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          final count = bodyCtrl.text.trim().length;
-          final canShare = !posting && !pickingPhoto && (count > 0 || photoBytes != null);
+    unawaited(
+      _runWithSuspendedFeedAudio(
+        () => showCupertinoModalPopup<void>(
+          context: context,
+          builder: (ctx) => StatefulBuilder(
+            builder: (ctx, setModalState) {
+              final count = bodyCtrl.text.trim().length;
+              final canShare = !posting &&
+                  !pickingPhoto &&
+                  (count > 0 || selectedPhotos.isNotEmpty);
 
-          Future<void> pickPhoto(ImageSource source) async {
-            if (posting || pickingPhoto) return;
-            setModalState(() {
-              pickingPhoto = true;
-              errMsg = null;
-            });
-            try {
-              final picked = await _imagePicker.pickImage(
-                source: source,
-                maxWidth: 1600,
-                maxHeight: 1600,
-                imageQuality: 84,
-              );
-              if (picked == null) {
-                if (ctx.mounted) setModalState(() => pickingPhoto = false);
-                return;
-              }
-              final raw = await picked.readAsBytes();
-              final clean = ImageMetadataStripper.strip(raw);
-              if (!ctx.mounted) return;
-              if (clean.length > FeedService.maxFeedPhotoBytes) {
+              Future<void> pickFromGallery() async {
+                if (posting || pickingPhoto) return;
+                final remaining =
+                    FeedService.maxFeedPhotosPerPost - selectedPhotos.length;
+                if (remaining <= 0) {
+                  setModalState(
+                    () => errMsg =
+                        'En fazla ${FeedService.maxFeedPhotosPerPost} fotoğraf ekleyebilirsiniz.',
+                  );
+                  return;
+                }
                 setModalState(() {
-                  pickingPhoto = false;
-                  errMsg = 'Fotoğraf 8 MB sınırını aşıyor.';
+                  pickingPhoto = true;
+                  errMsg = null;
                 });
-                return;
-              }
-              setModalState(() {
-                photoBytes = clean;
-                pickingPhoto = false;
-              });
-            } catch (e) {
-              if (ctx.mounted) {
-                setModalState(() {
-                  pickingPhoto = false;
-                  errMsg = e.toString();
-                });
-              }
-            }
-          }
+                try {
+                  List<XFile> pickedFiles;
+                  try {
+                    pickedFiles = await _imagePicker.pickMultiImage(
+                      maxWidth: 1600,
+                      maxHeight: 1600,
+                      imageQuality: 84,
+                    );
+                  } catch (_) {
+                    final single = await _imagePicker.pickImage(
+                      source: ImageSource.gallery,
+                      maxWidth: 1600,
+                      maxHeight: 1600,
+                      imageQuality: 84,
+                    );
+                    pickedFiles = single != null ? [single] : const [];
+                  }
 
-          return CupertinoPageScaffold(
-            navigationBar: CupertinoNavigationBar(
-              middle: Text(s.newPost),
-              leading: CupertinoButton(
-                padding: EdgeInsets.zero,
-                onPressed: posting ? null : () => Navigator.of(ctx).pop(),
-                child: Text(s.cancel),
-              ),
-              trailing: HigPointer(
-                enabled: canShare,
-                child: CupertinoButton(
-                  padding: EdgeInsets.zero,
-                  onPressed: !canShare
-                      ? null
-                      : () async {
-                          setModalState(() {
-                            posting = true;
-                            errMsg = null;
-                          });
-                          try {
-                            await widget.feedService.createPost(
-                              body: bodyCtrl.text,
-                              visibility: visibility,
-                              imageBytes: photoBytes,
-                            );
-                            if (!ctx.mounted) return;
-                            Navigator.of(ctx).pop();
-                          } catch (e) {
-                            if (ctx.mounted) {
+                  if (pickedFiles.isEmpty) {
+                    if (ctx.mounted) setModalState(() => pickingPhoto = false);
+                    return;
+                  }
+
+                  var skippedOversize = 0;
+                  final added = <Uint8List>[];
+                  for (final file in pickedFiles) {
+                    if (added.length >= remaining) break;
+                    final raw = await file.readAsBytes();
+                    final clean = ImageMetadataStripper.strip(raw);
+                    if (clean.isEmpty ||
+                        clean.length > FeedService.maxFeedPhotoBytes) {
+                      skippedOversize++;
+                      continue;
+                    }
+                    added.add(clean);
+                  }
+
+                  if (!ctx.mounted) return;
+                  final limitNote = pickedFiles.length > remaining
+                      ? 'En fazla ${FeedService.maxFeedPhotosPerPost} fotoğraf eklenebilir (ilk $remaining seçildi).'
+                      : null;
+                  final sizeNote = skippedOversize > 0
+                      ? '8 MB sınırını aşan $skippedOversize fotoğraf atlandı.'
+                      : null;
+
+                  setModalState(() {
+                    selectedPhotos.addAll(added);
+                    pickingPhoto = false;
+                    errMsg = limitNote ?? sizeNote;
+                  });
+                } catch (e) {
+                  if (ctx.mounted) {
+                    setModalState(() {
+                      pickingPhoto = false;
+                      errMsg = e.toString();
+                    });
+                  }
+                }
+              }
+
+              Future<void> pickFromCamera() async {
+                if (posting || pickingPhoto) return;
+                if (selectedPhotos.length >= FeedService.maxFeedPhotosPerPost) {
+                  setModalState(
+                    () => errMsg =
+                        'En fazla ${FeedService.maxFeedPhotosPerPost} fotoğraf ekleyebilirsiniz.',
+                  );
+                  return;
+                }
+                setModalState(() {
+                  pickingPhoto = true;
+                  errMsg = null;
+                });
+                try {
+                  final picked = await _imagePicker.pickImage(
+                    source: ImageSource.camera,
+                    maxWidth: 1600,
+                    maxHeight: 1600,
+                    imageQuality: 84,
+                  );
+                  if (picked == null) {
+                    if (ctx.mounted) setModalState(() => pickingPhoto = false);
+                    return;
+                  }
+                  final raw = await picked.readAsBytes();
+                  final clean = ImageMetadataStripper.strip(raw);
+                  if (!ctx.mounted) return;
+                  if (clean.length > FeedService.maxFeedPhotoBytes) {
+                    setModalState(() {
+                      pickingPhoto = false;
+                      errMsg = 'Fotoğraf 8 MB sınırını aşıyor.';
+                    });
+                    return;
+                  }
+                  setModalState(() {
+                    selectedPhotos.add(clean);
+                    pickingPhoto = false;
+                  });
+                } catch (e) {
+                  if (ctx.mounted) {
+                    setModalState(() {
+                      pickingPhoto = false;
+                      errMsg = e.toString();
+                    });
+                  }
+                }
+              }
+
+              Future<void> pickMusic() async {
+                if (posting || pickingPhoto) return;
+                final picked = await showFeedMusicPicker(
+                  ctx,
+                  initialMusic: selectedMusic,
+                );
+                if (picked != null && ctx.mounted) {
+                  setModalState(() => selectedMusic = picked);
+                }
+              }
+
+              return CupertinoPageScaffold(
+                navigationBar: CupertinoNavigationBar(
+                  middle: Text(s.newPost),
+                  leading: CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    onPressed: posting ? null : () => Navigator.of(ctx).pop(),
+                    child: Text(s.cancel),
+                  ),
+                  trailing: HigPointer(
+                    enabled: canShare,
+                    child: CupertinoButton(
+                      padding: EdgeInsets.zero,
+                      onPressed: !canShare
+                          ? null
+                          : () async {
                               setModalState(() {
-                                posting = false;
-                                errMsg = e.toString();
+                                posting = true;
+                                errMsg = null;
                               });
-                            }
-                          }
-                        },
-                  child: posting
-                      ? const CupertinoActivityIndicator()
-                      : Text(
-                          s.sharePost,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                ),
-              ),
-            ),
-            child: SafeArea(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 620),
-                  child: ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      Text(
-                        'KİM GÖREBİLİR?',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: CupertinoColors.secondaryLabel
-                              .resolveFrom(ctx),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: PostVisibility.values.map((v) {
-                          final selected = visibility == v;
-                          final accent = switch (v) {
-                            PostVisibility.closeFriends =>
-                              CupertinoColors.systemGreen,
-                            PostVisibility.followers =>
-                              CupertinoColors.systemIndigo,
-                            PostVisibility.public => CupertinoColors.systemBlue,
-                          };
-                          final icon = switch (v) {
-                            PostVisibility.closeFriends =>
-                              CupertinoIcons.star_fill,
-                            PostVisibility.followers =>
-                              CupertinoIcons.person_2_fill,
-                            PostVisibility.public => CupertinoIcons.globe,
-                          };
-                          final baseBg = CupertinoColors
-                              .secondarySystemGroupedBackground
-                              .resolveFrom(ctx);
-                          return HigHoverSurface(
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              setModalState(() => visibility = v);
+                              try {
+                                await widget.feedService.createPost(
+                                  body: bodyCtrl.text,
+                                  visibility: visibility,
+                                  images: List<Uint8List>.from(selectedPhotos),
+                                  music: selectedMusic,
+                                );
+                                if (!ctx.mounted) return;
+                                Navigator.of(ctx).pop();
+                              } catch (e) {
+                                if (ctx.mounted) {
+                                  setModalState(() {
+                                    posting = false;
+                                    errMsg = e.toString();
+                                  });
+                                }
+                              }
                             },
-                            selected: selected,
-                            selectedColor: accent,
-                            baseColor: baseBg,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
+                      child: posting
+                          ? const CupertinoActivityIndicator()
+                          : Text(
+                              s.sharePost,
+                              style: const TextStyle(fontWeight: FontWeight.w700),
                             ),
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: selected
-                                  ? accent
-                                  : CupertinoColors.separator.resolveFrom(ctx),
-                              width: 0.8,
+                    ),
+                  ),
+                ),
+                child: SafeArea(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 620),
+                      child: ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          Text(
+                            'KİM GÖREBİLİR?',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: CupertinoColors.secondaryLabel
+                                  .resolveFrom(ctx),
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: PostVisibility.values.map((v) {
+                              final selected = visibility == v;
+                              final accent = switch (v) {
+                                PostVisibility.closeFriends =>
+                                  CupertinoColors.systemGreen,
+                                PostVisibility.followers =>
+                                  CupertinoColors.systemIndigo,
+                                PostVisibility.public =>
+                                  CupertinoColors.systemBlue,
+                              };
+                              final icon = switch (v) {
+                                PostVisibility.closeFriends =>
+                                  CupertinoIcons.star_fill,
+                                PostVisibility.followers =>
+                                  CupertinoIcons.person_2_fill,
+                                PostVisibility.public => CupertinoColors.globe,
+                              };
+                              final baseBg = CupertinoColors
+                                  .secondarySystemGroupedBackground
+                                  .resolveFrom(ctx);
+                              return HigHoverSurface(
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  setModalState(() => visibility = v);
+                                },
+                                selected: selected,
+                                selectedColor: accent,
+                                baseColor: baseBg,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: selected
+                                      ? accent
+                                      : CupertinoColors.separator
+                                          .resolveFrom(ctx),
+                                  width: 0.8,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      icon,
+                                      size: 14,
+                                      color: selected
+                                          ? CupertinoColors.white
+                                          : accent,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      v.label,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: selected
+                                            ? CupertinoColors.white
+                                            : CupertinoColors.label
+                                                .resolveFrom(ctx),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            switch (visibility) {
+                              PostVisibility.public =>
+                                'Engellemediğin tüm EkipChat kullanıcıları bu gönderiyi görebilir.',
+                              PostVisibility.followers =>
+                                'Seni takip edenler ve Yakın Arkadaş listen bu gönderiyi görebilir.',
+                              PostVisibility.closeFriends =>
+                                'Yalnızca Yakın Arkadaşlarım listene eklediğin kişiler görebilir.',
+                            },
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: CupertinoColors.secondaryLabel
+                                  .resolveFrom(ctx),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: CupertinoColors
+                                  .secondarySystemGroupedBackground
+                                  .resolveFrom(ctx),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: CupertinoTextField.borderless(
+                              controller: bodyCtrl,
+                              placeholder: 'Aklından ne geçiyor?',
+                              minLines: 4,
+                              maxLines: 12,
+                              maxLength: 2000,
+                              autofocus: true,
+                              onChanged: (_) => setModalState(() {}),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: Text(
+                              '$count / 2000',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                                color: CupertinoColors.tertiaryLabel
+                                    .resolveFrom(ctx),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: [
+                              HigHoverSurface(
+                                onTap: pickFromGallery,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 9,
+                                ),
+                                borderRadius: BorderRadius.circular(12),
+                                baseColor: CupertinoColors
+                                    .secondarySystemGroupedBackground
+                                    .resolveFrom(ctx),
+                                border: Border.all(
+                                  color: CupertinoColors.separator
+                                      .resolveFrom(ctx),
+                                  width: 0.6,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (pickingPhoto)
+                                      const CupertinoActivityIndicator(
+                                        radius: 8,
+                                      )
+                                    else
+                                      const Icon(
+                                        CupertinoIcons
+                                            .photo_fill_on_rectangle_fill,
+                                        size: 16,
+                                        color: CupertinoColors.systemBlue,
+                                      ),
+                                    const SizedBox(width: 7),
+                                    Text(
+                                      selectedPhotos.isEmpty
+                                          ? 'Fotoğraf Seç (en fazla ${FeedService.maxFeedPhotosPerPost})'
+                                          : 'Fotoğraf (${selectedPhotos.length}/${FeedService.maxFeedPhotosPerPost})',
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (!kIsWeb)
+                                HigHoverSurface(
+                                  onTap: pickFromCamera,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 9,
+                                  ),
+                                  borderRadius: BorderRadius.circular(12),
+                                  baseColor: CupertinoColors
+                                      .secondarySystemGroupedBackground
+                                      .resolveFrom(ctx),
+                                  border: Border.all(
+                                    color: CupertinoColors.separator
+                                        .resolveFrom(ctx),
+                                    width: 0.6,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        CupertinoIcons.camera_fill,
+                                        size: 16,
+                                        color: CupertinoColors.systemBlue,
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Text(
+                                        s.takePhotoCamera,
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              HigHoverSurface(
+                                onTap: pickMusic,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 9,
+                                ),
+                                borderRadius: BorderRadius.circular(12),
+                                selected: selectedMusic != null,
+                                selectedColor: CupertinoColors.systemPink
+                                    .withValues(alpha: 0.14),
+                                baseColor: CupertinoColors
+                                    .secondarySystemGroupedBackground
+                                    .resolveFrom(ctx),
+                                border: Border.all(
+                                  color: selectedMusic != null
+                                      ? CupertinoColors.systemPink
+                                      : CupertinoColors.separator
+                                          .resolveFrom(ctx),
+                                  width: 0.6,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      CupertinoIcons.music_note_2,
+                                      size: 16,
+                                      color: CupertinoColors.systemPink,
+                                    ),
+                                    const SizedBox(width: 7),
+                                    Text(
+                                      selectedMusic == null
+                                          ? 'Müzik Ekle'
+                                          : 'Müziği Değiştir',
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (selectedPhotos.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            SizedBox(
+                              height: 124,
+                              child: ListView.separated(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: selectedPhotos.length +
+                                    (selectedPhotos.length <
+                                            FeedService.maxFeedPhotosPerPost
+                                        ? 1
+                                        : 0),
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(width: 10),
+                                itemBuilder: (_, idx) {
+                                  if (idx == selectedPhotos.length) {
+                                    return HigHoverSurface(
+                                      onTap: pickFromGallery,
+                                      width: 96,
+                                      height: 124,
+                                      borderRadius: BorderRadius.circular(14),
+                                      baseColor: CupertinoColors
+                                          .secondarySystemGroupedBackground
+                                          .resolveFrom(ctx),
+                                      border: Border.all(
+                                        color: CupertinoColors.separator
+                                            .resolveFrom(ctx),
+                                        width: 0.8,
+                                      ),
+                                      child: const Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Icon(
+                                            CupertinoIcons.plus_circle_fill,
+                                            size: 26,
+                                            color: CupertinoColors.systemBlue,
+                                          ),
+                                          SizedBox(height: 4),
+                                          Text(
+                                            'Ekle',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  }
+
+                                  return Stack(
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(14),
+                                        child: Image.memory(
+                                          selectedPhotos[idx],
+                                          width: 124,
+                                          height: 124,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      ),
+                                      Positioned(
+                                        top: 6,
+                                        left: 6,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xAA000000),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                          child: Text(
+                                            '${idx + 1}/${selectedPhotos.length}',
+                                            style: const TextStyle(
+                                              color: CupertinoColors.white,
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      Positioned(
+                                        top: 6,
+                                        right: 6,
+                                        child: HigPointer(
+                                          child: GestureDetector(
+                                            onTap: posting
+                                                ? null
+                                                : () => setModalState(
+                                                      () => selectedPhotos
+                                                          .removeAt(idx),
+                                                    ),
+                                            child: Container(
+                                              width: 24,
+                                              height: 24,
+                                              decoration: const BoxDecoration(
+                                                color: Color(0xB3000000),
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: const Icon(
+                                                CupertinoIcons.xmark,
+                                                color: CupertinoColors.white,
+                                                size: 14,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            const Row(
                               children: [
                                 Icon(
-                                  icon,
-                                  size: 14,
-                                  color: selected ? CupertinoColors.white : accent,
+                                  CupertinoIcons.lock_shield_fill,
+                                  size: 13,
+                                  color: CupertinoColors.systemGreen,
                                 ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  v.label,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: selected
-                                        ? CupertinoColors.white
-                                        : CupertinoColors.label.resolveFrom(ctx),
+                                SizedBox(width: 5),
+                                Expanded(
+                                  child: Text(
+                                    'EXIF ve konum verileri temizlendi · Şifreli 1 TB Drive depolama',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: CupertinoColors.systemGreen,
+                                      fontWeight: FontWeight.w500,
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
-                          );
-                        }).toList(),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        switch (visibility) {
-                          PostVisibility.public =>
-                            'Engellemediğin tüm EkipChat kullanıcıları bu gönderiyi görebilir.',
-                          PostVisibility.followers =>
-                            'Seni takip edenler ve Yakın Arkadaş listen bu gönderiyi görebilir.',
-                          PostVisibility.closeFriends =>
-                            'Yalnızca Yakın Arkadaşlarım listene eklediğin kişiler görebilir.',
-                        },
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: CupertinoColors.secondaryLabel
-                              .resolveFrom(ctx),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: CupertinoColors
-                              .secondarySystemGroupedBackground
-                              .resolveFrom(ctx),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: CupertinoTextField.borderless(
-                          controller: bodyCtrl,
-                          placeholder: 'Aklından ne geçiyor?',
-                          minLines: 4,
-                          maxLines: 12,
-                          maxLength: 2000,
-                          autofocus: true,
-                          onChanged: (_) => setModalState(() {}),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: Text(
-                          '$count / 2000',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                            color: CupertinoColors.tertiaryLabel
-                                .resolveFrom(ctx),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
-                        children: [
-                          HigHoverSurface(
-                            onTap: () => pickPhoto(ImageSource.gallery),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 9,
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                            baseColor: CupertinoColors
-                                .secondarySystemGroupedBackground
-                                .resolveFrom(ctx),
-                            border: Border.all(
-                              color: CupertinoColors.separator.resolveFrom(ctx),
-                              width: 0.6,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (pickingPhoto)
-                                  const CupertinoActivityIndicator(radius: 8)
-                                else
-                                  const Icon(
-                                    CupertinoIcons.photo_fill,
-                                    size: 16,
-                                    color: CupertinoColors.systemBlue,
-                                  ),
-                                const SizedBox(width: 7),
-                                Text(
-                                  s.sendPhotoGallery,
-                                  style: const TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (!kIsWeb)
+                          ],
+                          if (selectedMusic != null) ...[
+                            const SizedBox(height: 12),
                             HigHoverSurface(
-                              onTap: () => pickPhoto(ImageSource.camera),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 9,
-                              ),
-                              borderRadius: BorderRadius.circular(12),
+                              onTap: pickMusic,
+                              padding: const EdgeInsets.all(10),
+                              borderRadius: BorderRadius.circular(14),
                               baseColor: CupertinoColors
                                   .secondarySystemGroupedBackground
                                   .resolveFrom(ctx),
                               border: Border.all(
-                                color:
-                                    CupertinoColors.separator.resolveFrom(ctx),
-                                width: 0.6,
+                                color: CupertinoColors.systemPink
+                                    .withValues(alpha: 0.45),
+                                width: 0.8,
                               ),
                               child: Row(
-                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Icon(
-                                    CupertinoIcons.camera_fill,
-                                    size: 16,
-                                    color: CupertinoColors.systemBlue,
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Container(
+                                      width: 42,
+                                      height: 42,
+                                      color: CupertinoColors.systemPink
+                                          .withValues(alpha: 0.16),
+                                      child: selectedMusic!.artworkUrl.isNotEmpty
+                                          ? Image.network(
+                                              selectedMusic!.artworkUrl,
+                                              width: 42,
+                                              height: 42,
+                                              fit: BoxFit.cover,
+                                              errorBuilder: (_, __, ___) =>
+                                                  const Icon(
+                                                CupertinoIcons.music_note_2,
+                                                color:
+                                                    CupertinoColors.systemPink,
+                                              ),
+                                            )
+                                          : const Icon(
+                                              CupertinoIcons.music_note_2,
+                                              color: CupertinoColors.systemPink,
+                                            ),
+                                    ),
                                   ),
-                                  const SizedBox(width: 7),
-                                  Text(
-                                    s.takePhotoCamera,
-                                    style: const TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          selectedMusic!.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${selectedMusic!.artist} · ${_formatClipSeconds(selectedMusic!.startMs)}–${_formatClipSeconds(selectedMusic!.endMs)}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: CupertinoColors
+                                                .secondaryLabel
+                                                .resolveFrom(ctx),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  HigPointer(
+                                    child: CupertinoButton(
+                                      padding: const EdgeInsets.all(4),
+                                      minimumSize: const Size(28, 28),
+                                      onPressed: posting
+                                          ? null
+                                          : () => setModalState(
+                                                () => selectedMusic = null,
+                                              ),
+                                      child: Icon(
+                                        CupertinoIcons.xmark_circle_fill,
+                                        size: 20,
+                                        color: CupertinoColors.secondaryLabel
+                                            .resolveFrom(ctx),
+                                      ),
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                        ],
-                      ),
-                      if (photoBytes != null) ...[
-                        const SizedBox(height: 12),
-                        Stack(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(14),
-                              child: Image.memory(
-                                photoBytes!,
-                                width: double.infinity,
-                                height: 240,
-                                fit: BoxFit.cover,
-                              ),
-                            ),
-                            Positioned(
-                              top: 8,
-                              right: 8,
-                              child: HigPointer(
-                                child: GestureDetector(
-                                  onTap: posting
-                                      ? null
-                                      : () => setModalState(
-                                            () => photoBytes = null,
-                                          ),
-                                  child: Container(
-                                    width: 30,
-                                    height: 30,
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xB3000000),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Icon(
-                                      CupertinoIcons.xmark,
-                                      color: CupertinoColors.white,
-                                      size: 16,
-                                    ),
+                            if (count == 0 && selectedPhotos.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Text(
+                                  'Müzikli paylaşım için kısa bir yazı veya fotoğraf da ekleyin.',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: CupertinoColors.secondaryLabel
+                                        .resolveFrom(ctx),
                                   ),
                                 ),
                               ),
-                            ),
                           ],
-                        ),
-                        const SizedBox(height: 6),
-                        const Row(
-                          children: [
-                            Icon(
-                              CupertinoIcons.lock_shield_fill,
-                              size: 13,
-                              color: CupertinoColors.systemGreen,
-                            ),
-                            SizedBox(width: 5),
-                            Expanded(
-                              child: Text(
-                                'EXIF ve konum verileri temizlendi · Şifreli depolama',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: CupertinoColors.systemGreen,
-                                  fontWeight: FontWeight.w500,
-                                ),
+                          if (errMsg != null) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              errMsg!,
+                              style: const TextStyle(
+                                color: CupertinoColors.systemRed,
+                                fontSize: 13.5,
                               ),
                             ),
                           ],
-                        ),
-                      ],
-                      if (errMsg != null) ...[
-                        const SizedBox(height: 10),
-                        Text(
-                          errMsg!,
-                          style: const TextStyle(
-                            color: CupertinoColors.systemRed,
-                            fontSize: 13.5,
-                          ),
-                        ),
-                      ],
-                    ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-          );
-        },
+              );
+            },
+          ),
+        ),
       ),
     );
   }
 
   void _openPeopleAndCloseFriendsSheet() {
-    Navigator.of(context, rootNavigator: true).push(
-      CupertinoPageRoute(
-        builder: (_) => _PeopleAndCloseFriendsScreen(
-          authService: widget.authService,
-          feedService: widget.feedService,
+    unawaited(
+      _runWithSuspendedFeedAudio(
+        () => Navigator.of(context, rootNavigator: true).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => _PeopleAndCloseFriendsScreen(
+              authService: widget.authService,
+              feedService: widget.feedService,
+            ),
+          ),
         ),
       ),
     );
   }
 
   void _openCommentsSheet(FeedPost post) {
-    showCupertinoModalPopup<void>(
-      context: context,
-      builder: (_) => _PostCommentsModal(
-        post: post,
-        authService: widget.authService,
-        feedService: widget.feedService,
+    unawaited(
+      _runWithSuspendedFeedAudio(
+        () => showCupertinoModalPopup<void>(
+          context: context,
+          builder: (_) => _PostCommentsModal(
+            post: post,
+            authService: widget.authService,
+            feedService: widget.feedService,
+          ),
+        ),
       ),
     );
   }
@@ -533,172 +971,187 @@ class _FeedScreenState extends State<FeedScreen> {
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 680),
-          child: CustomScrollView(
-            slivers: [
-              CupertinoSliverNavigationBar(
-                largeTitle: const Text('EkipChat'),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    HigPointer(
-                      child: CupertinoButton(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        minimumSize: const Size(34, 34),
-                        onPressed: _openPeopleAndCloseFriendsSheet,
-                        child: const Icon(
-                          CupertinoIcons.star_circle_fill,
-                          color: CupertinoColors.systemGreen,
-                          size: 25,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification is ScrollUpdateNotification ||
+                  notification is ScrollEndNotification) {
+                _scheduleVisibilityAudioCheck();
+              }
+              return false;
+            },
+            child: CustomScrollView(
+              controller: _scrollController,
+              slivers: [
+                CupertinoSliverNavigationBar(
+                  largeTitle: const Text('EkipChat'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      HigPointer(
+                        child: CupertinoButton(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          minimumSize: const Size(34, 34),
+                          onPressed: _openPeopleAndCloseFriendsSheet,
+                          child: const Icon(
+                            CupertinoIcons.star_circle_fill,
+                            color: CupertinoColors.systemGreen,
+                            size: 25,
+                          ),
                         ),
                       ),
-                    ),
-                    HigPointer(
-                      child: CupertinoButton(
-                        padding: const EdgeInsets.only(left: 4),
-                        minimumSize: const Size(34, 34),
-                        onPressed: _openCreatePostSheet,
-                        child: const Icon(
-                          CupertinoIcons.add,
-                          size: 27,
+                      HigPointer(
+                        child: CupertinoButton(
+                          padding: const EdgeInsets.only(left: 4),
+                          minimumSize: const Size(34, 34),
+                          onPressed: _openCreatePostSheet,
+                          child: const Icon(
+                            CupertinoIcons.add,
+                            size: 27,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              CupertinoSliverRefreshControl(
-                onRefresh: () async {
-                  await widget.feedService.refreshSocialGraph();
-                  await widget.feedService.refreshFeed();
-                },
-              ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: CupertinoSlidingSegmentedControl<String>(
-                      groupValue: activeFilter,
-                      onValueChanged: (v) {
-                        if (v == null || v == activeFilter) return;
-                        HapticFeedback.selectionClick();
-                        unawaited(widget.feedService.refreshFeed(filter: v));
-                      },
-                      children: const {
-                        'all': HigSegmentLabel('Tümü'),
-                        'following': HigSegmentLabel('Takip Edilenler'),
-                        'close_friends': HigSegmentLabel('Yakın Arkadaşlar'),
-                      },
-                    ),
+                    ],
                   ),
                 ),
-              ),
-              if (widget.feedService.error != null)
+                CupertinoSliverRefreshControl(
+                  onRefresh: () async {
+                    await widget.feedService.refreshSocialGraph();
+                    await widget.feedService.refreshFeed();
+                  },
+                ),
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 6,
-                    ),
-                    child: Text(
-                      widget.feedService.error!,
-                      style: const TextStyle(
-                        color: CupertinoColors.systemRed,
-                        fontSize: 13,
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: CupertinoSlidingSegmentedControl<String>(
+                        groupValue: activeFilter,
+                        onValueChanged: (v) {
+                          if (v == null || v == activeFilter) return;
+                          HapticFeedback.selectionClick();
+                          unawaited(widget.feedService.refreshFeed(filter: v));
+                        },
+                        children: const {
+                          'all': HigSegmentLabel('Tümü'),
+                          'following': HigSegmentLabel('Takip Edilenler'),
+                          'close_friends': HigSegmentLabel('Yakın Arkadaşlar'),
+                        },
                       ),
                     ),
                   ),
                 ),
-              if (widget.feedService.isLoading && posts.isEmpty)
-                const SliverPadding(
-                  padding: EdgeInsets.fromLTRB(16, 4, 16, 28),
-                  sliver: HigFeedSkeletonSliver(),
-                )
-              else if (posts.isEmpty)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 28),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          CupertinoIcons.sparkles,
-                          size: 52,
-                          color: CupertinoColors.tertiaryLabel
-                              .resolveFrom(context),
+                if (widget.feedService.error != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 6,
+                      ),
+                      child: Text(
+                        widget.feedService.error!,
+                        style: const TextStyle(
+                          color: CupertinoColors.systemRed,
+                          fontSize: 13,
                         ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Akış Henüz Boş',
-                          style: TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          activeFilter == 'close_friends'
-                              ? 'Yakın arkadaşlara özel henüz gönderi yok. Sağ üstteki yıldız simgesinden Yakın Arkadaşlarını düzenleyebilirsin.'
-                              : 'Sağ üstteki + butonundan ilk gönderini paylaşabilir veya yıldız simgesinden arkadaşlarını takip edebilirsin.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: CupertinoColors.secondaryLabel
+                      ),
+                    ),
+                  ),
+                if (widget.feedService.isLoading && posts.isEmpty)
+                  const SliverPadding(
+                    padding: EdgeInsets.fromLTRB(16, 4, 16, 28),
+                    sliver: HigFeedSkeletonSliver(),
+                  )
+                else if (posts.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 28),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            CupertinoIcons.sparkles,
+                            size: 52,
+                            color: CupertinoColors.tertiaryLabel
                                 .resolveFrom(context),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Akış Henüz Boş',
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            activeFilter == 'close_friends'
+                                ? 'Yakın arkadaşlara özel henüz gönderi yok. Sağ üstteki yıldız simgesinden Yakın Arkadaşlarını düzenleyebilirsin.'
+                                : 'Sağ üstteki + butonundan ilk gönderini paylaşabilir veya yıldız simgesinden arkadaşlarını takip edebilirsin.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: CupertinoColors.secondaryLabel
+                                  .resolveFrom(context),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                )
-              else
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        final post = posts[index];
-                        final isOwn = post.authorId == me?.id;
-                        final canDelete = isOwn || (me?.isModerator == true);
-                        final isFollowingAuthor =
-                            widget.feedService.isFollowing(post.authorId);
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) {
+                          final post = posts[index];
+                          final isOwn = post.authorId == me?.id;
+                          final canDelete = isOwn || (me?.isModerator == true);
+                          final isFollowingAuthor =
+                              widget.feedService.isFollowing(post.authorId);
 
-                        return _FeedPostCard(
-                          post: post,
-                          feedService: widget.feedService,
-                          isOwn: isOwn,
-                          canDelete: canDelete,
-                          isFollowingAuthor: isFollowingAuthor,
-                          relativeTime: _formatRelativeTime(post.createdAt),
-                          onToggleFollow: isOwn
-                              ? null
-                              : () async {
-                                  try {
-                                    await widget.feedService
-                                        .toggleFollow(post.authorId);
-                                  } catch (e) {
-                                    if (mounted) _showError(e.toString());
-                                  }
-                                },
-                          onToggleLike: () async {
-                            try {
-                              await widget.feedService.toggleLike(post);
-                            } catch (e) {
-                              if (mounted) _showError(e.toString());
-                            }
-                          },
-                          onOpenComments: () => _openCommentsSheet(post),
-                          onDelete: canDelete
-                              ? () => _confirmDeletePost(post)
-                              : null,
-                        );
-                      },
-                      childCount: posts.length,
+                          return Container(
+                            key: post.hasMusic ? _musicKeyFor(post.id) : null,
+                            child: _FeedPostCard(
+                              post: post,
+                              feedService: widget.feedService,
+                              audioController: widget.feedAudioController,
+                              isOwn: isOwn,
+                              canDelete: canDelete,
+                              isFollowingAuthor: isFollowingAuthor,
+                              relativeTime:
+                                  _formatFeedRelativeTime(post.createdAt),
+                              onToggleFollow: isOwn
+                                  ? null
+                                  : () async {
+                                      try {
+                                        await widget.feedService
+                                            .toggleFollow(post.authorId);
+                                      } catch (e) {
+                                        if (mounted) _showError(e.toString());
+                                      }
+                                    },
+                              onToggleLike: () async {
+                                try {
+                                  await widget.feedService.toggleLike(post);
+                                } catch (e) {
+                                  if (mounted) _showError(e.toString());
+                                }
+                              },
+                              onOpenComments: () => _openCommentsSheet(post),
+                              onDelete: canDelete
+                                  ? () => _confirmDeletePost(post)
+                                  : null,
+                            ),
+                          );
+                        },
+                        childCount: posts.length,
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -706,20 +1159,26 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 }
 
-class _EncryptedFeedPhoto extends StatefulWidget {
+class _EncryptedFeedMediaTile extends StatefulWidget {
   final FeedPost post;
+  final FeedMediaItem item;
   final FeedService feedService;
+  final VoidCallback? onTap;
 
-  const _EncryptedFeedPhoto({
+  const _EncryptedFeedMediaTile({
+    super.key,
     required this.post,
+    required this.item,
     required this.feedService,
+    this.onTap,
   });
 
   @override
-  State<_EncryptedFeedPhoto> createState() => _EncryptedFeedPhotoState();
+  State<_EncryptedFeedMediaTile> createState() =>
+      _EncryptedFeedMediaTileState();
 }
 
-class _EncryptedFeedPhotoState extends State<_EncryptedFeedPhoto> {
+class _EncryptedFeedMediaTileState extends State<_EncryptedFeedMediaTile> {
   Uint8List? _bytes;
   bool _loading = true;
   bool _failed = false;
@@ -731,15 +1190,19 @@ class _EncryptedFeedPhotoState extends State<_EncryptedFeedPhoto> {
   }
 
   @override
-  void didUpdateWidget(covariant _EncryptedFeedPhoto oldWidget) {
+  void didUpdateWidget(covariant _EncryptedFeedMediaTile oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.post.id != widget.post.id) {
+    if (oldWidget.post.id != widget.post.id ||
+        oldWidget.item.driveFileId != widget.item.driveFileId) {
       _load();
     }
   }
 
   Future<void> _load() async {
-    final cached = widget.feedService.getCachedPostImage(widget.post.id);
+    final cached = widget.feedService.getCachedPostMedia(
+      widget.post.id,
+      widget.item.driveFileId,
+    );
     if (cached != null) {
       if (mounted) {
         setState(() {
@@ -759,7 +1222,10 @@ class _EncryptedFeedPhotoState extends State<_EncryptedFeedPhoto> {
     }
 
     try {
-      final clear = await widget.feedService.loadPostImage(widget.post);
+      final clear = await widget.feedService.loadPostMediaItem(
+        widget.post,
+        widget.item,
+      );
       if (mounted) {
         setState(() {
           _bytes = clear;
@@ -776,43 +1242,12 @@ class _EncryptedFeedPhotoState extends State<_EncryptedFeedPhoto> {
     }
   }
 
-  void _openViewer() {
-    final bytes = _bytes;
-    if (bytes == null) return;
-    showCupertinoModalPopup<void>(
-      context: context,
-      builder: (ctx) => CupertinoPageScaffold(
-        backgroundColor: CupertinoColors.black,
-        navigationBar: CupertinoNavigationBar(
-          backgroundColor: CupertinoColors.black,
-          leading: CupertinoButton(
-            padding: EdgeInsets.zero,
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Icon(
-              CupertinoIcons.xmark,
-              color: CupertinoColors.white,
-            ),
-          ),
-        ),
-        child: SafeArea(
-          child: Center(
-            child: InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 4.0,
-              child: Image.memory(bytes, fit: BoxFit.contain),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     if (_loading) {
       return const HigSkeletonBox(
         width: double.infinity,
-        height: 220,
+        height: 320,
         borderRadius: 12,
       );
     }
@@ -820,7 +1255,7 @@ class _EncryptedFeedPhotoState extends State<_EncryptedFeedPhoto> {
     if (_failed || _bytes == null) {
       return Container(
         width: double.infinity,
-        height: 150,
+        height: 320,
         decoration: BoxDecoration(
           color: CupertinoColors.tertiarySystemFill.resolveFrom(context),
           borderRadius: BorderRadius.circular(12),
@@ -834,7 +1269,10 @@ class _EncryptedFeedPhotoState extends State<_EncryptedFeedPhoto> {
                 children: [
                   Icon(CupertinoIcons.arrow_clockwise, size: 22),
                   SizedBox(height: 4),
-                  Text('Fotoğraf yüklenemedi · Tekrar dene', style: TextStyle(fontSize: 13)),
+                  Text(
+                    'Fotoğraf yüklenemedi · Tekrar dene',
+                    style: TextStyle(fontSize: 13),
+                  ),
                 ],
               ),
             ),
@@ -845,19 +1283,329 @@ class _EncryptedFeedPhotoState extends State<_EncryptedFeedPhoto> {
 
     return HigPointer(
       child: GestureDetector(
-        onTap: _openViewer,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 380),
-            child: Image.memory(
-              _bytes!,
-              width: double.infinity,
-              fit: BoxFit.cover,
-            ),
+        onTap: widget.onTap,
+        child: Image.memory(
+          _bytes!,
+          width: double.infinity,
+          height: 340,
+          fit: BoxFit.cover,
+        ),
+      ),
+    );
+  }
+}
+
+class _FullScreenCarouselViewer extends StatefulWidget {
+  final FeedPost post;
+  final FeedService feedService;
+  final int initialIndex;
+
+  const _FullScreenCarouselViewer({
+    required this.post,
+    required this.feedService,
+    required this.initialIndex,
+  });
+
+  @override
+  State<_FullScreenCarouselViewer> createState() =>
+      _FullScreenCarouselViewerState();
+}
+
+class _FullScreenCarouselViewerState extends State<_FullScreenCarouselViewer> {
+  late final PageController _controller;
+  late int _page;
+
+  @override
+  void initState() {
+    super.initState();
+    _page = widget.initialIndex;
+    _controller = PageController(initialPage: widget.initialIndex);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = widget.post.mediaItems;
+    return CupertinoPageScaffold(
+      backgroundColor: CupertinoColors.black,
+      navigationBar: CupertinoNavigationBar(
+        backgroundColor: CupertinoColors.black,
+        middle: items.length > 1
+            ? Text(
+                '${_page + 1} / ${items.length}',
+                style: const TextStyle(color: CupertinoColors.white),
+              )
+            : null,
+        leading: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Icon(
+            CupertinoIcons.xmark,
+            color: CupertinoColors.white,
           ),
         ),
       ),
+      child: SafeArea(
+        child: PageView.builder(
+          controller: _controller,
+          itemCount: items.length,
+          onPageChanged: (idx) => setState(() => _page = idx),
+          itemBuilder: (ctx, i) {
+            final item = items[i];
+            final cached = widget.feedService.getCachedPostMedia(
+              widget.post.id,
+              item.driveFileId,
+            );
+            return FutureBuilder<Uint8List>(
+              future: cached != null
+                  ? Future.value(cached)
+                  : widget.feedService.loadPostMediaItem(widget.post, item),
+              builder: (_, snap) {
+                if (!snap.hasData) {
+                  return const Center(
+                    child: CupertinoActivityIndicator(
+                      color: CupertinoColors.white,
+                    ),
+                  );
+                }
+                return Center(
+                  child: InteractiveViewer(
+                    minScale: 0.8,
+                    maxScale: 4.0,
+                    child: Image.memory(snap.data!, fit: BoxFit.contain),
+                  ),
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _FeedMediaCarousel extends StatefulWidget {
+  final FeedPost post;
+  final FeedService feedService;
+  final FeedAudioController audioController;
+
+  const _FeedMediaCarousel({
+    required this.post,
+    required this.feedService,
+    required this.audioController,
+  });
+
+  @override
+  State<_FeedMediaCarousel> createState() => _FeedMediaCarouselState();
+}
+
+class _FeedMediaCarouselState extends State<_FeedMediaCarousel> {
+  final PageController _pageController = PageController();
+  int _page = 0;
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _jumpTo(int target) {
+    if (target < 0 || target >= widget.post.mediaItems.length) return;
+    _pageController.animateToPage(
+      target,
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _openGallery(int startIndex) {
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (_) => _FullScreenCarouselViewer(
+        post: widget.post,
+        feedService: widget.feedService,
+        initialIndex: startIndex,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = widget.post.mediaItems;
+    final hasMultiple = items.length > 1;
+    final isDark = CupertinoTheme.of(context).brightness == Brightness.dark;
+    final isPlaying = widget.audioController.isPostPlaying(widget.post.id);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: SizedBox(
+            height: 340,
+            width: double.infinity,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                PageView.builder(
+                  controller: _pageController,
+                  itemCount: items.length,
+                  onPageChanged: (idx) => setState(() => _page = idx),
+                  itemBuilder: (_, idx) {
+                    final item = items[idx];
+                    return _EncryptedFeedMediaTile(
+                      key: ValueKey('${widget.post.id}:${item.driveFileId}'),
+                      post: widget.post,
+                      item: item,
+                      feedService: widget.feedService,
+                      onTap: () => _openGallery(idx),
+                    );
+                  },
+                ),
+                if (hasMultiple)
+                  Positioned(
+                    top: 10,
+                    right: 10,
+                    child: IgnorePointer(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0x9E000000),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          '${_page + 1}/${items.length}',
+                          style: const TextStyle(
+                            color: CupertinoColors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (hasMultiple && _page > 0)
+                  Positioned(
+                    left: 8,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: HigPointer(
+                        child: GestureDetector(
+                          onTap: () => _jumpTo(_page - 1),
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: const BoxDecoration(
+                              color: Color(0x78000000),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              CupertinoIcons.chevron_left,
+                              color: CupertinoColors.white,
+                              size: 17,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (hasMultiple && _page < items.length - 1)
+                  Positioned(
+                    right: 8,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: HigPointer(
+                        child: GestureDetector(
+                          onTap: () => _jumpTo(_page + 1),
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: const BoxDecoration(
+                              color: Color(0x78000000),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              CupertinoIcons.chevron_right,
+                              color: CupertinoColors.white,
+                              size: 17,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (widget.post.hasMusic)
+                  Positioned(
+                    right: 10,
+                    bottom: 10,
+                    child: HigPointer(
+                      child: GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          unawaited(
+                            widget.audioController.toggleMuteForPost(
+                              widget.post,
+                            ),
+                          );
+                        },
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: const BoxDecoration(
+                            color: Color(0xA6000000),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            isPlaying
+                                ? CupertinoIcons.speaker_2_fill
+                                : CupertinoIcons.speaker_slash_fill,
+                            color: CupertinoColors.white,
+                            size: 17,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (hasMultiple) ...[
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(items.length, (i) {
+              final active = i == _page;
+              final activeColor =
+                  isDark ? CupertinoColors.white : CupertinoColors.systemBlue;
+              final inactiveColor = isDark
+                  ? const Color(0x4DFFFFFF)
+                  : const Color(0x4D8E8E93);
+              return AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                width: active ? 7.5 : 5.5,
+                height: active ? 7.5 : 5.5,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: active ? activeColor : inactiveColor,
+                ),
+              );
+            }),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -865,6 +1613,7 @@ class _EncryptedFeedPhotoState extends State<_EncryptedFeedPhoto> {
 class _FeedPostCard extends StatelessWidget {
   final FeedPost post;
   final FeedService feedService;
+  final FeedAudioController audioController;
   final bool isOwn;
   final bool canDelete;
   final bool isFollowingAuthor;
@@ -877,6 +1626,7 @@ class _FeedPostCard extends StatelessWidget {
   const _FeedPostCard({
     required this.post,
     required this.feedService,
+    required this.audioController,
     required this.isOwn,
     required this.canDelete,
     required this.isFollowingAuthor,
@@ -902,6 +1652,8 @@ class _FeedPostCard extends StatelessWidget {
       PostVisibility.followers => CupertinoIcons.person_2_fill,
       PostVisibility.public => CupertinoIcons.globe,
     };
+    final music = post.music;
+    final isPlaying = audioController.isPostPlaying(post.id);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1038,9 +1790,166 @@ class _FeedPostCard extends StatelessWidget {
               ],
             ],
           ),
+          if (music != null && post.hasImage) ...[
+            const SizedBox(height: 8),
+            HigHoverSurface(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                unawaited(audioController.toggleMuteForPost(post));
+              },
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              borderRadius: BorderRadius.circular(10),
+              baseColor: isPlaying
+                  ? CupertinoColors.systemPink.withValues(alpha: 0.14)
+                  : CupertinoColors.tertiarySystemFill.resolveFrom(context),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(5),
+                    child: music.artworkUrl.isNotEmpty
+                        ? Image.network(
+                            music.artworkUrl,
+                            width: 22,
+                            height: 22,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const Icon(
+                              CupertinoIcons.music_note_2,
+                              size: 15,
+                              color: CupertinoColors.systemPink,
+                            ),
+                          )
+                        : const Icon(
+                            CupertinoIcons.music_note_2,
+                            size: 15,
+                            color: CupertinoColors.systemPink,
+                          ),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      '${music.artist} · ${music.title}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: isPlaying
+                            ? CupertinoColors.systemPink
+                            : CupertinoColors.label.resolveFrom(context),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    isPlaying
+                        ? CupertinoIcons.speaker_2_fill
+                        : CupertinoIcons.speaker_slash_fill,
+                    size: 14,
+                    color: isPlaying
+                        ? CupertinoColors.systemPink
+                        : CupertinoColors.secondaryLabel.resolveFrom(context),
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (post.hasImage) ...[
             const SizedBox(height: 10),
-            _EncryptedFeedPhoto(post: post, feedService: feedService),
+            _FeedMediaCarousel(
+              post: post,
+              feedService: feedService,
+              audioController: audioController,
+            ),
+          ] else if (music != null) ...[
+            const SizedBox(height: 10),
+            HigHoverSurface(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                unawaited(audioController.toggleMuteForPost(post));
+              },
+              padding: const EdgeInsets.all(10),
+              borderRadius: BorderRadius.circular(12),
+              baseColor: isPlaying
+                  ? CupertinoColors.systemPink.withValues(alpha: 0.14)
+                  : CupertinoColors.tertiarySystemFill.resolveFrom(context),
+              border: Border.all(
+                color: isPlaying
+                    ? CupertinoColors.systemPink.withValues(alpha: 0.45)
+                    : CupertinoColors.separator.resolveFrom(context),
+                width: 0.6,
+              ),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      color: CupertinoColors.systemPink.withValues(alpha: 0.16),
+                      child: music.artworkUrl.isNotEmpty
+                          ? Image.network(
+                              music.artworkUrl,
+                              width: 44,
+                              height: 44,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => const Icon(
+                                CupertinoIcons.music_note_2,
+                                color: CupertinoColors.systemPink,
+                              ),
+                            )
+                          : const Icon(
+                              CupertinoIcons.music_note_2,
+                              color: CupertinoColors.systemPink,
+                            ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          music.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          '${music.artist} · ${_formatClipSeconds(music.startMs)}–${_formatClipSeconds(music.endMs)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: CupertinoColors.secondaryLabel
+                                .resolveFrom(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: isPlaying
+                          ? CupertinoColors.systemPink
+                          : CupertinoColors.systemGrey.withValues(alpha: 0.25),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      isPlaying
+                          ? CupertinoIcons.speaker_2_fill
+                          : CupertinoIcons.speaker_slash_fill,
+                      size: 17,
+                      color: CupertinoColors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
           if (post.body.trim().isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -1366,7 +2275,10 @@ class _PostCommentsModal extends StatefulWidget {
 
 class _PostCommentsModalState extends State<_PostCommentsModal> {
   final _commentCtrl = TextEditingController();
+  final _commentFocus = FocusNode();
   List<FeedComment> _comments = [];
+  final Set<String> _expandedParents = {};
+  FeedComment? _replyingTo;
   bool _loading = true;
   bool _sending = false;
   String? _error;
@@ -1379,6 +2291,7 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
 
   @override
   void dispose() {
+    _commentFocus.dispose();
     _commentCtrl.dispose();
     super.dispose();
   }
@@ -1398,9 +2311,68 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
     }
   }
 
+  void _startReply(FeedComment comment) {
+    setState(() => _replyingTo = comment);
+    _commentFocus.requestFocus();
+  }
+
+  Future<void> _toggleCommentLike(FeedComment comment) async {
+    final idx = _comments.indexWhere((c) => c.id == comment.id);
+    if (idx == -1) return;
+
+    final nextLiked = !comment.likedByMe;
+    final nextCount = nextLiked
+        ? comment.likeCount + 1
+        : (comment.likeCount > 0 ? comment.likeCount - 1 : 0);
+
+    setState(() {
+      final updated = List<FeedComment>.from(_comments);
+      updated[idx] =
+          comment.copyWith(likedByMe: nextLiked, likeCount: nextCount);
+      _comments = updated;
+    });
+
+    try {
+      await widget.feedService.toggleCommentLike(comment);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          final revertIdx = _comments.indexWhere((c) => c.id == comment.id);
+          if (revertIdx != -1) {
+            final reverted = List<FeedComment>.from(_comments);
+            reverted[revertIdx] = comment;
+            _comments = reverted;
+          }
+          _error = e.toString();
+        });
+      }
+    }
+  }
+
   Future<void> _send() async {
     final text = _commentCtrl.text.trim();
     if (text.isEmpty || _sending) return;
+    final replyTarget = _replyingTo;
+    final rootParentId = replyTarget == null
+        ? null
+        : (replyTarget.parentCommentId ?? replyTarget.id);
+
+    var finalBody = text;
+    if (replyTarget != null) {
+      final targetUsername = replyTarget.author?.username.trim() ?? '';
+      if (targetUsername.isNotEmpty &&
+          !finalBody
+              .toLowerCase()
+              .startsWith('@${targetUsername.toLowerCase()}')) {
+        finalBody = '@$targetUsername $finalBody';
+      }
+    }
+
+    if (finalBody.length > 600) {
+      setState(() => _error = 'Yorum en fazla 600 karakter olabilir.');
+      return;
+    }
+
     setState(() {
       _sending = true;
       _error = null;
@@ -1408,11 +2380,18 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
     try {
       final created = await widget.feedService.addComment(
         postId: widget.post.id,
-        body: text,
+        body: finalBody,
+        parentCommentId: rootParentId,
       );
       _commentCtrl.clear();
       if (mounted) {
-        setState(() => _comments = [..._comments, created]);
+        setState(() {
+          _comments = [..._comments, created];
+          _replyingTo = null;
+          if (rootParentId != null) {
+            _expandedParents.add(rootParentId);
+          }
+        });
       }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -1421,10 +2400,232 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
     }
   }
 
+  Future<void> _deleteComment(FeedComment c, int replyCount) async {
+    try {
+      await widget.feedService.deleteComment(
+        postId: widget.post.id,
+        commentId: c.id,
+        decrementBy: 1 + replyCount,
+      );
+      if (mounted) {
+        setState(() {
+          _comments = _comments
+              .where((x) => x.id != c.id && x.parentCommentId != c.id)
+              .toList();
+          if (_replyingTo?.id == c.id) {
+            _replyingTo = null;
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e.toString());
+      }
+    }
+  }
+
+  Widget _buildRichCommentBody(BuildContext ctx, String body) {
+    final baseColor = CupertinoColors.label.resolveFrom(ctx);
+    final match = RegExp(
+      r'^(@[a-zA-Z0-9_.-]+)(\s+.*)?$',
+      dotAll: true,
+    ).firstMatch(body);
+    if (match == null) {
+      return Text(
+        body,
+        style: TextStyle(fontSize: 14, color: baseColor),
+      );
+    }
+    final mention = match.group(1)!;
+    final rest = match.group(2) ?? '';
+    return Text.rich(
+      TextSpan(
+        style: TextStyle(fontSize: 14, color: baseColor),
+        children: [
+          TextSpan(
+            text: mention,
+            style: const TextStyle(
+              color: CupertinoColors.systemBlue,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          TextSpan(text: rest),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCommentTile(
+    BuildContext ctx,
+    FeedComment c, {
+    required UserProfile? me,
+    required bool isReply,
+    required int childReplyCount,
+  }) {
+    final author = c.author;
+    final canDel = c.authorId == me?.id ||
+        widget.post.authorId == me?.id ||
+        me?.isModerator == true;
+    final secondary = CupertinoColors.secondaryLabel.resolveFrom(ctx);
+
+    return Container(
+      margin: EdgeInsets.only(left: isReply ? 42 : 0, bottom: 8),
+      padding: EdgeInsets.symmetric(
+        horizontal: isReply ? 10 : 12,
+        vertical: isReply ? 9 : 11,
+      ),
+      decoration: BoxDecoration(
+        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(ctx),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          HigAvatar(
+            initials: author?.initials ?? '?',
+            colorHex: author?.avatarColor ?? '#007AFF',
+            avatarUrl: author?.avatarUrl,
+            size: isReply ? 26 : 34,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        author?.displayName ?? 'Kullanıcı',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: isReply ? 12.5 : 13.5,
+                        ),
+                      ),
+                    ),
+                    if (author?.memberTag != null)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 5),
+                        child: MemberTagBadge(
+                          tag: author!.memberTag!,
+                          fontSize: 9.5,
+                        ),
+                      ),
+                    if (author?.isModerator == true)
+                      const Padding(
+                        padding: EdgeInsets.only(left: 5),
+                        child: ModBadge(fontSize: 9),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                _buildRichCommentBody(ctx, c.body),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Text(
+                      _formatFeedRelativeTime(c.createdAt),
+                      style: TextStyle(fontSize: 11.5, color: secondary),
+                    ),
+                    const SizedBox(width: 14),
+                    HigPointer(
+                      child: GestureDetector(
+                        onTap: () => _startReply(c),
+                        child: Text(
+                          'Yanıtla',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: secondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (canDel) ...[
+                      const SizedBox(width: 12),
+                      HigPointer(
+                        child: GestureDetector(
+                          onTap: () => _deleteComment(c, childReplyCount),
+                          child: Icon(
+                            CupertinoIcons.trash,
+                            size: 14.5,
+                            color: secondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          HigPointer(
+            child: GestureDetector(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                unawaited(_toggleCommentLike(c));
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      c.likedByMe
+                          ? CupertinoIcons.heart_fill
+                          : CupertinoIcons.heart,
+                      size: 16,
+                      color: c.likedByMe ? CupertinoColors.systemRed : secondary,
+                    ),
+                    if (c.likeCount > 0) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '${c.likeCount}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: c.likedByMe
+                              ? CupertinoColors.systemRed
+                              : secondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     final me = widget.authService.currentProfile;
+    final parentIds = _comments
+        .where((c) => c.parentCommentId == null)
+        .map((c) => c.id)
+        .toSet();
+    final roots = _comments
+        .where(
+          (c) =>
+              c.parentCommentId == null ||
+              !parentIds.contains(c.parentCommentId),
+        )
+        .toList();
+    final repliesByParent = <String, List<FeedComment>>{};
+    for (final c in _comments) {
+      final pid = c.parentCommentId;
+      if (pid != null && parentIds.contains(pid)) {
+        repliesByParent.putIfAbsent(pid, () => []).add(c);
+      }
+    }
+
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
         middle: Text(s.comments),
@@ -1443,7 +2644,7 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
                 Expanded(
                   child: _loading
                       ? const HigCommentsSkeletonList()
-                      : _comments.isEmpty
+                      : roots.isEmpty
                           ? Center(
                               child: Text(
                                 'Henüz yorum yok. İlk yorumu sen yaz!',
@@ -1455,122 +2656,80 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
                             )
                           : ListView.builder(
                               padding: const EdgeInsets.all(14),
-                              itemCount: _comments.length,
+                              itemCount: roots.length,
                               itemBuilder: (ctx, i) {
-                                final c = _comments[i];
-                                final author = c.author;
-                                final canDel = c.authorId == me?.id ||
-                                    widget.post.authorId == me?.id ||
-                                    me?.isModerator == true;
-                                return Container(
-                                  margin: const EdgeInsets.only(bottom: 10),
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(
-                                    color: CupertinoColors
-                                        .secondarySystemGroupedBackground
-                                        .resolveFrom(ctx),
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      HigAvatar(
-                                        initials: author?.initials ?? '?',
-                                        colorHex:
-                                            author?.avatarColor ?? '#007AFF',
-                                        avatarUrl: author?.avatarUrl,
-                                        size: 34,
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
+                                final root = roots[i];
+                                final replies =
+                                    repliesByParent[root.id] ?? const [];
+                                final isExpanded =
+                                    _expandedParents.contains(root.id);
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    _buildCommentTile(
+                                      ctx,
+                                      root,
+                                      me: me,
+                                      isReply: false,
+                                      childReplyCount: replies.length,
+                                    ),
+                                    if (replies.isNotEmpty) ...[
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          left: 48,
+                                          bottom: 8,
+                                        ),
+                                        child: HigPointer(
+                                          child: GestureDetector(
+                                            onTap: () {
+                                              setState(() {
+                                                if (isExpanded) {
+                                                  _expandedParents
+                                                      .remove(root.id);
+                                                } else {
+                                                  _expandedParents.add(root.id);
+                                                }
+                                              });
+                                            },
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
                                               children: [
-                                                Flexible(
-                                                  child: Text(
-                                                    author?.displayName ??
-                                                        'Kullanıcı',
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: const TextStyle(
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                      fontSize: 13.5,
-                                                    ),
+                                                Container(
+                                                  width: 22,
+                                                  height: 1,
+                                                  color: CupertinoColors
+                                                      .separator
+                                                      .resolveFrom(ctx),
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Text(
+                                                  isExpanded
+                                                      ? 'Yanıtları gizle'
+                                                      : 'Yanıtları görüntüle (${replies.length})',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: CupertinoColors
+                                                        .secondaryLabel
+                                                        .resolveFrom(ctx),
                                                   ),
                                                 ),
-                                                if (author?.memberTag != null)
-                                                  Padding(
-                                                    padding:
-                                                        const EdgeInsets.only(
-                                                            left: 5),
-                                                    child: MemberTagBadge(
-                                                      tag: author!.memberTag!,
-                                                      fontSize: 9.5,
-                                                    ),
-                                                  ),
-                                                if (author?.isModerator ==
-                                                    true)
-                                                  const Padding(
-                                                    padding: EdgeInsets.only(
-                                                        left: 5),
-                                                    child:
-                                                        ModBadge(fontSize: 9),
-                                                  ),
                                               ],
-                                            ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              c.body,
-                                              style: const TextStyle(
-                                                fontSize: 14,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      if (canDel)
-                                        HigPointer(
-                                          child: CupertinoButton(
-                                            padding: EdgeInsets.zero,
-                                            minimumSize: const Size(26, 26),
-                                            onPressed: () async {
-                                              try {
-                                                await widget.feedService
-                                                    .deleteComment(
-                                                  postId: widget.post.id,
-                                                  commentId: c.id,
-                                                );
-                                                if (mounted) {
-                                                  setState(() {
-                                                    _comments = _comments
-                                                        .where((x) =>
-                                                            x.id != c.id)
-                                                        .toList();
-                                                  });
-                                                }
-                                              } catch (e) {
-                                                if (mounted) {
-                                                  setState(() =>
-                                                      _error = e.toString());
-                                                }
-                                              }
-                                            },
-                                            child: Icon(
-                                              CupertinoIcons.trash,
-                                              size: 16,
-                                              color: CupertinoColors
-                                                  .secondaryLabel
-                                                  .resolveFrom(ctx),
                                             ),
                                           ),
                                         ),
+                                      ),
+                                      if (isExpanded)
+                                        for (final reply in replies)
+                                          _buildCommentTile(
+                                            ctx,
+                                            reply,
+                                            me: me,
+                                            isReply: true,
+                                            childReplyCount: 0,
+                                          ),
                                     ],
-                                  ),
+                                  ],
                                 );
                               },
                             ),
@@ -1584,6 +2743,49 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
                         color: CupertinoColors.systemRed,
                         fontSize: 12.5,
                       ),
+                    ),
+                  ),
+                if (_replyingTo != null)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: CupertinoColors.secondarySystemGroupedBackground
+                          .resolveFrom(context),
+                      border: Border(
+                        top: BorderSide(
+                          color: CupertinoColors.separator.resolveFrom(context),
+                          width: 0.5,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '@${_replyingTo!.author?.username ?? 'kullanici'} adlı kişiye yanıt veriyorsun',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: CupertinoColors.secondaryLabel
+                                  .resolveFrom(context),
+                            ),
+                          ),
+                        ),
+                        HigPointer(
+                          child: GestureDetector(
+                            onTap: () => setState(() => _replyingTo = null),
+                            child: Icon(
+                              CupertinoIcons.xmark_circle_fill,
+                              size: 18,
+                              color: CupertinoColors.secondaryLabel
+                                  .resolveFrom(context),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 Container(
@@ -1602,7 +2804,10 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
                       Expanded(
                         child: CupertinoTextField(
                           controller: _commentCtrl,
-                          placeholder: 'Yorum yaz...',
+                          focusNode: _commentFocus,
+                          placeholder: _replyingTo != null
+                              ? 'Yanıt yaz...'
+                              : 'Yorum yaz...',
                           minLines: 1,
                           maxLines: 4,
                         ),

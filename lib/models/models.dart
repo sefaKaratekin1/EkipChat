@@ -869,6 +869,145 @@ enum PostVisibility {
   }
 }
 
+class FeedMediaItem {
+  final String driveFileId;
+  final String mediaKey;
+  final String mediaNonce;
+  final String mediaMime;
+
+  const FeedMediaItem({
+    required this.driveFileId,
+    required this.mediaKey,
+    required this.mediaNonce,
+    this.mediaMime = 'image/jpeg',
+  });
+
+  factory FeedMediaItem.fromMap(Map<String, dynamic> map) {
+    return FeedMediaItem(
+      driveFileId: (map['drive_file_id'] as String? ?? '').trim(),
+      mediaKey: (map['media_key'] as String? ?? '').trim(),
+      mediaNonce: (map['media_nonce'] as String? ?? '').trim(),
+      mediaMime: (map['media_mime'] as String? ?? 'image/jpeg').trim(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'drive_file_id': driveFileId,
+        'media_key': mediaKey,
+        'media_nonce': mediaNonce,
+        'media_mime': mediaMime,
+      };
+
+  bool get isValid =>
+      driveFileId.isNotEmpty && mediaKey.isNotEmpty && mediaNonce.isNotEmpty;
+}
+
+class MusicTrack {
+  final String trackId;
+  final String title;
+  final String artist;
+  final String artworkUrl;
+  final String previewUrl;
+  final int trackTimeMillis;
+
+  const MusicTrack({
+    required this.trackId,
+    required this.title,
+    required this.artist,
+    this.artworkUrl = '',
+    required this.previewUrl,
+    this.trackTimeMillis = 0,
+  });
+
+  factory MusicTrack.fromMap(Map<String, dynamic> map) {
+    return MusicTrack(
+      trackId: (map['trackId'] ?? map['track_id'] ?? '').toString().trim(),
+      title: (map['title'] ?? map['trackName'] ?? '').toString().trim(),
+      artist: (map['artist'] ?? map['artistName'] ?? 'Bilinmeyen Sanatçı')
+          .toString()
+          .trim(),
+      artworkUrl: (map['artworkUrl'] ?? map['artworkUrl100'] ?? '')
+          .toString()
+          .trim(),
+      previewUrl: (map['previewUrl'] ?? '').toString().trim(),
+      trackTimeMillis: (map['trackTimeMillis'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class PostMusic {
+  final String trackId;
+  final String title;
+  final String artist;
+  final String artworkUrl;
+  final String previewUrl;
+  final int startMs;
+  final int clipDurationMs;
+
+  const PostMusic({
+    required this.trackId,
+    required this.title,
+    required this.artist,
+    this.artworkUrl = '',
+    required this.previewUrl,
+    this.startMs = 0,
+    this.clipDurationMs = 15000,
+  });
+
+  int get endMs => (startMs + clipDurationMs).clamp(3000, 30000);
+
+  factory PostMusic.fromTrack(
+    MusicTrack track, {
+    int startMs = 0,
+    int clipDurationMs = 15000,
+  }) {
+    final safeStart = startMs.clamp(0, 27000);
+    final safeDur = clipDurationMs.clamp(3000, 30000);
+    return PostMusic(
+      trackId: track.trackId,
+      title: track.title,
+      artist: track.artist,
+      artworkUrl: track.artworkUrl,
+      previewUrl: track.previewUrl,
+      startMs: safeStart,
+      clipDurationMs: safeDur,
+    );
+  }
+
+  static PostMusic? fromPostMap(Map<String, dynamic> map) {
+    final trackId = (map['music_track_id'] as String? ?? '').trim();
+    final title = (map['music_title'] as String? ?? '').trim();
+    if (trackId.isEmpty || title.isEmpty) return null;
+    final rawStart = (map['music_start_ms'] as num?)?.toInt() ?? 0;
+    final rawDur = (map['music_duration_ms'] as num?)?.toInt() ?? 15000;
+    return PostMusic(
+      trackId: trackId,
+      title: title,
+      artist: (map['music_artist'] as String? ?? 'Bilinmeyen Sanatçı').trim(),
+      artworkUrl: (map['music_artwork_url'] as String? ?? '').trim(),
+      previewUrl: (map['music_preview_url'] as String? ?? '').trim(),
+      startMs: rawStart.clamp(0, 29000),
+      clipDurationMs: rawDur.clamp(3000, 30000),
+    );
+  }
+
+  PostMusic copyWith({
+    int? startMs,
+    int? clipDurationMs,
+    String? previewUrl,
+  }) {
+    return PostMusic(
+      trackId: trackId,
+      title: title,
+      artist: artist,
+      artworkUrl: artworkUrl,
+      previewUrl: previewUrl ?? this.previewUrl,
+      startMs: (startMs ?? this.startMs).clamp(0, 29000),
+      clipDurationMs: (clipDurationMs ?? this.clipDurationMs).clamp(3000, 30000),
+    );
+  }
+}
+
 class FeedPost {
   final String id;
   final String authorId;
@@ -879,6 +1018,8 @@ class FeedPost {
   final String? mediaKey;
   final String? mediaNonce;
   final String? mediaMime;
+  final List<FeedMediaItem> mediaItems;
+  final PostMusic? music;
   final int encryptionVersion;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -897,6 +1038,8 @@ class FeedPost {
     this.mediaKey,
     this.mediaNonce,
     this.mediaMime,
+    this.mediaItems = const [],
+    this.music,
     this.encryptionVersion = 0,
     required this.createdAt,
     required this.updatedAt,
@@ -913,6 +1056,7 @@ class FeedPost {
     final rawAuthor = map['profiles'];
     final rawLikes = map['feed_likes'];
     final rawComments = map['feed_comments'];
+    final rawMediaItems = map['media_items'];
 
     var likes = (map['like_count'] as num?)?.toInt() ?? 0;
     var liked = map['liked_by_me'] as bool? ?? false;
@@ -930,16 +1074,51 @@ class FeedPost {
       comments = rawComments.length;
     }
 
+    final parsedItems = <FeedMediaItem>[];
+    if (rawMediaItems is List) {
+      for (final raw in rawMediaItems) {
+        if (raw is Map) {
+          final item = FeedMediaItem.fromMap(Map<String, dynamic>.from(raw));
+          if (item.isValid) {
+            parsedItems.add(item);
+          }
+        }
+      }
+    }
+
+    final driveFileId = map['drive_file_id'] as String?;
+    final mediaKey = map['media_key'] as String?;
+    final mediaNonce = map['media_nonce'] as String?;
+    final mediaMime = map['media_mime'] as String?;
+    if (parsedItems.isEmpty &&
+        driveFileId != null &&
+        driveFileId.trim().isNotEmpty &&
+        mediaKey != null &&
+        mediaKey.trim().isNotEmpty &&
+        mediaNonce != null &&
+        mediaNonce.trim().isNotEmpty) {
+      parsedItems.add(
+        FeedMediaItem(
+          driveFileId: driveFileId.trim(),
+          mediaKey: mediaKey.trim(),
+          mediaNonce: mediaNonce.trim(),
+          mediaMime: (mediaMime ?? 'image/jpeg').trim(),
+        ),
+      );
+    }
+
     return FeedPost(
       id: map['id'] as String? ?? '',
       authorId: map['author_id'] as String? ?? '',
       visibility: PostVisibility.fromDb(map['visibility'] as String?),
       mediaType: map['media_type'] as String? ?? 'text',
       body: map['body'] as String? ?? '',
-      driveFileId: map['drive_file_id'] as String?,
-      mediaKey: map['media_key'] as String?,
-      mediaNonce: map['media_nonce'] as String?,
-      mediaMime: map['media_mime'] as String?,
+      driveFileId: driveFileId,
+      mediaKey: mediaKey,
+      mediaNonce: mediaNonce,
+      mediaMime: mediaMime,
+      mediaItems: parsedItems,
+      music: PostMusic.fromPostMap(map),
       encryptionVersion: (map['encryption_version'] as num?)?.toInt() ?? 0,
       createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
           DateTime.now(),
@@ -972,6 +1151,8 @@ class FeedPost {
       mediaKey: mediaKey,
       mediaNonce: mediaNonce,
       mediaMime: mediaMime,
+      mediaItems: mediaItems,
+      music: music,
       encryptionVersion: encryptionVersion,
       createdAt: createdAt,
       updatedAt: updatedAt,
@@ -982,43 +1163,83 @@ class FeedPost {
     );
   }
 
-  bool get hasImage =>
-      mediaType == 'image' &&
-      driveFileId != null &&
-      driveFileId!.isNotEmpty &&
-      mediaKey != null &&
-      mediaNonce != null;
+  bool get hasImage => mediaItems.isNotEmpty;
+
+  bool get hasMusic => music != null && music!.trackId.isNotEmpty;
 }
 
 class FeedComment {
   final String id;
   final String postId;
   final String authorId;
+  final String? parentCommentId;
   final String body;
   final DateTime createdAt;
   final UserProfile? author;
+  final int likeCount;
+  final bool likedByMe;
 
   const FeedComment({
     required this.id,
     required this.postId,
     required this.authorId,
+    this.parentCommentId,
     required this.body,
     required this.createdAt,
     this.author,
+    this.likeCount = 0,
+    this.likedByMe = false,
   });
 
-  factory FeedComment.fromMap(Map<String, dynamic> map) {
+  factory FeedComment.fromMap(
+    Map<String, dynamic> map, {
+    String? myUserId,
+  }) {
     final rawAuthor = map['profiles'];
+    final rawLikes = map['feed_comment_likes'];
+    final rawParent = (map['parent_comment_id'] as String?)?.trim();
+
+    var likes = (map['like_count'] as num?)?.toInt() ?? 0;
+    var liked = map['liked_by_me'] as bool? ?? false;
+    if (rawLikes is List) {
+      likes = rawLikes.length;
+      if (myUserId != null) {
+        liked = rawLikes.any(
+          (l) => l is Map && l['user_id'] == myUserId,
+        );
+      }
+    }
+
     return FeedComment(
       id: map['id'] as String? ?? '',
       postId: map['post_id'] as String? ?? '',
       authorId: map['author_id'] as String? ?? '',
+      parentCommentId: (rawParent != null && rawParent.isNotEmpty) ? rawParent : null,
       body: map['body'] as String? ?? '',
       createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
           DateTime.now(),
       author: rawAuthor is Map
           ? UserProfile.fromMap(Map<String, dynamic>.from(rawAuthor))
           : null,
+      likeCount: likes,
+      likedByMe: liked,
+    );
+  }
+
+  FeedComment copyWith({
+    int? likeCount,
+    bool? likedByMe,
+  }) {
+    return FeedComment(
+      id: id,
+      postId: postId,
+      authorId: authorId,
+      parentCommentId: parentCommentId,
+      body: body,
+      createdAt: createdAt,
+      author: author,
+      likeCount: likeCount ?? this.likeCount,
+      likedByMe: likedByMe ?? this.likedByMe,
     );
   }
 }
