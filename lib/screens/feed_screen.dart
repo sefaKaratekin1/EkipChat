@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
@@ -53,12 +52,22 @@ class FeedScreen extends StatefulWidget {
 class _FeedScreenState extends State<FeedScreen> {
   final ImagePicker _imagePicker = ImagePicker();
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey _feedViewportKey = GlobalKey();
   final Map<String, GlobalKey> _musicPostKeys = {};
   Timer? _visibilityTimer;
+  int _lastScrollCheckMs = 0;
+  bool _wasEligibleToAutoPlay = false;
+
+  bool get _isAudioEligible {
+    final a = widget.feedAudioController;
+    return !a.isMuted && a.isFeedActive && !a.suspended;
+  }
 
   @override
   void initState() {
     super.initState();
+    _wasEligibleToAutoPlay = _isAudioEligible;
+    _scrollController.addListener(_onFeedScroll);
     widget.feedService.addListener(_onUpdate);
     widget.feedAudioController.addListener(_onAudioUpdate);
   }
@@ -66,6 +75,7 @@ class _FeedScreenState extends State<FeedScreen> {
   @override
   void dispose() {
     _visibilityTimer?.cancel();
+    _scrollController.removeListener(_onFeedScroll);
     _scrollController.dispose();
     widget.feedService.removeListener(_onUpdate);
     widget.feedAudioController.removeListener(_onAudioUpdate);
@@ -75,60 +85,94 @@ class _FeedScreenState extends State<FeedScreen> {
   void _onUpdate() {
     if (!mounted) return;
     setState(() {});
-    _scheduleVisibilityAudioCheck();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _evaluateMusicVisibility(allowStartNew: true);
+      }
+    });
   }
 
   void _onAudioUpdate() {
     if (!mounted) return;
-    final audio = widget.feedAudioController;
-    if (!audio.isMuted &&
-        audio.isFeedActive &&
-        !audio.suspended &&
-        !audio.isPlaying &&
-        !audio.isBuffering &&
-        audio.activePostId == null) {
+    final eligible = _isAudioEligible;
+    if (eligible && !_wasEligibleToAutoPlay) {
       _scheduleVisibilityAudioCheck();
     }
+    _wasEligibleToAutoPlay = eligible;
     setState(() {});
   }
 
   GlobalKey _musicKeyFor(String postId) =>
       _musicPostKeys.putIfAbsent(postId, () => GlobalKey());
 
+  void _onFeedScroll() {
+    if (!mounted || !_isAudioEligible) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (nowMs - _lastScrollCheckMs >= 50) {
+      _lastScrollCheckMs = nowMs;
+      _evaluateMusicVisibility(allowStartNew: false);
+    }
+    _scheduleVisibilityAudioCheck();
+  }
+
   void _scheduleVisibilityAudioCheck() {
     _visibilityTimer?.cancel();
-    _visibilityTimer = Timer(const Duration(milliseconds: 140), () {
+    _visibilityTimer = Timer(const Duration(milliseconds: 120), () {
       if (mounted) {
-        _evaluateMostVisibleMusicPost();
+        _evaluateMusicVisibility(allowStartNew: true);
       }
     });
   }
 
-  void _evaluateMostVisibleMusicPost() {
-    if (!mounted) return;
+  void _evaluateMusicVisibility({required bool allowStartNew}) {
+    if (!mounted || !_isAudioEligible) return;
     final audio = widget.feedAudioController;
-    if (audio.isMuted || !audio.isFeedActive || audio.suspended) {
-      return;
-    }
 
-    final viewportHeight = MediaQuery.sizeOf(context).height;
-    final targetCenter = viewportHeight * 0.45;
+    final screenSize = MediaQuery.sizeOf(context);
+    final topInset = MediaQuery.paddingOf(context).top;
+    final vpObj = _feedViewportKey.currentContext?.findRenderObject();
+    final vpBox =
+        vpObj is RenderBox && vpObj.attached && vpObj.hasSize ? vpObj : null;
+    final vpTop =
+        (vpBox != null ? vpBox.localToGlobal(Offset.zero).dy : 0.0) +
+            topInset +
+            44.0;
+    final vpBottom = vpBox != null
+        ? vpBox.localToGlobal(Offset.zero).dy + vpBox.size.height
+        : screenSize.height;
+    final targetCenter = (vpTop + vpBottom) * 0.5;
+
     FeedPost? bestPost;
     var bestDistance = double.infinity;
+    var activePostStillVisible = false;
 
     for (final post in widget.feedService.posts) {
       if (!post.hasMusic) continue;
       final ctx = _musicPostKeys[post.id]?.currentContext;
       if (ctx == null) continue;
       final renderObj = ctx.findRenderObject();
-      if (renderObj is! RenderBox || !renderObj.hasSize) continue;
+      if (renderObj is! RenderBox ||
+          !renderObj.attached ||
+          !renderObj.hasSize) {
+        continue;
+      }
 
       final top = renderObj.localToGlobal(Offset.zero).dy;
-      final bottom = top + renderObj.size.height;
-      final overlap = math.min(bottom, viewportHeight) - math.max(top, 0.0);
-      if (overlap < 48.0) continue;
+      final height = renderObj.size.height;
+      if (!FeedAudioController.isCardSufficientlyVisible(
+        cardTop: top,
+        cardHeight: height,
+        viewportTop: vpTop,
+        viewportBottom: vpBottom,
+      )) {
+        continue;
+      }
 
-      final center = (top + bottom) * 0.5;
+      if (post.id == audio.activePostId) {
+        activePostStillVisible = true;
+      }
+
+      final center = top + height * 0.5;
       final dist = (center - targetCenter).abs();
       if (dist < bestDistance) {
         bestDistance = dist;
@@ -136,10 +180,16 @@ class _FeedScreenState extends State<FeedScreen> {
       }
     }
 
-    if (bestPost != null) {
-      unawaited(audio.playPost(bestPost));
-    } else {
+    if ((audio.activePostId != null && !activePostStillVisible) ||
+        (bestPost == null &&
+            (audio.activePostId != null ||
+                audio.isPlaying ||
+                audio.isBuffering))) {
       unawaited(audio.pauseCurrent(clearPost: true));
+    }
+
+    if (allowStartNew && bestPost != null) {
+      unawaited(audio.playPost(bestPost));
     }
   }
 
@@ -974,13 +1024,19 @@ class _FeedScreenState extends State<FeedScreen> {
           constraints: const BoxConstraints(maxWidth: 680),
           child: NotificationListener<ScrollNotification>(
             onNotification: (notification) {
-              if (notification is ScrollUpdateNotification ||
-                  notification is ScrollEndNotification) {
-                _scheduleVisibilityAudioCheck();
+              if (notification.metrics.axis != Axis.vertical) {
+                return false;
+              }
+              if (notification is ScrollEndNotification) {
+                _visibilityTimer?.cancel();
+                _evaluateMusicVisibility(allowStartNew: true);
+              } else if (notification is ScrollUpdateNotification) {
+                _onFeedScroll();
               }
               return false;
             },
             child: CustomScrollView(
+              key: _feedViewportKey,
               controller: _scrollController,
               slivers: [
                 CupertinoSliverNavigationBar(

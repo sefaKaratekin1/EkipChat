@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
@@ -30,6 +31,19 @@ class FeedAudioController extends ChangeNotifier {
   FeedAudioController() {
     _stateSub = _player.playerStateStream.listen((state) {
       if (_disposed) return;
+      final shouldBeStopped =
+          _isMuted || !_isFeedActive || _suspended || _activePostId == null;
+      if (shouldBeStopped) {
+        if (state.playing) {
+          unawaited(_player.pause());
+        }
+        if (_isPlaying || _isBuffering) {
+          _isPlaying = false;
+          _isBuffering = false;
+          notifyListeners();
+        }
+        return;
+      }
       final completed = state.processingState == ProcessingState.completed;
       if (completed && _isPlaying && !_isMuted && _isFeedActive && !_suspended) {
         unawaited(_restartLoop());
@@ -46,13 +60,51 @@ class FeedAudioController extends ChangeNotifier {
     });
 
     _posSub = _player.positionStream.listen((pos) {
-      if (_disposed || !_isPlaying || _isMuted || _suspended || !_isFeedActive) {
+      if (_disposed ||
+          !_isPlaying ||
+          _isMuted ||
+          _suspended ||
+          !_isFeedActive ||
+          _activePostId == null) {
         return;
       }
       if (!_seekingLoop && pos.inMilliseconds >= _endMs - 80) {
         unawaited(_restartLoop());
       }
     });
+  }
+
+  /// Computes vertical overlap in logical pixels between a card and the visible viewport.
+  static double visibleOverlap({
+    required double cardTop,
+    required double cardHeight,
+    required double viewportTop,
+    required double viewportBottom,
+  }) {
+    if (cardHeight <= 0 || viewportBottom <= viewportTop) return 0.0;
+    return math.max(
+      0.0,
+      math.min(cardTop + cardHeight, viewportBottom) -
+          math.max(cardTop, viewportTop),
+    );
+  }
+
+  /// Returns true when at least 35% of the card (capped at 140 logical px) is inside the viewport.
+  static bool isCardSufficientlyVisible({
+    required double cardTop,
+    required double cardHeight,
+    required double viewportTop,
+    required double viewportBottom,
+  }) {
+    if (cardHeight <= 0 || viewportBottom <= viewportTop) return false;
+    final overlap = visibleOverlap(
+      cardTop: cardTop,
+      cardHeight: cardHeight,
+      viewportTop: viewportTop,
+      viewportBottom: viewportBottom,
+    );
+    final minRequired = math.min(cardHeight * 0.35, 140.0);
+    return overlap >= minRequired;
   }
 
   bool get isMuted => _isMuted;
@@ -67,11 +119,27 @@ class FeedAudioController extends ChangeNotifier {
       !_isMuted && !_suspended && _isFeedActive && _activePostId == postId && (_isPlaying || _isBuffering);
 
   Future<void> _restartLoop() async {
-    if (_seekingLoop || _disposed) return;
+    if (_seekingLoop ||
+        _disposed ||
+        _isMuted ||
+        !_isFeedActive ||
+        _suspended ||
+        _activePostId == null) {
+      return;
+    }
+    final seq = _playSeq;
     _seekingLoop = true;
     try {
       await _player.seek(Duration(milliseconds: _startMs));
-      if (!_isMuted && _isFeedActive && !_suspended && !_player.playing) {
+      if (_disposed ||
+          seq != _playSeq ||
+          _isMuted ||
+          !_isFeedActive ||
+          _suspended ||
+          _activePostId == null) {
+        return;
+      }
+      if (!_player.playing) {
         unawaited(_player.play());
       }
     } catch (_) {
@@ -142,12 +210,18 @@ class FeedAudioController extends ChangeNotifier {
       }
 
       if (_disposed || seq != _playSeq || _isMuted || !_isFeedActive || _suspended) {
+        if (_player.playing) {
+          unawaited(_player.pause());
+        }
         return;
       }
 
       await _player.setVolume(1.0);
       await _player.seek(Duration(milliseconds: _startMs));
       if (_disposed || seq != _playSeq || _isMuted || !_isFeedActive || _suspended) {
+        if (_player.playing) {
+          unawaited(_player.pause());
+        }
         return;
       }
       _isBuffering = false;
@@ -163,6 +237,9 @@ class FeedAudioController extends ChangeNotifier {
   }
 
   Future<void> pauseCurrent({bool clearPost = false}) async {
+    final hadState = _isPlaying ||
+        _isBuffering ||
+        (clearPost && (_activePostId != null || _activeMusic != null));
     _playSeq++;
     if (clearPost) {
       _activePostId = null;
@@ -170,10 +247,14 @@ class FeedAudioController extends ChangeNotifier {
     }
     _isPlaying = false;
     _isBuffering = false;
-    notifyListeners();
-    try {
-      await _player.pause();
-    } catch (_) {}
+    if (hadState) {
+      notifyListeners();
+    }
+    if (_player.playing || hadState) {
+      try {
+        await _player.pause();
+      } catch (_) {}
+    }
   }
 
   Future<void> setFeedActive(bool active) async {

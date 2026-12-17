@@ -1,4 +1,5 @@
 import 'package:ekip_chat/models/models.dart';
+import 'package:ekip_chat/services/feed_audio_controller.dart';
 import 'package:ekip_chat/services/feed_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -167,6 +168,83 @@ void main() {
           FeedService.formatSocialNotificationSnippet(longText, maxLen: 20);
       expect(formatted.length, equals(20));
       expect(formatted.endsWith('…'), isTrue);
+    });
+  });
+
+  group('FeedAudioController viewport visibility', () {
+    test('detects visible card inside viewport and rejects nav-bar/offscreen cards', () {
+      const vpTop = 104.0;
+      const vpBottom = 760.0;
+
+      expect(
+        FeedAudioController.isCardSufficientlyVisible(
+          cardTop: 140.0,
+          cardHeight: 500.0,
+          viewportTop: vpTop,
+          viewportBottom: vpBottom,
+        ),
+        isTrue,
+      );
+
+      // Only 16px peeking below nav bar (vpTop 104) after scrolling past -> false
+      expect(
+        FeedAudioController.visibleOverlap(
+          cardTop: -380.0,
+          cardHeight: 500.0,
+          viewportTop: vpTop,
+          viewportBottom: vpBottom,
+        ),
+        equals(16.0),
+      );
+      expect(
+        FeedAudioController.isCardSufficientlyVisible(
+          cardTop: -380.0,
+          cardHeight: 500.0,
+          viewportTop: vpTop,
+          viewportBottom: vpBottom,
+        ),
+        isFalse,
+      );
+
+      // Completely scrolled off top or bottom -> 0 overlap & false
+      expect(
+        FeedAudioController.visibleOverlap(
+          cardTop: -550.0,
+          cardHeight: 500.0,
+          viewportTop: vpTop,
+          viewportBottom: vpBottom,
+        ),
+        equals(0.0),
+      );
+      expect(
+        FeedAudioController.isCardSufficientlyVisible(
+          cardTop: 800.0,
+          cardHeight: 500.0,
+          viewportTop: vpTop,
+          viewportBottom: vpBottom,
+        ),
+        isFalse,
+      );
+
+      // Compact card (160px) uses 35% threshold = 56px
+      expect(
+        FeedAudioController.isCardSufficientlyVisible(
+          cardTop: vpBottom - 60.0,
+          cardHeight: 160.0,
+          viewportTop: vpTop,
+          viewportBottom: vpBottom,
+        ),
+        isTrue,
+      );
+      expect(
+        FeedAudioController.isCardSufficientlyVisible(
+          cardTop: vpBottom - 50.0,
+          cardHeight: 160.0,
+          viewportTop: vpTop,
+          viewportBottom: vpBottom,
+        ),
+        isFalse,
+      );
     });
   });
 }
