@@ -30,3 +30,30 @@ Future<bool> downloadWebBytes({
     false;
 
 Future<Uint8List?> fetchWebBlobBytes(String blobUrl) async => null;
+
+Future<bool> playWebAudio({
+  required String slot,
+  required String url,
+  int startMs = 0,
+  int endMs = 30000,
+  bool loop = false,
+}) async =>
+    false;
+
+Future<bool> resumeWebAudio({
+  required String slot,
+  int startMs = -1,
+}) async =>
+    false;
+
+void pauseWebAudio(String slot) {}
+
+void stopWebAudio(String slot) {}
+
+void seekWebAudio(String slot, int ms) {}
+
+void setWebAudioLoopRange(String slot, int startMs, int endMs) {}
+
+int getWebAudioPositionMs(String slot) => 0;
+
+bool isWebAudioPlaying(String slot) => false;

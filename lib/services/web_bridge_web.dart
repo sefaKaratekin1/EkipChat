@@ -35,6 +35,36 @@ external bool _jsDownloadBase64(String b64, String fileName, String mimeType);
 @JS('ekipFetchBlobBase64')
 external JSPromise<JSString?> _jsFetchBlobBase64(String blobUrl);
 
+@JS('ekipWebAudioPlay')
+external JSPromise<JSBoolean> _jsWebAudioPlay(
+  String slot,
+  String url,
+  int startMs,
+  int endMs,
+  bool loop,
+);
+
+@JS('ekipWebAudioResume')
+external JSPromise<JSBoolean> _jsWebAudioResume(String slot, int startMs);
+
+@JS('ekipWebAudioPause')
+external void _jsWebAudioPause(String slot);
+
+@JS('ekipWebAudioStop')
+external void _jsWebAudioStop(String slot);
+
+@JS('ekipWebAudioSeek')
+external void _jsWebAudioSeek(String slot, int ms);
+
+@JS('ekipWebAudioSetLoopRange')
+external void _jsWebAudioSetLoopRange(String slot, int startMs, int endMs);
+
+@JS('ekipWebAudioPositionMs')
+external int _jsWebAudioPositionMs(String slot);
+
+@JS('ekipWebAudioIsPlaying')
+external bool _jsWebAudioIsPlaying(String slot);
+
 String getWebNotificationPermission() {
   try {
     return _jsGetNotifPerm();
@@ -134,5 +164,72 @@ Future<Uint8List?> fetchWebBlobBytes(String blobUrl) async {
     return base64Decode(b64);
   } catch (_) {
     return null;
+  }
+}
+
+Future<bool> playWebAudio({
+  required String slot,
+  required String url,
+  int startMs = 0,
+  int endMs = 30000,
+  bool loop = false,
+}) async {
+  try {
+    final res = await _jsWebAudioPlay(slot, url, startMs, endMs, loop).toDart;
+    return res.toDart;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<bool> resumeWebAudio({
+  required String slot,
+  int startMs = -1,
+}) async {
+  try {
+    final res = await _jsWebAudioResume(slot, startMs).toDart;
+    return res.toDart;
+  } catch (_) {
+    return false;
+  }
+}
+
+void pauseWebAudio(String slot) {
+  try {
+    _jsWebAudioPause(slot);
+  } catch (_) {}
+}
+
+void stopWebAudio(String slot) {
+  try {
+    _jsWebAudioStop(slot);
+  } catch (_) {}
+}
+
+void seekWebAudio(String slot, int ms) {
+  try {
+    _jsWebAudioSeek(slot, ms);
+  } catch (_) {}
+}
+
+void setWebAudioLoopRange(String slot, int startMs, int endMs) {
+  try {
+    _jsWebAudioSetLoopRange(slot, startMs, endMs);
+  } catch (_) {}
+}
+
+int getWebAudioPositionMs(String slot) {
+  try {
+    return _jsWebAudioPositionMs(slot);
+  } catch (_) {
+    return 0;
+  }
+}
+
+bool isWebAudioPlaying(String slot) {
+  try {
+    return _jsWebAudioIsPlaying(slot);
+  } catch (_) {
+    return false;
   }
 }

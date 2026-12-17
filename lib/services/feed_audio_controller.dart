@@ -6,11 +6,12 @@ import 'package:just_audio/just_audio.dart';
 
 import '../models/models.dart';
 import 'music_service.dart';
+import 'web_bridge.dart';
 
 /// Ensures at most one feed post music clip plays at a time, starts muted on app entry,
 /// persists global unmuted preference across visible music posts, and loops the chosen clip segment.
 class FeedAudioController extends ChangeNotifier {
-  final AudioPlayer _player = AudioPlayer();
+  final AudioPlayer? _player = kIsWeb ? null : AudioPlayer();
 
   bool _isMuted = true;
   bool _isFeedActive = true;
@@ -29,13 +30,15 @@ class FeedAudioController extends ChangeNotifier {
   StreamSubscription<Duration>? _posSub;
 
   FeedAudioController() {
-    _stateSub = _player.playerStateStream.listen((state) {
+    final player = _player;
+    if (player == null) return;
+    _stateSub = player.playerStateStream.listen((state) {
       if (_disposed) return;
       final shouldBeStopped =
           _isMuted || !_isFeedActive || _suspended || _activePostId == null;
       if (shouldBeStopped) {
         if (state.playing) {
-          unawaited(_player.pause());
+          unawaited(player.pause());
         }
         if (_isPlaying || _isBuffering) {
           _isPlaying = false;
@@ -59,7 +62,7 @@ class FeedAudioController extends ChangeNotifier {
       }
     });
 
-    _posSub = _player.positionStream.listen((pos) {
+    _posSub = player.positionStream.listen((pos) {
       if (_disposed ||
           !_isPlaying ||
           _isMuted ||
@@ -119,7 +122,9 @@ class FeedAudioController extends ChangeNotifier {
       !_isMuted && !_suspended && _isFeedActive && _activePostId == postId && (_isPlaying || _isBuffering);
 
   Future<void> _restartLoop() async {
-    if (_seekingLoop ||
+    final player = _player;
+    if (player == null ||
+        _seekingLoop ||
         _disposed ||
         _isMuted ||
         !_isFeedActive ||
@@ -130,7 +135,7 @@ class FeedAudioController extends ChangeNotifier {
     final seq = _playSeq;
     _seekingLoop = true;
     try {
-      await _player.seek(Duration(milliseconds: _startMs));
+      await player.seek(Duration(milliseconds: _startMs));
       if (_disposed ||
           seq != _playSeq ||
           _isMuted ||
@@ -139,8 +144,8 @@ class FeedAudioController extends ChangeNotifier {
           _activePostId == null) {
         return;
       }
-      if (!_player.playing) {
-        unawaited(_player.play());
+      if (!player.playing) {
+        unawaited(player.play());
       }
     } catch (_) {
     } finally {
@@ -185,7 +190,55 @@ class FeedAudioController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      await _player.pause();
+      if (kIsWeb) {
+        pauseWebAudio('feed');
+        if (_disposed || seq != _playSeq) return;
+
+        var url = MusicService.resolvePlaybackUrl(
+          trackId: music.trackId,
+          previewUrl: music.previewUrl,
+        );
+        var ok = await playWebAudio(
+          slot: 'feed',
+          url: url,
+          startMs: _startMs,
+          endMs: _endMs,
+          loop: true,
+        );
+        if (!ok && !_disposed && seq == _playSeq) {
+          final fresh = await MusicService.lookupTrack(music.trackId);
+          if (_disposed || seq != _playSeq) return;
+          if (fresh != null && fresh.previewUrl.isNotEmpty) {
+            url = MusicService.resolvePlaybackUrl(
+              trackId: fresh.trackId,
+              previewUrl: fresh.previewUrl,
+            );
+            ok = await playWebAudio(
+              slot: 'feed',
+              url: url,
+              startMs: _startMs,
+              endMs: _endMs,
+              loop: true,
+            );
+          }
+        }
+        if (seq != _playSeq) return;
+        if (_disposed || _isMuted || !_isFeedActive || _suspended) {
+          pauseWebAudio('feed');
+          _isBuffering = false;
+          _isPlaying = false;
+          notifyListeners();
+          return;
+        }
+        _isBuffering = false;
+        _isPlaying = ok;
+        notifyListeners();
+        return;
+      }
+
+      final player = _player;
+      if (player == null) return;
+      await player.pause();
       if (_disposed || seq != _playSeq) return;
 
       var url = MusicService.resolvePlaybackUrl(
@@ -194,7 +247,7 @@ class FeedAudioController extends ChangeNotifier {
       );
 
       try {
-        await _player.setUrl(url);
+        await player.setUrl(url);
       } catch (_) {
         if (_disposed || seq != _playSeq) return;
         final fresh = await MusicService.lookupTrack(music.trackId);
@@ -206,28 +259,28 @@ class FeedAudioController extends ChangeNotifier {
           trackId: fresh.trackId,
           previewUrl: fresh.previewUrl,
         );
-        await _player.setUrl(url);
+        await player.setUrl(url);
       }
 
       if (_disposed || seq != _playSeq || _isMuted || !_isFeedActive || _suspended) {
-        if (_player.playing) {
-          unawaited(_player.pause());
+        if (player.playing) {
+          unawaited(player.pause());
         }
         return;
       }
 
-      await _player.setVolume(1.0);
-      await _player.seek(Duration(milliseconds: _startMs));
+      await player.setVolume(1.0);
+      await player.seek(Duration(milliseconds: _startMs));
       if (_disposed || seq != _playSeq || _isMuted || !_isFeedActive || _suspended) {
-        if (_player.playing) {
-          unawaited(_player.pause());
+        if (player.playing) {
+          unawaited(player.pause());
         }
         return;
       }
       _isBuffering = false;
       _isPlaying = true;
       notifyListeners();
-      unawaited(_player.play());
+      unawaited(player.play());
     } catch (_) {
       if (_disposed || seq != _playSeq) return;
       _isBuffering = false;
@@ -250,9 +303,18 @@ class FeedAudioController extends ChangeNotifier {
     if (hadState) {
       notifyListeners();
     }
-    if (_player.playing || hadState) {
+    if (kIsWeb) {
+      if (clearPost) {
+        stopWebAudio('feed');
+      } else {
+        pauseWebAudio('feed');
+      }
+      return;
+    }
+    final player = _player;
+    if (player != null && (player.playing || hadState)) {
       try {
-        await _player.pause();
+        await player.pause();
       } catch (_) {}
     }
   }
@@ -283,7 +345,14 @@ class FeedAudioController extends ChangeNotifier {
     _playSeq++;
     _stateSub?.cancel();
     _posSub?.cancel();
-    unawaited(_player.dispose());
+    if (kIsWeb) {
+      stopWebAudio('feed');
+    } else {
+      final player = _player;
+      if (player != null) {
+        unawaited(player.dispose());
+      }
+    }
     super.dispose();
   }
 }

@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/models.dart';
 import '../services/music_service.dart';
+import '../services/web_bridge.dart';
 import 'hig_hover.dart';
 import 'hig_skeleton.dart';
 
@@ -36,9 +38,10 @@ class _FeedMusicSearchSheet extends StatefulWidget {
 
 class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
   final _searchCtrl = TextEditingController();
-  final _previewPlayer = AudioPlayer();
+  final AudioPlayer? _previewPlayer = kIsWeb ? null : AudioPlayer();
 
   Timer? _debounce;
+  Timer? _webPreviewTimer;
   StreamSubscription<PlayerState>? _playerSub;
   List<MusicTrack> _tracks = const [];
   bool _loading = true;
@@ -46,30 +49,42 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
   String? _previewTrackId;
   bool _previewPlaying = false;
   int _loadSeq = 0;
+  int _previewSeq = 0;
 
   @override
   void initState() {
     super.initState();
-    _playerSub = _previewPlayer.playerStateStream.listen((state) {
-      if (!mounted) return;
-      final completed = state.processingState == ProcessingState.completed;
-      if (completed) {
-        unawaited(_previewPlayer.pause());
-      }
-      setState(() {
-        _previewPlaying = state.playing && !completed;
-        if (completed) _previewTrackId = null;
+    final previewPlayer = _previewPlayer;
+    if (previewPlayer != null) {
+      _playerSub = previewPlayer.playerStateStream.listen((state) {
+        if (!mounted) return;
+        final completed = state.processingState == ProcessingState.completed;
+        if (completed) {
+          unawaited(previewPlayer.pause());
+        }
+        setState(() {
+          _previewPlaying = state.playing && !completed;
+          if (completed) _previewTrackId = null;
+        });
       });
-    });
+    }
     _loadTracks('');
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
+    _webPreviewTimer?.cancel();
     _playerSub?.cancel();
     _searchCtrl.dispose();
-    unawaited(_previewPlayer.dispose());
+    if (kIsWeb) {
+      stopWebAudio('picker');
+    } else {
+      final previewPlayer = _previewPlayer;
+      if (previewPlayer != null) {
+        unawaited(previewPlayer.dispose());
+      }
+    }
     super.dispose();
   }
 
@@ -108,7 +123,13 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
 
   Future<void> _togglePreview(MusicTrack track) async {
     if (_previewTrackId == track.trackId && _previewPlaying) {
-      await _previewPlayer.pause();
+      _previewSeq++;
+      _webPreviewTimer?.cancel();
+      if (kIsWeb) {
+        pauseWebAudio('picker');
+      } else {
+        await _previewPlayer?.pause();
+      }
       if (mounted) {
         setState(() {
           _previewPlaying = false;
@@ -118,22 +139,63 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
       return;
     }
 
+    final seq = ++_previewSeq;
     setState(() {
       _previewTrackId = track.trackId;
       _previewPlaying = true;
     });
 
     try {
-      await _previewPlayer.pause();
       final url = MusicService.resolvePlaybackUrl(
         trackId: track.trackId,
         previewUrl: track.previewUrl,
       );
-      await _previewPlayer.setUrl(url);
-      await _previewPlayer.setVolume(1.0);
-      unawaited(_previewPlayer.play());
+      if (kIsWeb) {
+        _webPreviewTimer?.cancel();
+        final ok = await playWebAudio(
+          slot: 'picker',
+          url: url,
+          startMs: 0,
+          endMs: 30000,
+          loop: false,
+        );
+        if (!mounted || seq != _previewSeq) return;
+        if (!ok) {
+          setState(() {
+            _previewPlaying = false;
+            _previewTrackId = null;
+          });
+          return;
+        }
+        _webPreviewTimer = Timer.periodic(
+          const Duration(milliseconds: 300),
+          (timer) {
+            if (!mounted || seq != _previewSeq) {
+              timer.cancel();
+              return;
+            }
+            if (!isWebAudioPlaying('picker')) {
+              timer.cancel();
+              setState(() {
+                _previewPlaying = false;
+                _previewTrackId = null;
+              });
+            }
+          },
+        );
+        return;
+      }
+
+      final previewPlayer = _previewPlayer;
+      if (previewPlayer == null) return;
+      await previewPlayer.pause();
+      if (!mounted || seq != _previewSeq) return;
+      await previewPlayer.setUrl(url);
+      if (!mounted || seq != _previewSeq) return;
+      await previewPlayer.setVolume(1.0);
+      unawaited(previewPlayer.play());
     } catch (_) {
-      if (mounted && _previewTrackId == track.trackId) {
+      if (mounted && seq == _previewSeq && _previewTrackId == track.trackId) {
         setState(() {
           _previewPlaying = false;
           _previewTrackId = null;
@@ -147,7 +209,13 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
     int initialStartMs = 0,
     int initialDurationMs = 15000,
   }) async {
-    await _previewPlayer.pause();
+    _previewSeq++;
+    _webPreviewTimer?.cancel();
+    if (kIsWeb) {
+      stopWebAudio('picker');
+    } else {
+      await _previewPlayer?.pause();
+    }
     if (mounted) {
       setState(() {
         _previewPlaying = false;
@@ -416,7 +484,7 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
   static const int _barCount = 52;
   static const List<int> _durationOptions = [10000, 15000, 20000, 30000];
 
-  final AudioPlayer _player = AudioPlayer();
+  final AudioPlayer? _player = kIsWeb ? null : AudioPlayer();
   late int _startMs;
   late int _clipDurationMs;
   late List<double> _barHeights;
@@ -429,6 +497,7 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
   int _playheadMs = 0;
   String? _audioError;
 
+  Timer? _webPosTimer;
   StreamSubscription<PlayerState>? _stateSub;
   StreamSubscription<Duration>? _posSub;
 
@@ -441,24 +510,27 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
     _playheadMs = _startMs;
     _barHeights = _generateWaveformBars(widget.track.trackId);
 
-    _stateSub = _player.playerStateStream.listen((state) {
-      if (!mounted) return;
-      final completed = state.processingState == ProcessingState.completed;
-      if (completed) {
-        unawaited(_restartFromStart());
-        return;
-      }
-      setState(() => _isPlaying = state.playing);
-    });
+    final player = _player;
+    if (player != null) {
+      _stateSub = player.playerStateStream.listen((state) {
+        if (!mounted) return;
+        final completed = state.processingState == ProcessingState.completed;
+        if (completed) {
+          unawaited(_restartFromStart());
+          return;
+        }
+        setState(() => _isPlaying = state.playing);
+      });
 
-    _posSub = _player.positionStream.listen((pos) {
-      if (!mounted) return;
-      final ms = pos.inMilliseconds;
-      setState(() => _playheadMs = ms);
-      if (_isPlaying && !_seekingLoop && ms >= _startMs + _clipDurationMs - 80) {
-        unawaited(_restartFromStart());
-      }
-    });
+      _posSub = player.positionStream.listen((pos) {
+        if (!mounted) return;
+        final ms = pos.inMilliseconds;
+        setState(() => _playheadMs = ms);
+        if (_isPlaying && !_seekingLoop && ms >= _startMs + _clipDurationMs - 80) {
+          unawaited(_restartFromStart());
+        }
+      });
+    }
 
     unawaited(_initAudio());
   }
@@ -482,15 +554,57 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
         trackId: widget.track.trackId,
         previewUrl: widget.track.previewUrl,
       );
-      await _player.setUrl(url);
-      await _player.setVolume(1.0);
-      await _player.seek(Duration(milliseconds: _startMs));
+      if (kIsWeb) {
+        final endMs = (_startMs + _clipDurationMs).clamp(0, _totalPreviewMs);
+        final ok = await playWebAudio(
+          slot: 'trimmer',
+          url: url,
+          startMs: _startMs,
+          endMs: endMs,
+          loop: true,
+        );
+        if (!mounted) return;
+        if (!ok) {
+          setState(() {
+            _loadingAudio = false;
+            _isPlaying = false;
+            _audioError = 'Ses önizlemesi yüklenemedi.';
+          });
+          return;
+        }
+        _webPosTimer?.cancel();
+        _webPosTimer = Timer.periodic(
+          const Duration(milliseconds: 120),
+          (_) {
+            if (!mounted) return;
+            final playing = isWebAudioPlaying('trimmer');
+            final posMs = getWebAudioPositionMs('trimmer');
+            if (playing != _isPlaying || posMs != _playheadMs) {
+              setState(() {
+                _isPlaying = playing;
+                _playheadMs = posMs;
+              });
+            }
+          },
+        );
+        setState(() {
+          _loadingAudio = false;
+          _isPlaying = true;
+        });
+        return;
+      }
+
+      final player = _player;
+      if (player == null) return;
+      await player.setUrl(url);
+      await player.setVolume(1.0);
+      await player.seek(Duration(milliseconds: _startMs));
       if (!mounted) return;
       setState(() {
         _loadingAudio = false;
         _isPlaying = true;
       });
-      unawaited(_player.play());
+      unawaited(player.play());
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -505,9 +619,20 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
     if (_seekingLoop || !mounted) return;
     _seekingLoop = true;
     try {
-      await _player.seek(Duration(milliseconds: _startMs));
-      if (!_player.playing && _isPlaying) {
-        unawaited(_player.play());
+      if (kIsWeb) {
+        final endMs = (_startMs + _clipDurationMs).clamp(0, _totalPreviewMs);
+        setWebAudioLoopRange('trimmer', _startMs, endMs);
+        seekWebAudio('trimmer', _startMs);
+        if (!isWebAudioPlaying('trimmer') && _isPlaying) {
+          unawaited(resumeWebAudio(slot: 'trimmer', startMs: _startMs));
+        }
+        return;
+      }
+      final player = _player;
+      if (player == null) return;
+      await player.seek(Duration(milliseconds: _startMs));
+      if (!player.playing && _isPlaying) {
+        unawaited(player.play());
       }
     } catch (_) {
     } finally {
@@ -517,11 +642,24 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
 
   Future<void> _togglePlayPause() async {
     if (_loadingAudio) return;
+    if (kIsWeb) {
+      if (_isPlaying) {
+        pauseWebAudio('trimmer');
+        if (mounted) setState(() => _isPlaying = false);
+      } else {
+        seekWebAudio('trimmer', _startMs);
+        final ok = await resumeWebAudio(slot: 'trimmer', startMs: _startMs);
+        if (mounted) setState(() => _isPlaying = ok);
+      }
+      return;
+    }
+    final player = _player;
+    if (player == null) return;
     if (_isPlaying) {
-      await _player.pause();
+      await player.pause();
     } else {
-      await _player.seek(Duration(milliseconds: _startMs));
-      unawaited(_player.play());
+      await player.seek(Duration(milliseconds: _startMs));
+      unawaited(player.play());
     }
   }
 
@@ -547,9 +685,17 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
 
   @override
   void dispose() {
+    _webPosTimer?.cancel();
     _stateSub?.cancel();
     _posSub?.cancel();
-    unawaited(_player.dispose());
+    if (kIsWeb) {
+      stopWebAudio('trimmer');
+    } else {
+      final player = _player;
+      if (player != null) {
+        unawaited(player.dispose());
+      }
+    }
     super.dispose();
   }
 

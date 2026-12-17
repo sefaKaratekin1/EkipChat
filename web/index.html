@@ -312,6 +312,218 @@
           return null;
         }
       };
+
+      var audioSlots = {};
+
+      function getAudioSlot(slotName) {
+        if (audioSlots[slotName]) return audioSlots[slotName];
+        var el = document.createElement('audio');
+        el.preload = 'auto';
+        el.playsInline = true;
+        el.setAttribute('playsinline', '');
+        var state = {
+          el: el,
+          url: '',
+          startMs: 0,
+          endMs: 30000,
+          loop: false,
+          playSeq: 0,
+          seekingLoop: false
+        };
+        el.addEventListener('timeupdate', function () {
+          if (state.seekingLoop || el.paused) return;
+          if (state.loop && state.endMs > state.startMs) {
+            var posMs = Math.floor((el.currentTime || 0) * 1000);
+            if (posMs >= state.endMs) {
+              state.seekingLoop = true;
+              try {
+                el.currentTime = Math.max(0, state.startMs / 1000);
+                if (el.paused) {
+                  var p = el.play();
+                  if (p && p.catch) p.catch(function () {});
+                }
+              } catch (_) {} finally {
+                state.seekingLoop = false;
+              }
+            }
+          }
+        });
+        el.addEventListener('ended', function () {
+          if (state.loop) {
+            try {
+              el.currentTime = Math.max(0, state.startMs / 1000);
+              var p = el.play();
+              if (p && p.catch) p.catch(function () {});
+            } catch (_) {}
+          }
+        });
+        audioSlots[slotName] = state;
+        return state;
+      }
+
+      function pauseOtherAudioSlots(activeSlotName) {
+        Object.keys(audioSlots).forEach(function (key) {
+          if (key === activeSlotName) return;
+          var other = audioSlots[key];
+          if (!other) return;
+          other.playSeq++;
+          try {
+            other.el.pause();
+          } catch (_) {}
+        });
+      }
+
+      window.ekipWebAudioPlay = async function (slot, url, startMs, endMs, loop) {
+        try {
+          if (!url) return false;
+          pauseOtherAudioSlots(slot);
+          var s = getAudioSlot(slot);
+          var seq = ++s.playSeq;
+          s.startMs = Number(startMs) || 0;
+          s.endMs = Number(endMs) || 30000;
+          s.loop = !!loop;
+          var el = s.el;
+          el.pause();
+          if (s.url !== url || el.error || !el.getAttribute('src')) {
+            s.url = url;
+            el.removeAttribute('src');
+            el.load();
+            el.src = url;
+            el.load();
+            await new Promise(function (resolve, reject) {
+              if (seq !== s.playSeq) return resolve();
+              if (el.readyState >= 1) return resolve();
+              var done = false;
+              var timer = setTimeout(function () {
+                cleanup();
+                resolve();
+              }, 12000);
+              function cleanup() {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                el.removeEventListener('loadedmetadata', onReady);
+                el.removeEventListener('canplay', onReady);
+                el.removeEventListener('error', onErr);
+              }
+              function onReady() {
+                cleanup();
+                resolve();
+              }
+              function onErr() {
+                cleanup();
+                reject(new Error('audio_load_error'));
+              }
+              el.addEventListener('loadedmetadata', onReady);
+              el.addEventListener('canplay', onReady);
+              el.addEventListener('error', onErr);
+            });
+          }
+          if (seq !== s.playSeq) return false;
+          var targetSec = Math.max(0, s.startMs / 1000);
+          if (isFinite(el.duration) && el.duration > 0 && targetSec >= el.duration) {
+            targetSec = 0;
+          }
+          try {
+            el.currentTime = targetSec;
+          } catch (_) {}
+          el.volume = 1.0;
+          el.muted = false;
+          if (seq !== s.playSeq) return false;
+          await el.play();
+          if (seq !== s.playSeq) {
+            try { el.pause(); } catch (_) {}
+            return false;
+          }
+          return true;
+        } catch (_) {
+          return false;
+        }
+      };
+
+      window.ekipWebAudioResume = async function (slot, startMs) {
+        try {
+          pauseOtherAudioSlots(slot);
+          var s = getAudioSlot(slot);
+          var seq = ++s.playSeq;
+          if (typeof startMs === 'number' && !isNaN(startMs) && startMs >= 0) {
+            s.startMs = startMs;
+          }
+          var el = s.el;
+          if (!s.url || !el.getAttribute('src')) return false;
+          el.volume = 1.0;
+          el.muted = false;
+          await el.play();
+          if (seq !== s.playSeq) {
+            try { el.pause(); } catch (_) {}
+            return false;
+          }
+          return true;
+        } catch (_) {
+          return false;
+        }
+      };
+
+      window.ekipWebAudioPause = function (slot) {
+        try {
+          var s = audioSlots[slot];
+          if (!s) return;
+          s.playSeq++;
+          s.el.pause();
+        } catch (_) {}
+      };
+
+      window.ekipWebAudioStop = function (slot) {
+        try {
+          var s = audioSlots[slot];
+          if (!s) return;
+          s.playSeq++;
+          s.url = '';
+          s.el.pause();
+          s.el.removeAttribute('src');
+          s.el.load();
+        } catch (_) {}
+      };
+
+      window.ekipWebAudioSeek = function (slot, ms) {
+        try {
+          var s = audioSlots[slot];
+          if (!s || !s.el) return;
+          var sec = Math.max(0, (Number(ms) || 0) / 1000);
+          if (isFinite(s.el.duration) && s.el.duration > 0 && sec >= s.el.duration) {
+            sec = 0;
+          }
+          s.el.currentTime = sec;
+        } catch (_) {}
+      };
+
+      window.ekipWebAudioSetLoopRange = function (slot, startMs, endMs) {
+        try {
+          var s = getAudioSlot(slot);
+          s.startMs = Number(startMs) || 0;
+          s.endMs = Number(endMs) || 30000;
+        } catch (_) {}
+      };
+
+      window.ekipWebAudioPositionMs = function (slot) {
+        try {
+          var s = audioSlots[slot];
+          if (!s || !s.el) return 0;
+          return Math.max(0, Math.floor((s.el.currentTime || 0) * 1000));
+        } catch (_) {
+          return 0;
+        }
+      };
+
+      window.ekipWebAudioIsPlaying = function (slot) {
+        try {
+          var s = audioSlots[slot];
+          if (!s || !s.el) return false;
+          return !s.el.paused && !s.el.ended;
+        } catch (_) {
+          return false;
+        }
+      };
     })();
   </script>
 </head>
