@@ -37,5 +37,9 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^5.0.0
 
+# 2.12.2+ uses Swift 6.2 `isolation:` APIs that the CI runner's Xcode cannot compile.
+dependency_overrides:
+  video_player_avfoundation: 2.12.1
+
 flutter:
   uses-material-design: true
