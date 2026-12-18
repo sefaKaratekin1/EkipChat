@@ -86,7 +86,6 @@ Future<PreparedFeedVideo> prepareFeedVideo({
         workingPath,
         options: const CompressOptions(
           maxShortSide: 720,
-          frameRate: 30,
           includeAudio: true,
           codec: VideoCodec.h264,
         ),

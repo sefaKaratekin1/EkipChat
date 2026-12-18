@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../data/schools_data.dart';
 import 'hig_hover.dart';
+import 'hig_skeleton.dart';
 
 /// Opens a searchable Apple HIG sheet listing high schools in Osmaniye, Adana, and Hatay.
 Future<SchoolInfo?> showSchoolPickerSheet(
