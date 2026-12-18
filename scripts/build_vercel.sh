@@ -22,8 +22,22 @@ if [[ "$SUPABASE_ANON_KEY" == sb_secret_* ]]; then
 fi
 
 FLUTTER_DIR="/tmp/flutter"
-if [ ! -d "$FLUTTER_DIR" ]; then
-  git clone --depth 1 -b stable https://github.com/flutter/flutter.git "$FLUTTER_DIR"
+if [ ! -x "$FLUTTER_DIR/bin/flutter" ]; then
+  rm -rf "$FLUTTER_DIR"
+  CLONE_OK=0
+  for ATTEMPT in 1 2 3; do
+    echo "Cloning Flutter SDK (attempt $ATTEMPT/3)..."
+    if git clone --depth 1 -b stable https://github.com/flutter/flutter.git "$FLUTTER_DIR"; then
+      CLONE_OK=1
+      break
+    fi
+    rm -rf "$FLUTTER_DIR"
+    sleep 5
+  done
+  if [ "$CLONE_OK" -ne 1 ]; then
+    echo "ERROR: Failed to clone Flutter SDK after 3 attempts."
+    exit 1
+  fi
 fi
 
 export PATH="$FLUTTER_DIR/bin:$PATH"
