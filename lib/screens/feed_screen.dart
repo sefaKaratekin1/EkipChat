@@ -1286,49 +1286,7 @@ class _FeedScreenState extends State<FeedScreen> {
               controller: _scrollController,
               slivers: [
                 CupertinoSliverNavigationBar(
-                  largeTitle: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text('EkipChat'),
-                      const SizedBox(width: 10),
-                      Container(
-                        padding: const EdgeInsets.all(2),
-                        decoration: BoxDecoration(
-                          color: CupertinoColors.tertiarySystemFill
-                              .resolveFrom(context),
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _ScopeTabButton(
-                              label: 'Okulum',
-                              selected: activeScope == 'school',
-                              onTap: () {
-                                if (activeScope == 'school') return;
-                                HapticFeedback.selectionClick();
-                                unawaited(
-                                  widget.feedService
-                                      .refreshFeed(scope: 'school'),
-                                );
-                              },
-                            ),
-                            _ScopeTabButton(
-                              label: 'Tamamı',
-                              selected: activeScope == 'all',
-                              onTap: () {
-                                if (activeScope == 'all') return;
-                                HapticFeedback.selectionClick();
-                                unawaited(
-                                  widget.feedService.refreshFeed(scope: 'all'),
-                                );
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+                  largeTitle: const Text('EkipChat'),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -1370,7 +1328,48 @@ class _FeedScreenState extends State<FeedScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: CupertinoColors.tertiarySystemFill
+                                .resolveFrom(context),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: _ScopeTabButton(
+                                  label: 'Okulum',
+                                  selected: activeScope == 'school',
+                                  onTap: () {
+                                    if (activeScope == 'school') return;
+                                    HapticFeedback.selectionClick();
+                                    unawaited(
+                                      widget.feedService
+                                          .refreshFeed(scope: 'school'),
+                                    );
+                                  },
+                                ),
+                              ),
+                              Expanded(
+                                child: _ScopeTabButton(
+                                  label: 'Tamamı',
+                                  selected: activeScope == 'all',
+                                  onTap: () {
+                                    if (activeScope == 'all') return;
+                                    HapticFeedback.selectionClick();
+                                    unawaited(
+                                      widget.feedService
+                                          .refreshFeed(scope: 'all'),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                         if (activeScope == 'school' && isMod) ...[
+                          const SizedBox(height: 8),
                           HigHoverSurface(
                             onTap: () async {
                               final picked = await showSchoolPickerSheet(
@@ -1424,8 +1423,8 @@ class _FeedScreenState extends State<FeedScreen> {
                               ],
                             ),
                           ),
-                          const SizedBox(height: 10),
                         ],
+                        const SizedBox(height: 8),
                         SizedBox(
                           width: double.infinity,
                           child: CupertinoSlidingSegmentedControl<String>(
@@ -3307,15 +3306,17 @@ class _ScopeTabButton extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
             color: selected ? activeBg : CupertinoColors.transparent,
-            borderRadius: BorderRadius.circular(7),
+            borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
             label,
+            textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 12.5,
+              fontSize: 13,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               color: selected
                   ? CupertinoColors.label.resolveFrom(context)
