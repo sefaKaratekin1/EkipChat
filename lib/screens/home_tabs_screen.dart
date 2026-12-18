@@ -13,6 +13,7 @@ import '../services/notification_service.dart';
 import '../services/push_service.dart';
 import '../services/support_service.dart';
 import '../widgets/hig_hover.dart';
+import '../widgets/school_selector.dart';
 import 'call_screen.dart';
 import 'calls_history_screen.dart';
 import 'chat_room_screen.dart';
@@ -271,8 +272,19 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   @override
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
+    final me = widget.authService.currentProfile;
+    if (me != null && me.schoolCode == null) {
+      return SchoolOnboardingScreen(
+        onSave: (code) async {
+          await widget.authService.setInitialSchool(code);
+          await _feedService.refreshFeed();
+          if (mounted) setState(() {});
+        },
+        onSignOut: () => unawaited(widget.authService.signOut()),
+      );
+    }
     final unread = _totalUnread;
-    final isMod = widget.authService.currentProfile?.isModerator == true;
+    final isMod = me?.isModerator == true;
     final hasSelectedConv = _selectedConversationId != null &&
         _chatService.conversations
             .any((c) => c.id == _selectedConversationId);

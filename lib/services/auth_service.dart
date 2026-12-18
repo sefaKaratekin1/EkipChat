@@ -41,7 +41,7 @@ class AuthService extends ChangeNotifier {
   static const int maxAvatarBytes = 5 * 1024 * 1024;
   static const String publicProfileColumns =
       'id, username, display_name, bio, avatar_color, avatar_url, '
-      'member_number, is_moderator, identity_dh_pub, identity_sign_pub, last_seen_at, created_at';
+      'member_number, is_moderator, school_code, identity_dh_pub, identity_sign_pub, last_seen_at, created_at';
 
   String _pickRandomAvatarColor() {
     const list = HigTheme.avatarPaletteHex;
@@ -81,15 +81,17 @@ class AuthService extends ChangeNotifier {
     }
   }
 
-  /// Registers a brand-new account using ONLY username + password.
+  /// Registers a brand-new account using username + password + school.
   Future<void> signUpWithUsername({
     required String username,
     required String password,
+    required String schoolCode,
     required String creatingKeysLabel,
   }) =>
       _createEncryptedAccount(
         username: username,
         password: password,
+        schoolCode: schoolCode,
         creatingKeysLabel: creatingKeysLabel,
       );
 
@@ -98,11 +100,13 @@ class AuthService extends ChangeNotifier {
     required String inviteCode,
     required String username,
     required String password,
+    required String schoolCode,
     required String creatingKeysLabel,
   }) =>
       _createEncryptedAccount(
         username: username,
         password: password,
+        schoolCode: schoolCode,
         creatingKeysLabel: creatingKeysLabel,
         inviteCode: inviteCode,
       );
@@ -110,6 +114,7 @@ class AuthService extends ChangeNotifier {
   Future<void> _createEncryptedAccount({
     required String username,
     required String password,
+    required String schoolCode,
     required String creatingKeysLabel,
     String? inviteCode,
   }) async {
@@ -123,6 +128,10 @@ class AuthService extends ChangeNotifier {
       throw const AuthExceptionFriendly(
         'Şifre en az 6 karakter olmalıdır.',
       );
+    }
+    final cleanSchool = schoolCode.trim().toLowerCase();
+    if (cleanSchool.isEmpty) {
+      throw const AuthExceptionFriendly('Lütfen okulunuzu seçin.');
     }
     final cleanInvite = inviteCode?.trim().toUpperCase();
     if (inviteCode != null && (cleanInvite == null || cleanInvite.isEmpty)) {
@@ -206,6 +215,7 @@ class AuthService extends ChangeNotifier {
         'display_name': normalized,
         'bio': '',
         'avatar_color': avatarColor,
+        'school_code': cleanSchool,
         'device_id': deviceId,
         'identity_dh_pub': bundle.dhPublicB64,
         'identity_sign_pub': bundle.signPublicB64,
@@ -253,6 +263,45 @@ class AuthService extends ChangeNotifier {
     } finally {
       _isBusy = false;
       _statusMessage = null;
+      notifyListeners();
+    }
+  }
+
+  /// One-time school assignment for existing users whose `school_code` is null.
+  Future<void> setInitialSchool(String schoolCode) async {
+    final profile = _currentProfile;
+    if (profile == null) {
+      throw const AuthExceptionFriendly('Oturum açık değil.');
+    }
+    final cleanSchool = schoolCode.trim().toLowerCase();
+    if (cleanSchool.isEmpty) {
+      throw const AuthExceptionFriendly('Lütfen bir okul seçin.');
+    }
+    final updated = await _client
+        .from('profiles')
+        .update({'school_code': cleanSchool})
+        .eq('id', profile.id)
+        .select(publicProfileColumns)
+        .single();
+    _currentProfile = UserProfile.fromMap(updated);
+    notifyListeners();
+  }
+
+  /// Moderator-only helper to fix any user's school selection.
+  Future<void> modSetUserSchool({
+    required String userId,
+    required String schoolCode,
+  }) async {
+    final cleanSchool = schoolCode.trim().toLowerCase();
+    final updatedCode = await _client.rpc<String>(
+      'mod_set_user_school',
+      params: {
+        'p_user_id': userId,
+        'p_school_code': cleanSchool,
+      },
+    );
+    if (_currentProfile?.id == userId) {
+      _currentProfile = _currentProfile!.copyWith(schoolCode: updatedCode);
       notifyListeners();
     }
   }

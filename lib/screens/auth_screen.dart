@@ -2,11 +2,13 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../data/schools_data.dart';
 import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/web_bridge.dart';
 import '../widgets/hig_hover.dart';
+import '../widgets/school_selector.dart';
 import 'setup_server_screen.dart';
 import 'support_tickets_screen.dart';
 
@@ -30,6 +32,7 @@ class _AuthScreenState extends State<AuthScreen> {
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
   bool _obscurePassword = true;
+  String _selectedSchoolCode = SchoolsData.dbflCode;
   String? _errorText;
 
   @override
@@ -65,6 +68,7 @@ class _AuthScreenState extends State<AuthScreen> {
         await widget.authService.signUpWithUsername(
           username: username,
           password: password,
+          schoolCode: _selectedSchoolCode,
           creatingKeysLabel: s.creatingKeys,
         );
       }
@@ -101,6 +105,7 @@ class _AuthScreenState extends State<AuthScreen> {
     final passCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
     String? modalError;
+    String inviteSchoolCode = SchoolsData.dbflCode;
     bool busy = false;
 
     showCupertinoModalPopup<void>(
@@ -168,6 +173,22 @@ class _AuthScreenState extends State<AuthScreen> {
                         ),
                       ),
                     ],
+                    const SizedBox(height: 16),
+                    Text(
+                      'OKUL SEÇİMİ',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: CupertinoColors.secondaryLabel.resolveFrom(ctx),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SchoolQuickSelector(
+                      selectedCode: inviteSchoolCode,
+                      enabled: !busy,
+                      onChanged: (code) =>
+                          setModalState(() => inviteSchoolCode = code),
+                    ),
                     const SizedBox(height: 18),
                     CupertinoButton.filled(
                       onPressed: busy
@@ -187,6 +208,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                   inviteCode: codeCtrl.text,
                                   username: userCtrl.text,
                                   password: passCtrl.text,
+                                  schoolCode: inviteSchoolCode,
                                   creatingKeysLabel: s.creatingKeys,
                                 );
                                 if (!ctx.mounted) return;
@@ -402,6 +424,24 @@ class _AuthScreenState extends State<AuthScreen> {
                   ),
               ],
             ),
+            if (showSignUpTab && _mode == 1) ...[
+              const SizedBox(height: 16),
+              Text(
+                'OKULUN',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SchoolQuickSelector(
+                selectedCode: _selectedSchoolCode,
+                enabled: !isBusy,
+                onChanged: (code) =>
+                    setState(() => _selectedSchoolCode = code),
+              ),
+            ],
             if (_errorText != null) ...[
               const SizedBox(height: 14),
               Container(

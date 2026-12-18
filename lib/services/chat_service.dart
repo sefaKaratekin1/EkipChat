@@ -440,85 +440,90 @@ class ChatService extends ChangeNotifier {
         membersByConv.putIfAbsent(member.conversationId, () => []).add(member);
       }
 
-      final built = <ConversationItem>[];
-      for (final c in convRows) {
-        final cid = c['id'] as String;
-        final members = membersByConv[cid] ?? const [];
-        final clearedBefore = _clearedBeforeByConv[cid];
-        final hiddenAt = hiddenAtMap[cid];
+      final builtOrNull = await Future.wait<ConversationItem?>(
+        convRows.map((c) async {
+          final cid = c['id'] as String;
+          final members = membersByConv[cid] ?? const [];
+          final clearedBefore = _clearedBeforeByConv[cid];
+          final hiddenAt = hiddenAtMap[cid];
+          final lastRead = lastReadMap[cid] ?? DateTime.now();
+          final unreadCutoff =
+              (clearedBefore != null && clearedBefore.isAfter(lastRead))
+                  ? clearedBefore
+                  : lastRead;
 
-        // Fetch latest visible message for preview
-        final latestRows = await _client
-            .from('messages')
-            .select()
-            .eq('conversation_id', cid)
-            .order('created_at', ascending: false)
-            .limit(10);
+          // Fetch latest visible messages and unread count in parallel
+          final results = await Future.wait<dynamic>([
+            _client
+                .from('messages')
+                .select()
+                .eq('conversation_id', cid)
+                .order('created_at', ascending: false)
+                .limit(10),
+            _client
+                .from('messages')
+                .select('id, mentioned_user_ids')
+                .eq('conversation_id', cid)
+                .neq('sender_id', myId)
+                .gt('created_at', unreadCutoff.toUtc().toIso8601String()),
+          ]);
 
-        ChatMessage? lastMsg;
-        for (final row in latestRows) {
-          final raw = ChatMessage.fromMap(row);
-          if (_hiddenMessageIds.contains(raw.id)) continue;
-          if (clearedBefore != null && !raw.createdAt.isAfter(clearedBefore)) {
-            continue;
+          final latestRows = results[0] as List;
+          final unreadRows = results[1] as List;
+
+          ChatMessage? lastMsg;
+          for (final row in latestRows) {
+            final raw = ChatMessage.fromMap(row as Map<String, dynamic>);
+            if (_hiddenMessageIds.contains(raw.id)) continue;
+            if (clearedBefore != null && !raw.createdAt.isAfter(clearedBefore)) {
+              continue;
+            }
+            lastMsg = await _decryptMessageRow(raw, members);
+            break;
           }
-          lastMsg = await _decryptMessageRow(raw, members);
-          break;
-        }
 
-        if (hiddenAt != null &&
-            (lastMsg == null || !lastMsg.createdAt.isAfter(hiddenAt))) {
-          continue;
-        }
-        _locallyHiddenAtByConv.remove(cid);
-
-        // Count unread messages after last_read_at and cleared_before_at from others
-        final lastRead = lastReadMap[cid] ?? DateTime.now();
-        final unreadCutoff =
-            (clearedBefore != null && clearedBefore.isAfter(lastRead))
-                ? clearedBefore
-                : lastRead;
-        final unreadRows = await _client
-            .from('messages')
-            .select('id, mentioned_user_ids')
-            .eq('conversation_id', cid)
-            .neq('sender_id', myId)
-            .gt('created_at', unreadCutoff.toUtc().toIso8601String());
-
-        var unreadMentions = 0;
-        for (final ur in unreadRows) {
-          final mList = ur['mentioned_user_ids'];
-          if (mList is List && mList.contains(myId)) {
-            unreadMentions++;
+          if (hiddenAt != null &&
+              (lastMsg == null || !lastMsg.createdAt.isAfter(hiddenAt))) {
+            return null;
           }
-        }
+          _locallyHiddenAtByConv.remove(cid);
 
-        built.add(ConversationItem(
-          id: cid,
-          isGroup: c['is_group'] as bool? ?? false,
-          title: c['title'] as String?,
-          description: c['description'] as String? ?? '',
-          avatarColor: c['avatar_color'] as String? ?? '#007AFF',
-          avatarUrl: c['avatar_url'] as String?,
-          profanityFilterEnabled:
-              c['profanity_filter_enabled'] as bool? ?? false,
-          allowMemberNameEdit: c['allow_member_name_edit'] as bool? ?? false,
-          allowMemberDescEdit: c['allow_member_desc_edit'] as bool? ?? false,
-          allowMemberAvatarEdit:
-              c['allow_member_avatar_edit'] as bool? ?? false,
-          allowMemberAddUsers: c['allow_member_add_users'] as bool? ?? false,
-          currentEpoch: (c['current_epoch'] as num?)?.toInt() ?? 1,
-          createdBy: c['created_by'] as String?,
-          createdAt: DateTime.tryParse(c['created_at'] as String? ?? '') ??
-              DateTime.now(),
-          updatedAt: DateTime.tryParse(c['updated_at'] as String? ?? '') ??
-              DateTime.now(),
-          members: members,
-          lastMessage: lastMsg,
-          unreadCount: (unreadRows as List).length,
-          unreadMentionCount: unreadMentions,
-        ));
-      }
+          var unreadMentions = 0;
+          for (final ur in unreadRows) {
+            final mList = (ur as Map)['mentioned_user_ids'];
+            if (mList is List && mList.contains(myId)) {
+              unreadMentions++;
+            }
+          }
+
+          return ConversationItem(
+            id: cid,
+            isGroup: c['is_group'] as bool? ?? false,
+            title: c['title'] as String?,
+            description: c['description'] as String? ?? '',
+            avatarColor: c['avatar_color'] as String? ?? '#007AFF',
+            avatarUrl: c['avatar_url'] as String?,
+            profanityFilterEnabled:
+                c['profanity_filter_enabled'] as bool? ?? false,
+            allowMemberNameEdit: c['allow_member_name_edit'] as bool? ?? false,
+            allowMemberDescEdit: c['allow_member_desc_edit'] as bool? ?? false,
+            allowMemberAvatarEdit:
+                c['allow_member_avatar_edit'] as bool? ?? false,
+            allowMemberAddUsers: c['allow_member_add_users'] as bool? ?? false,
+            currentEpoch: (c['current_epoch'] as num?)?.toInt() ?? 1,
+            createdBy: c['created_by'] as String?,
+            createdAt: DateTime.tryParse(c['created_at'] as String? ?? '') ??
+                DateTime.now(),
+            updatedAt: DateTime.tryParse(c['updated_at'] as String? ?? '') ??
+                DateTime.now(),
+            members: members,
+            lastMessage: lastMsg,
+            unreadCount: unreadRows.length,
+            unreadMentionCount: unreadMentions,
+          );
+        }),
+      );
+      final built = builtOrNull.whereType<ConversationItem>().toList();
 
       if (seq != _refreshConversationsSeq) return;
       built.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
@@ -575,6 +580,76 @@ class ChatService extends ChangeNotifier {
   }
 
   /// Finds or creates a 1-to-1 DM and initializes Epoch 1 E2EE envelopes if missing.
+  void _upsertLocalConversation(ConversationItem item) {
+    final idx = _conversations.indexWhere((c) => c.id == item.id);
+    if (idx != -1) {
+      final next = List<ConversationItem>.from(_conversations);
+      next[idx] = item;
+      next.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      _conversations = next;
+    } else {
+      _conversations = [item, ..._conversations]
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    }
+    _subscribeTypingChannel(item.id);
+    notifyListeners();
+  }
+
+  Future<ConversationItem> _fetchSingleConversation(
+    String convId, {
+    List<UserProfile> fallbackProfiles = const [],
+  }) async {
+    final c = await _client
+        .from('conversations')
+        .select()
+        .eq('id', convId)
+        .single();
+    final memberRows = await _client
+        .from('conversation_members')
+        .select('*, profiles(${AuthService.publicProfileColumns})')
+        .eq('conversation_id', convId);
+
+    final members = memberRows
+        .map((m) => ConversationMember.fromMap(Map<String, dynamic>.from(m as Map)))
+        .toList();
+
+    if (members.isEmpty && fallbackProfiles.isNotEmpty) {
+      final now = DateTime.now();
+      for (final p in fallbackProfiles) {
+        members.add(
+          ConversationMember(
+            conversationId: convId,
+            userId: p.id,
+            role: 'admin',
+            lastReadAt: now,
+            profile: p,
+          ),
+        );
+      }
+    }
+
+    return ConversationItem(
+      id: convId,
+      isGroup: c['is_group'] as bool? ?? false,
+      title: c['title'] as String?,
+      description: c['description'] as String? ?? '',
+      avatarColor: c['avatar_color'] as String? ?? '#007AFF',
+      avatarUrl: c['avatar_url'] as String?,
+      profanityFilterEnabled: c['profanity_filter_enabled'] as bool? ?? false,
+      allowMemberNameEdit: c['allow_member_name_edit'] as bool? ?? false,
+      allowMemberDescEdit: c['allow_member_desc_edit'] as bool? ?? false,
+      allowMemberAvatarEdit: c['allow_member_avatar_edit'] as bool? ?? false,
+      allowMemberAddUsers: c['allow_member_add_users'] as bool? ?? false,
+      currentEpoch: (c['current_epoch'] as num?)?.toInt() ?? 1,
+      createdBy: c['created_by'] as String?,
+      createdAt:
+          DateTime.tryParse(c['created_at'] as String? ?? '') ?? DateTime.now(),
+      updatedAt:
+          DateTime.tryParse(c['updated_at'] as String? ?? '') ?? DateTime.now(),
+      members: members,
+    );
+  }
+
   Future<ConversationItem> createOrOpenDm(UserProfile peer) async {
     final myProfile = authService.currentProfile;
     final myBundle = _myBundle;
@@ -586,6 +661,10 @@ class ChatService extends ChangeNotifier {
       'create_or_get_dm',
       params: {'p_peer_id': peer.id},
     );
+
+    // Server RPC clears hidden_at for us; clear local hidden tombstone too
+    // so the conversation is never filtered out by stale local memory.
+    _locallyHiddenAtByConv.remove(convId);
 
     // Ensure Epoch 1 envelope exists for both participants
     final existingEnv = await _client
@@ -604,8 +683,18 @@ class ChatService extends ChangeNotifier {
       );
     }
 
-    await refreshConversations();
-    return _conversations.firstWhere((c) => c.id == convId);
+    final existing = _conversations.cast<ConversationItem?>().firstWhere(
+          (c) => c?.id == convId,
+          orElse: () => null,
+        );
+    final item = existing ??
+        await _fetchSingleConversation(
+          convId,
+          fallbackProfiles: [myProfile, peer],
+        );
+    _upsertLocalConversation(item);
+    unawaited(refreshConversations());
+    return item;
   }
 
   /// Creates an E2EE group conversation and distributes Epoch 1 keys to all members.
@@ -647,8 +736,14 @@ class ChatService extends ChangeNotifier {
       text: '${myProfile.displayName} "$title" grubunu oluşturdu.',
     );
 
-    await refreshConversations();
-    return _conversations.firstWhere((c) => c.id == convId);
+    _locallyHiddenAtByConv.remove(convId);
+    final item = await _fetchSingleConversation(
+      convId,
+      fallbackProfiles: allRecipients,
+    );
+    _upsertLocalConversation(item);
+    unawaited(refreshConversations());
+    return item;
   }
 
   Future<void> _distributeNewEpochKey({

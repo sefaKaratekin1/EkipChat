@@ -1,3 +1,4 @@
+import 'package:ekip_chat/data/schools_data.dart';
 import 'package:ekip_chat/models/models.dart';
 import 'package:ekip_chat/services/feed_audio_controller.dart';
 import 'package:ekip_chat/services/feed_service.dart';
@@ -373,6 +374,51 @@ void main() {
         ),
         equals('bottom-music'),
       );
+    });
+  });
+
+  group('SchoolsData and video/school FeedPost metadata', () {
+    test('contains DBFL, TOBB and schools across Osmaniye, Adana, and Hatay', () {
+      expect(SchoolsData.isValidCode(SchoolsData.dbflCode), isTrue);
+      expect(SchoolsData.isValidCode(SchoolsData.tobbCode), isTrue);
+      expect(SchoolsData.shortLabel(SchoolsData.dbflCode), equals('DBFL'));
+      expect(SchoolsData.shortLabel(SchoolsData.tobbCode), equals('TOBB'));
+      expect(SchoolsData.filter(city: 'Osmaniye').length, greaterThan(15));
+      expect(SchoolsData.filter(city: 'Adana').length, greaterThan(20));
+      expect(SchoolsData.filter(city: 'Hatay').length, greaterThan(20));
+      expect(SchoolsData.isValidCode('nonexistent_school'), isFalse);
+    });
+
+    test('parses school-scoped encrypted video posts with thumbnail metadata', () {
+      final post = FeedPost.fromMap({
+        'id': 'vid-1',
+        'author_id': 'u-1',
+        'visibility': 'public',
+        'school_scope': 'school',
+        'school_code': SchoolsData.dbflCode,
+        'media_type': 'video',
+        'body': 'Okul bahçesinden kısa video',
+        'drive_file_id': 'gdrive:vid123',
+        'media_key': 'vk1',
+        'media_nonce': 'vn1',
+        'media_mime': 'video/mp4',
+        'thumb_drive_file_id': 'gdrive:thumb123',
+        'thumb_media_key': 'tk1',
+        'thumb_media_nonce': 'tn1',
+        'media_duration_ms': 18500,
+        'encryption_version': 1,
+        'created_at': '2026-12-18T18:00:00Z',
+        'updated_at': '2026-12-18T18:00:00Z',
+      });
+
+      expect(post.isSchoolOnly, isTrue);
+      expect(post.schoolCode, equals(SchoolsData.dbflCode));
+      expect(post.isVideo, isTrue);
+      expect(post.hasImage, isFalse);
+      expect(post.hasMedia, isTrue);
+      expect(post.hasThumbnail, isTrue);
+      expect(post.thumbnailItem?.driveFileId, equals('gdrive:thumb123'));
+      expect(post.mediaDurationMs, equals(18500));
     });
   });
 }

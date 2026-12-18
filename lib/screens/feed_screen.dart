@@ -6,17 +6,21 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
+import '../data/schools_data.dart';
 import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/feed_audio_controller.dart';
 import '../services/feed_service.dart';
 import '../services/image_metadata_stripper.dart';
+import '../services/video_helper.dart';
 import '../widgets/feed_music_picker.dart';
+import '../widgets/feed_video_player.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/hig_skeleton.dart';
 import '../widgets/member_tag_badge.dart';
+import '../widgets/school_selector.dart';
 
 String _formatFeedRelativeTime(DateTime dt) {
   final local = dt.toLocal();
@@ -243,10 +247,17 @@ class _FeedScreenState extends State<FeedScreen> {
   void _openCreatePostSheet() {
     final s = AppStrings.of(context);
     final bodyCtrl = TextEditingController();
+    final mySchoolCode = widget.authService.currentProfile?.schoolCode;
     var visibility = PostVisibility.public;
+    var schoolScope = widget.feedService.activeScope == 'school' &&
+            mySchoolCode != null
+        ? 'school'
+        : 'all';
     var posting = false;
     var pickingPhoto = false;
+    var processingVideo = false;
     final selectedPhotos = <Uint8List>[];
+    PreparedFeedVideo? selectedVideo;
     PostMusic? selectedMusic;
     String? errMsg;
 
@@ -259,10 +270,59 @@ class _FeedScreenState extends State<FeedScreen> {
               final count = bodyCtrl.text.trim().length;
               final canShare = !posting &&
                   !pickingPhoto &&
-                  (count > 0 || selectedPhotos.isNotEmpty);
+                  !processingVideo &&
+                  (count > 0 ||
+                      selectedPhotos.isNotEmpty ||
+                      selectedVideo != null);
+
+              Future<void> pickVideo() async {
+                if (posting || pickingPhoto || processingVideo) return;
+                setModalState(() {
+                  processingVideo = true;
+                  errMsg = null;
+                });
+                try {
+                  final picked = await _imagePicker.pickVideo(
+                    source: ImageSource.gallery,
+                    maxDuration: const Duration(seconds: 30),
+                  );
+                  if (picked == null) {
+                    if (ctx.mounted) {
+                      setModalState(() => processingVideo = false);
+                    }
+                    return;
+                  }
+                  final rawBytes = await picked.readAsBytes();
+                  final prepared = await prepareFeedVideo(
+                    rawBytes: rawBytes,
+                    filePath: kIsWeb ? null : picked.path,
+                    mimeType: 'video/mp4',
+                  );
+                  if (!ctx.mounted) return;
+                  setModalState(() {
+                    selectedPhotos.clear();
+                    selectedVideo = prepared;
+                    processingVideo = false;
+                  });
+                } catch (e) {
+                  if (ctx.mounted) {
+                    setModalState(() {
+                      processingVideo = false;
+                      errMsg = e.toString();
+                    });
+                  }
+                }
+              }
 
               Future<void> pickFromGallery() async {
-                if (posting || pickingPhoto) return;
+                if (posting || pickingPhoto || processingVideo) return;
+                if (selectedVideo != null) {
+                  setModalState(
+                    () => errMsg =
+                        'Fotoğraf eklemek için önce seçili videoyu kaldırın.',
+                  );
+                  return;
+                }
                 final remaining =
                     FeedService.maxFeedPhotosPerPost - selectedPhotos.length;
                 if (remaining <= 0) {
@@ -418,7 +478,9 @@ class _FeedScreenState extends State<FeedScreen> {
                                 await widget.feedService.createPost(
                                   body: bodyCtrl.text,
                                   visibility: visibility,
+                                  schoolScope: schoolScope,
                                   images: List<Uint8List>.from(selectedPhotos),
+                                  video: selectedVideo,
                                   music: selectedMusic,
                                 );
                                 if (!ctx.mounted) return;
@@ -448,6 +510,43 @@ class _FeedScreenState extends State<FeedScreen> {
                       child: ListView(
                         padding: const EdgeInsets.all(16),
                         children: [
+                          Text(
+                            'KAPSAM',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: CupertinoColors.secondaryLabel
+                                  .resolveFrom(ctx),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: CupertinoSlidingSegmentedControl<String>(
+                              groupValue: schoolScope,
+                              onValueChanged: (v) {
+                                if (v == null) return;
+                                if (v == 'school' && mySchoolCode == null) {
+                                  setModalState(
+                                    () => errMsg =
+                                        'Okulum kapsamında paylaşım için önce okul seçmelisiniz.',
+                                  );
+                                  return;
+                                }
+                                HapticFeedback.selectionClick();
+                                setModalState(() => schoolScope = v);
+                              },
+                              children: {
+                                'all': const HigSegmentLabel('Tamamı'),
+                                'school': HigSegmentLabel(
+                                  mySchoolCode != null
+                                      ? 'Okulum (${SchoolsData.shortLabel(mySchoolCode)})'
+                                      : 'Okulum',
+                                ),
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 14),
                           Text(
                             'KİM GÖREBİLİR?',
                             style: TextStyle(
@@ -661,6 +760,54 @@ class _FeedScreenState extends State<FeedScreen> {
                                   ),
                                 ),
                               HigHoverSurface(
+                                onTap: pickVideo,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 9,
+                                ),
+                                borderRadius: BorderRadius.circular(12),
+                                selected: selectedVideo != null,
+                                selectedColor: CupertinoColors.systemIndigo
+                                    .withValues(alpha: 0.14),
+                                baseColor: CupertinoColors
+                                    .secondarySystemGroupedBackground
+                                    .resolveFrom(ctx),
+                                border: Border.all(
+                                  color: selectedVideo != null
+                                      ? CupertinoColors.systemIndigo
+                                      : CupertinoColors.separator
+                                          .resolveFrom(ctx),
+                                  width: 0.6,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (processingVideo)
+                                      const CupertinoActivityIndicator(
+                                        radius: 8,
+                                      )
+                                    else
+                                      const Icon(
+                                        CupertinoIcons.videocam_fill,
+                                        size: 16,
+                                        color: CupertinoColors.systemIndigo,
+                                      ),
+                                    const SizedBox(width: 7),
+                                    Text(
+                                      processingVideo
+                                          ? 'Sıkıştırılıyor...'
+                                          : (selectedVideo == null
+                                              ? 'Video Seç (max 30 sn)'
+                                              : 'Videoyu Değiştir'),
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              HigHoverSurface(
                                 onTap: pickMusic,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 12,
@@ -703,6 +850,84 @@ class _FeedScreenState extends State<FeedScreen> {
                               ),
                             ],
                           ),
+                          if (selectedVideo != null) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: CupertinoColors
+                                    .secondarySystemGroupedBackground
+                                    .resolveFrom(ctx),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: CupertinoColors.systemIndigo
+                                      .withValues(alpha: 0.45),
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: selectedVideo!.thumbnailBytes != null
+                                        ? Image.memory(
+                                            selectedVideo!.thumbnailBytes!,
+                                            width: 64,
+                                            height: 64,
+                                            fit: BoxFit.cover,
+                                          )
+                                        : Container(
+                                            width: 64,
+                                            height: 64,
+                                            color: const Color(0xFF1C1C1E),
+                                            child: const Icon(
+                                              CupertinoIcons.videocam_fill,
+                                              color: CupertinoColors.white,
+                                            ),
+                                          ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Text(
+                                          'Şifreli Video (MP4 · .enc)',
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${(selectedVideo!.durationMs / 1000).round()} sn · ${(selectedVideo!.videoBytes.length / (1024 * 1024)).toStringAsFixed(1)} MB',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: CupertinoColors
+                                                .secondaryLabel
+                                                .resolveFrom(ctx),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  CupertinoButton(
+                                    padding: EdgeInsets.zero,
+                                    onPressed: posting
+                                        ? null
+                                        : () => setModalState(
+                                              () => selectedVideo = null,
+                                            ),
+                                    child: const Icon(
+                                      CupertinoIcons.xmark_circle_fill,
+                                      color: CupertinoColors.secondaryLabel,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                           if (selectedPhotos.isNotEmpty) ...[
                             const SizedBox(height: 12),
                             SizedBox(
@@ -1034,6 +1259,9 @@ class _FeedScreenState extends State<FeedScreen> {
     final me = widget.authService.currentProfile;
     final posts = widget.feedService.posts;
     final activeFilter = widget.feedService.activeFilter;
+    final activeScope = widget.feedService.activeScope;
+    final effectiveSchool = widget.feedService.effectiveSchoolCode;
+    final isMod = me?.isModerator == true;
     final bottomPad = MediaQuery.paddingOf(context).bottom;
 
     return CupertinoPageScaffold(
@@ -1058,7 +1286,52 @@ class _FeedScreenState extends State<FeedScreen> {
               controller: _scrollController,
               slivers: [
                 CupertinoSliverNavigationBar(
-                  largeTitle: const Text('EkipChat'),
+                  largeTitle: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('EkipChat'),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: CupertinoSlidingSegmentedControl<String>(
+                          groupValue: activeScope,
+                          padding: const EdgeInsets.all(2),
+                          onValueChanged: (v) {
+                            if (v == null || v == activeScope) return;
+                            HapticFeedback.selectionClick();
+                            unawaited(widget.feedService.refreshFeed(scope: v));
+                          },
+                          children: const {
+                            'school': Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              child: Text(
+                                'Okulum',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            'all': Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              child: Text(
+                                'Tamamı',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -1094,6 +1367,65 @@ class _FeedScreenState extends State<FeedScreen> {
                     await widget.feedService.refreshFeed();
                   },
                 ),
+                if (activeScope == 'school' && isMod)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                      child: HigHoverSurface(
+                        onTap: () async {
+                          final picked = await showSchoolPickerSheet(
+                            context,
+                            selectedCode: effectiveSchool,
+                            title: 'Okul Keşfeti (MOD)',
+                          );
+                          if (picked != null && mounted) {
+                            unawaited(
+                              widget.feedService.refreshFeed(
+                                scope: 'school',
+                                schoolCode: picked.code,
+                              ),
+                            );
+                          }
+                        },
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                        baseColor: CupertinoColors.systemIndigo
+                            .withValues(alpha: 0.12),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              CupertinoIcons.building_2_fill,
+                              size: 16,
+                              color: CupertinoColors.systemIndigo,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                effectiveSchool != null
+                                    ? '${SchoolsData.fullLabel(effectiveSchool)} (MOD görünümü)'
+                                    : 'İncelemek için okul seç',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: CupertinoColors.systemIndigo,
+                                ),
+                              ),
+                            ),
+                            const Icon(
+                              CupertinoIcons.chevron_down,
+                              size: 14,
+                              color: CupertinoColors.systemIndigo,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -1822,6 +2154,39 @@ class _FeedPostCard extends StatelessWidget {
                             ],
                           ),
                         ),
+                        if (post.isSchoolOnly) ...[
+                          const SizedBox(width: 5),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: CupertinoColors.systemOrange
+                                  .withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  CupertinoIcons.building_2_fill,
+                                  size: 10,
+                                  color: CupertinoColors.systemOrange,
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  SchoolsData.shortLabel(post.schoolCode),
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: CupertinoColors.systemOrange,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ],
@@ -1928,7 +2293,14 @@ class _FeedPostCard extends StatelessWidget {
               ),
             ),
           ],
-          if (post.hasImage) ...[
+          if (post.isVideo) ...[
+            const SizedBox(height: 10),
+            EncryptedFeedVideoCard(
+              post: post,
+              feedService: feedService,
+              audioController: audioController,
+            ),
+          ] else if (post.hasImage) ...[
             const SizedBox(height: 10),
             _FeedMediaCarousel(
               post: post,

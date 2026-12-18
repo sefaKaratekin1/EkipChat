@@ -1,12 +1,15 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../data/schools_data.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/support_service.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
+import '../widgets/school_selector.dart';
 
 class ModTicketsScreen extends StatefulWidget {
   final AuthService authService;
@@ -124,18 +127,38 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
             ModBadge(fontSize: 10),
           ],
         ),
-        trailing: HigPointer(
-          enabled: !_loading,
-          child: CupertinoButton(
-            padding: EdgeInsets.zero,
-            onPressed: _loading
-                ? null
-                : () {
-                    _loadTickets();
-                    widget.onTicketsChanged?.call();
-                  },
-            child: const Icon(CupertinoIcons.refresh),
-          ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            HigPointer(
+              child: CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                minimumSize: const Size(32, 32),
+                onPressed: () {
+                  showCupertinoModalPopup<void>(
+                    context: context,
+                    builder: (_) => _ModUserSchoolSheet(
+                      authService: widget.authService,
+                    ),
+                  );
+                },
+                child: const Icon(CupertinoIcons.building_2_fill, size: 20),
+              ),
+            ),
+            HigPointer(
+              enabled: !_loading,
+              child: CupertinoButton(
+                padding: EdgeInsets.zero,
+                onPressed: _loading
+                    ? null
+                    : () {
+                        _loadTickets();
+                        widget.onTicketsChanged?.call();
+                      },
+                child: const Icon(CupertinoIcons.refresh),
+              ),
+            ),
+          ],
         ),
       ),
       child: SafeArea(
@@ -957,6 +980,203 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                       ),
                     ],
                   ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ModUserSchoolSheet extends StatefulWidget {
+  final AuthService authService;
+
+  const _ModUserSchoolSheet({required this.authService});
+
+  @override
+  State<_ModUserSchoolSheet> createState() => _ModUserSchoolSheetState();
+}
+
+class _ModUserSchoolSheetState extends State<_ModUserSchoolSheet> {
+  final _searchCtrl = TextEditingController();
+  List<UserProfile> _users = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUsers();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadUsers() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final rows = await Supabase.instance.client
+          .from('profiles')
+          .select(AuthService.publicProfileColumns)
+          .order('member_number', ascending: true)
+          .limit(150);
+      if (mounted) {
+        setState(() {
+          _users = rows
+              .map((r) => UserProfile.fromMap(Map<String, dynamic>.from(r as Map)))
+              .toList();
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _editUserSchool(UserProfile user) async {
+    final picked = await showSchoolPickerSheet(
+      context,
+      selectedCode: user.schoolCode,
+      title: '@${user.username} Okulu',
+    );
+    if (picked == null || !mounted) return;
+    try {
+      await widget.authService.modSetUserSchool(
+        userId: user.id,
+        schoolCode: picked.code,
+      );
+      if (!mounted) return;
+      setState(() {
+        _users = _users
+            .map((u) => u.id == user.id ? u.copyWith(schoolCode: picked.code) : u)
+            .toList();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? _users
+        : _users
+            .where(
+              (u) =>
+                  u.username.toLowerCase().contains(q) ||
+                  u.displayName.toLowerCase().contains(q) ||
+                  SchoolsData.fullLabel(u.schoolCode).toLowerCase().contains(q),
+            )
+            .toList();
+
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: const Text('Kullanıcı Okulları'),
+        leading: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Kapat'),
+        ),
+        trailing: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: _loading ? null : _loadUsers,
+          child: const Icon(CupertinoIcons.refresh),
+        ),
+      ),
+      child: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: CupertinoSearchTextField(
+                    controller: _searchCtrl,
+                    placeholder: 'Kullanıcı veya okul ara...',
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(
+                        color: CupertinoColors.systemRed,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: _loading
+                      ? const Center(child: CupertinoActivityIndicator())
+                      : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, __) => Container(
+                            height: 0.5,
+                            color: CupertinoColors.separator.resolveFrom(context),
+                          ),
+                          itemBuilder: (ctx, i) {
+                            final u = filtered[i];
+                            final schoolName = u.schoolCode != null
+                                ? SchoolsData.fullLabel(u.schoolCode)
+                                : 'Seçilmedi';
+                            return HigHoverSurface(
+                              onTap: () => _editUserSchool(u),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${u.displayName} (@${u.username})',
+                                          style: const TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          schoolName,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: u.schoolCode != null
+                                                ? CupertinoColors.systemBlue
+                                                : CupertinoColors.systemOrange,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(
+                                    CupertinoIcons.pencil,
+                                    size: 16,
+                                    color: CupertinoColors.systemBlue,
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
                 ),
               ],
             ),

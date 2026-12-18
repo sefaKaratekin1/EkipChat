@@ -664,6 +664,108 @@
           return false;
         }
       };
+
+      window.ekipCreateBlobUrl = function (bytes, mimeType) {
+        try {
+          var arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+          var blob = new Blob([arr], { type: mimeType || 'video/mp4' });
+          return URL.createObjectURL(blob);
+        } catch (_) {
+          return null;
+        }
+      };
+
+      window.ekipRevokeBlobUrl = function (url) {
+        try {
+          if (url) URL.revokeObjectURL(url);
+        } catch (_) {}
+      };
+
+      window.ekipProbeVideoBytes = async function (bytes, mimeType) {
+        var objUrl = null;
+        var video = null;
+        try {
+          var arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+          var blob = new Blob([arr], { type: mimeType || 'video/mp4' });
+          objUrl = URL.createObjectURL(blob);
+          video = document.createElement('video');
+          video.muted = true;
+          video.playsInline = true;
+          video.setAttribute('playsinline', '');
+          video.preload = 'metadata';
+          video.src = objUrl;
+
+          await new Promise(function (resolve, reject) {
+            var timer = setTimeout(function () {
+              cleanup();
+              reject(new Error('video_probe_timeout'));
+            }, 10000);
+            function cleanup() {
+              clearTimeout(timer);
+              video.removeEventListener('loadedmetadata', onMeta);
+              video.removeEventListener('error', onErr);
+            }
+            function onMeta() {
+              cleanup();
+              resolve();
+            }
+            function onErr() {
+              cleanup();
+              reject(new Error('video_probe_error'));
+            }
+            video.addEventListener('loadedmetadata', onMeta);
+            video.addEventListener('error', onErr);
+          });
+
+          var durSec = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+          var durationMs = Math.round(durSec * 1000);
+          var thumbB64 = '';
+          try {
+            var targetTime = durSec > 0.6 ? 0.4 : 0;
+            video.currentTime = targetTime;
+            await new Promise(function (resolve) {
+              var t = setTimeout(resolve, 2000);
+              function onSeek() {
+                clearTimeout(t);
+                video.removeEventListener('seeked', onSeek);
+                resolve();
+              }
+              video.addEventListener('seeked', onSeek);
+            });
+            var vw = video.videoWidth || 640;
+            var vh = video.videoHeight || 360;
+            var maxSide = 640;
+            var scale = Math.min(1, maxSide / Math.max(vw, vh));
+            var cw = Math.max(1, Math.round(vw * scale));
+            var ch = Math.max(1, Math.round(vh * scale));
+            var canvas = document.createElement('canvas');
+            canvas.width = cw;
+            canvas.height = ch;
+            var cctx = canvas.getContext('2d');
+            if (cctx) {
+              cctx.drawImage(video, 0, 0, cw, ch);
+              var dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+              var commaIdx = dataUrl.indexOf(',');
+              if (commaIdx !== -1) thumbB64 = dataUrl.slice(commaIdx + 1);
+            }
+          } catch (_) {}
+
+          return JSON.stringify({ durationMs: durationMs, thumbnailB64: thumbB64 });
+        } catch (_) {
+          return JSON.stringify({ durationMs: 0, thumbnailB64: '' });
+        } finally {
+          if (video) {
+            try {
+              video.pause();
+              video.removeAttribute('src');
+              video.load();
+            } catch (_) {}
+          }
+          if (objUrl) {
+            try { URL.revokeObjectURL(objUrl); } catch (_) {}
+          }
+        }
+      };
     })();
   </script>
 </head>

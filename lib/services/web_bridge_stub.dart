@@ -57,3 +57,13 @@ void setWebAudioLoopRange(String slot, int startMs, int endMs) {}
 int getWebAudioPositionMs(String slot) => 0;
 
 bool isWebAudioPlaying(String slot) => false;
+
+String? createWebBlobUrl(Uint8List bytes, String mimeType) => null;
+
+void revokeWebBlobUrl(String url) {}
+
+Future<Map<String, dynamic>?> probeWebVideoBytes(
+  Uint8List bytes, {
+  String mimeType = 'video/mp4',
+}) async =>
+    null;

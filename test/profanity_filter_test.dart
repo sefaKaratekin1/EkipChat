@@ -30,5 +30,29 @@ void main() {
       expect(res.containsProfanity, isFalse);
       expect(res.cleanedText, clean);
     });
+
+    test('blocks self-harm, death wishes, and profanity for feed posts & comments', () {
+      for (final bad in [
+        'öldür kendini',
+        'kendini öldür artık',
+        'acından geber',
+        'intihar et',
+        'kill yourself',
+        'naber amk',
+        'o.ç',
+      ]) {
+        final r = ProfanityFilterService.checkBlockedContent(bad);
+        expect(r.isBlocked, isTrue, reason: 'Expected blocked: $bad');
+      }
+
+      for (final good in [
+        'Bugün okulda fizik sınavı çok iyi geçti!',
+        'Olabilir kanka, akşam konuşuruz.',
+        'DBFL ve TOBB selamlar',
+      ]) {
+        final r = ProfanityFilterService.checkBlockedContent(good);
+        expect(r.isBlocked, isFalse, reason: 'Expected allowed: $good');
+      }
+    });
   });
 }

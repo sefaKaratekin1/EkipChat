@@ -2,17 +2,21 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../config/app_config.dart';
 import '../models/models.dart';
 import 'auth_service.dart';
 import 'chat_service.dart';
 import 'crypto_service.dart';
 import 'image_metadata_stripper.dart';
 import 'notification_service.dart';
+import 'profanity_filter_service.dart';
+import 'video_helper.dart';
 
-/// Manages social feed text/photo posts, visibility filters, likes, comments,
-/// user follows, private close-friends lists, and encrypted Google Drive / fallback media.
+/// Manages social feed text/photo/video posts, school & visibility filters, likes, comments,
+/// user follows, private close-friends lists, and encrypted Google Drive media.
 class FeedService extends ChangeNotifier {
   final AuthService authService;
 
@@ -20,7 +24,10 @@ class FeedService extends ChangeNotifier {
 
   static const int maxFeedPhotoBytes = 8 * 1024 * 1024;
   static const int maxFeedPhotosPerPost = 5;
+  static const int maxFeedVideoBytes = 25 * 1024 * 1024;
+  static const int maxFeedVideoDurationMs = 30000;
   static const int _maxCachedPhotos = 80;
+  static const int _maxCachedVideos = 4;
 
   static const String _postSelect =
       '*, profiles!feed_posts_author_id_fkey(${AuthService.publicProfileColumns}), feed_likes(user_id), feed_comments(id)';
@@ -36,6 +43,7 @@ class FeedService extends ChangeNotifier {
   final Set<String> _followerIds = {};
   final Set<String> _closeFriendIds = {};
   final Map<String, Uint8List> _mediaCache = {};
+  final Map<String, Uint8List> _videoCache = {};
   final Map<String, Future<Uint8List>> _inFlightMedia = {};
   final Map<String, String> _actorNameCache = {};
   final Set<String> _notifiedSocialKeys = {};
@@ -44,6 +52,8 @@ class FeedService extends ChangeNotifier {
   bool _isLoading = false;
   String? _error;
   String _activeFilter = 'all'; // 'all' | 'following' | 'close_friends'
+  String _activeScope = 'all'; // 'all' | 'school'
+  String? _modSelectedSchoolCode;
 
   static String formatSocialNotificationSnippet(
     String rawBody, {
@@ -79,6 +89,17 @@ class FeedService extends ChangeNotifier {
   bool get isLoading => _isLoading;
   String? get error => _error;
   String get activeFilter => _activeFilter;
+  String get activeScope => _activeScope;
+  String? get effectiveSchoolCode {
+    final me = authService.currentProfile;
+    if (me == null) return null;
+    if (me.isModerator &&
+        _modSelectedSchoolCode != null &&
+        _modSelectedSchoolCode!.isNotEmpty) {
+      return _modSelectedSchoolCode;
+    }
+    return me.schoolCode;
+  }
 
   bool isFollowing(String userId) => _followingIds.contains(userId);
   bool isFollower(String userId) => _followerIds.contains(userId);
@@ -89,12 +110,91 @@ class FeedService extends ChangeNotifier {
   Uint8List? getCachedPostMedia(String postId, String fileRef) =>
       _mediaCache[_mediaCacheKey(postId, fileRef)];
 
+  Uint8List? getCachedPostVideo(String postId, String fileRef) =>
+      _videoCache[_mediaCacheKey(postId, fileRef)];
+
   void _putMediaCache(String key, Uint8List bytes) {
     _mediaCache.remove(key);
     _mediaCache[key] = bytes;
     while (_mediaCache.length > _maxCachedPhotos) {
       _mediaCache.remove(_mediaCache.keys.first);
     }
+  }
+
+  void _putVideoCache(String key, Uint8List bytes) {
+    _videoCache.remove(key);
+    _videoCache[key] = bytes;
+    while (_videoCache.length > _maxCachedVideos) {
+      _videoCache.remove(_videoCache.keys.first);
+    }
+  }
+
+  Future<String> _uploadEncryptedBinary(Uint8List encryptedBytes) async {
+    final token = _client.auth.currentSession?.accessToken ?? '';
+    final baseUrl = AppConfig.supabaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (baseUrl.isEmpty || token.isEmpty) {
+      throw StateError('Oturum veya sunucu yapılandırması eksik.');
+    }
+    final res = await http.post(
+      Uri.parse('$baseUrl/functions/v1/feed-media'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'apikey': AppConfig.supabaseAnonKey.trim(),
+        'Content-Type': 'application/octet-stream',
+        'X-Feed-Action': 'upload',
+      },
+      body: encryptedBytes,
+    );
+    if (res.statusCode >= 400) {
+      dynamic decoded;
+      try {
+        decoded = jsonDecode(res.body);
+      } catch (_) {}
+      throw StateError(_extractFunctionError(decoded, 'Medya yüklenemedi.'));
+    }
+    final decoded = jsonDecode(res.body);
+    final fileRef = decoded is Map
+        ? (decoded['fileRef'] as String? ?? '').trim()
+        : '';
+    if (fileRef.isEmpty) {
+      throw StateError('Sunucudan dosya referansı dönmedi.');
+    }
+    return fileRef;
+  }
+
+  Future<Uint8List> _downloadEncryptedBinary({
+    required String postId,
+    required String fileRef,
+  }) async {
+    final token = _client.auth.currentSession?.accessToken ?? '';
+    final baseUrl = AppConfig.supabaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (baseUrl.isEmpty || token.isEmpty) {
+      throw StateError('Oturum veya sunucu yapılandırması eksik.');
+    }
+    final res = await http.post(
+      Uri.parse('$baseUrl/functions/v1/feed-media'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'apikey': AppConfig.supabaseAnonKey.trim(),
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'action': 'download_raw',
+        'postId': postId,
+        'fileRef': fileRef,
+      }),
+    );
+    if (res.statusCode >= 400) {
+      dynamic decoded;
+      try {
+        decoded = jsonDecode(res.body);
+      } catch (_) {}
+      throw StateError(_extractFunctionError(decoded, 'Medya indirilemedi.'));
+    }
+    if (res.bodyBytes.isEmpty) {
+      throw StateError('Şifreli medya verisi boş.');
+    }
+    return res.bodyBytes;
   }
 
   String _extractFunctionError(dynamic data, String fallback) {
@@ -382,11 +482,21 @@ class FeedService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> refreshFeed({String? filter}) async {
+  Future<void> refreshFeed({
+    String? filter,
+    String? scope,
+    String? schoolCode,
+  }) async {
     final myId = _myId;
     if (myId == null) return;
     if (filter != null) {
       _activeFilter = filter;
+    }
+    if (scope != null) {
+      _activeScope = scope == 'school' ? 'school' : 'all';
+    }
+    if (schoolCode != null && authService.currentProfile?.isModerator == true) {
+      _modSelectedSchoolCode = schoolCode.trim().toLowerCase();
     }
 
     _isLoading = true;
@@ -395,6 +505,19 @@ class FeedService extends ChangeNotifier {
 
     try {
       var query = _client.from('feed_posts').select(_postSelect);
+
+      if (_activeScope == 'school') {
+        final targetSchool = effectiveSchoolCode;
+        if (targetSchool == null || targetSchool.isEmpty) {
+          _posts = [];
+          return;
+        }
+        query = query
+            .eq('school_scope', 'school')
+            .eq('school_code', targetSchool);
+      } else {
+        query = query.eq('school_scope', 'all');
+      }
 
       if (_activeFilter == 'following') {
         final authorPool = <String>{myId, ..._followingIds};
@@ -426,15 +549,22 @@ class FeedService extends ChangeNotifier {
   Future<void> createTextPost({
     required String body,
     required PostVisibility visibility,
+    String schoolScope = 'all',
   }) =>
-      createPost(body: body, visibility: visibility);
+      createPost(
+        body: body,
+        visibility: visibility,
+        schoolScope: schoolScope,
+      );
 
   Future<void> createPost({
     required String body,
     required PostVisibility visibility,
+    String schoolScope = 'all',
     List<Uint8List> images = const [],
     Uint8List? imageBytes,
     String imageMime = 'image/jpeg',
+    PreparedFeedVideo? video,
     PostMusic? music,
   }) async {
     final myProfile = authService.currentProfile;
@@ -442,19 +572,42 @@ class FeedService extends ChangeNotifier {
       throw StateError('Oturum açık değil.');
     }
 
+    final cleanScope = schoolScope == 'school' ? 'school' : 'all';
+    if (cleanScope == 'school' &&
+        (myProfile.schoolCode == null || myProfile.schoolCode!.isEmpty)) {
+      throw ArgumentError(
+        'Okulum kapsamında paylaşım yapmak için önce okulunuzu seçmelisiniz.',
+      );
+    }
+
     final clean = body.trim();
+    if (clean.isNotEmpty) {
+      final check = ProfanityFilterService.checkBlockedContent(clean);
+      if (check.isBlocked) {
+        throw ArgumentError(
+          check.reason ?? 'Uygunsuz ifadeler içeren gönderi paylaşılamaz.',
+        );
+      }
+    }
+
     final rawPhotos = <Uint8List>[
       for (final img in images)
         if (img.isNotEmpty) img,
-      if (images.isEmpty && imageBytes != null && imageBytes.isNotEmpty) imageBytes,
+      if (images.isEmpty && imageBytes != null && imageBytes.isNotEmpty)
+        imageBytes,
     ];
+    if (video != null && rawPhotos.isNotEmpty) {
+      throw ArgumentError('Aynı gönderiye hem fotoğraf hem video eklenemez.');
+    }
     if (rawPhotos.length > maxFeedPhotosPerPost) {
       throw ArgumentError(
         'Bir gönderiye en fazla $maxFeedPhotosPerPost fotoğraf ekleyebilirsiniz.',
       );
     }
-    if (rawPhotos.isEmpty && clean.isEmpty) {
-      throw ArgumentError('Gönderi metni veya fotoğraf eklemelisiniz.');
+    if (video == null && rawPhotos.isEmpty && clean.isEmpty) {
+      throw ArgumentError(
+        'Gönderi metni, fotoğraf veya video eklemelisiniz.',
+      );
     }
     if (clean.length > 2000) {
       throw ArgumentError('Gönderi metni en fazla 2000 karakter olabilir.');
@@ -462,64 +615,104 @@ class FeedService extends ChangeNotifier {
 
     final uploadedItems = <FeedMediaItem>[];
     final cleanPhotos = <Uint8List>[];
+    String? thumbRef;
+    String? thumbKey;
+    String? thumbNonce;
+    Uint8List? clearThumbBytes;
+    Uint8List? clearVideoBytes;
 
     Future<void> cleanupUploaded() async {
-      for (final item in uploadedItems) {
+      final refs = <String>[
+        ...uploadedItems.map((e) => e.driveFileId),
+        if (thumbRef != null) thumbRef,
+      ];
+      for (final ref in refs) {
         try {
           await _client.functions.invoke(
             'feed-media',
-            body: {'action': 'delete_ref', 'fileRef': item.driveFileId},
+            body: {'action': 'delete_ref', 'fileRef': ref},
           );
         } catch (_) {}
       }
     }
 
     try {
-      for (final rawBytes in rawPhotos) {
-        final cleanPhoto = ImageMetadataStripper.strip(rawBytes);
-        if (cleanPhoto.isEmpty || cleanPhoto.length > maxFeedPhotoBytes) {
-          throw ArgumentError('Fotoğraf boş olamaz ve 8 MB sınırını aşamaz.');
+      if (video != null) {
+        if (video.videoBytes.isEmpty ||
+            video.videoBytes.length > maxFeedVideoBytes) {
+          throw ArgumentError('Video boş olamaz ve 25 MB sınırını aşamaz.');
+        }
+        if (video.durationMs > maxFeedVideoDurationMs + 500) {
+          throw ArgumentError('Video süresi en fazla 30 saniye olabilir.');
         }
 
-        final enc = await CryptoService.encryptMediaBytes(cleanPhoto);
-        final res = await _client.functions.invoke(
-          'feed-media',
-          body: {
-            'action': 'upload',
-            'encryptedB64': base64Encode(enc.encryptedBytes),
-          },
-        );
-        if (res.status >= 400 || res.data is! Map) {
-          throw StateError(
-            _extractFunctionError(res.data, 'Fotoğraf yüklenemedi.'),
-          );
-        }
-        final fileRef = (res.data['fileRef'] as String? ?? '').trim();
-        if (fileRef.isEmpty) {
-          throw StateError('Sunucudan dosya referansı dönmedi.');
-        }
+        final encVideo = await CryptoService.encryptMediaBytes(video.videoBytes);
+        final videoRef = await _uploadEncryptedBinary(encVideo.encryptedBytes);
         uploadedItems.add(
           FeedMediaItem(
-            driveFileId: fileRef,
-            mediaKey: enc.fileKeyB64,
-            mediaNonce: enc.fileNonceB64,
-            mediaMime: imageMime,
+            driveFileId: videoRef,
+            mediaKey: encVideo.fileKeyB64,
+            mediaNonce: encVideo.fileNonceB64,
+            mediaMime: video.mimeType,
           ),
         );
-        cleanPhotos.add(cleanPhoto);
+        clearVideoBytes = video.videoBytes;
+
+        final rawThumb = video.thumbnailBytes;
+        if (rawThumb != null && rawThumb.isNotEmpty) {
+          final strippedThumb = ImageMetadataStripper.strip(rawThumb);
+          if (strippedThumb.isNotEmpty && strippedThumb.length <= 1024 * 1024) {
+            final encThumb =
+                await CryptoService.encryptMediaBytes(strippedThumb);
+            thumbRef = await _uploadEncryptedBinary(encThumb.encryptedBytes);
+            thumbKey = encThumb.fileKeyB64;
+            thumbNonce = encThumb.fileNonceB64;
+            clearThumbBytes = strippedThumb;
+          }
+        }
+      } else {
+        for (final rawBytes in rawPhotos) {
+          final cleanPhoto = ImageMetadataStripper.strip(rawBytes);
+          if (cleanPhoto.isEmpty || cleanPhoto.length > maxFeedPhotoBytes) {
+            throw ArgumentError(
+              'Fotoğraf boş olamaz ve 8 MB sınırını aşamaz.',
+            );
+          }
+
+          final enc = await CryptoService.encryptMediaBytes(cleanPhoto);
+          final fileRef = await _uploadEncryptedBinary(enc.encryptedBytes);
+          uploadedItems.add(
+            FeedMediaItem(
+              driveFileId: fileRef,
+              mediaKey: enc.fileKeyB64,
+              mediaNonce: enc.fileNonceB64,
+              mediaMime: imageMime,
+            ),
+          );
+          cleanPhotos.add(cleanPhoto);
+        }
       }
 
       final firstItem = uploadedItems.isNotEmpty ? uploadedItems.first : null;
+      final mediaType = video != null
+          ? 'video'
+          : (uploadedItems.isNotEmpty ? 'image' : 'text');
       final insertMap = <String, dynamic>{
         'author_id': myProfile.id,
         'visibility': visibility.dbValue,
-        'media_type': uploadedItems.isNotEmpty ? 'image' : 'text',
+        'school_scope': cleanScope,
+        if (cleanScope == 'school') 'school_code': myProfile.schoolCode,
+        'media_type': mediaType,
         'body': clean,
         'media_items': uploadedItems.map((e) => e.toJson()).toList(),
         if (firstItem != null) 'drive_file_id': firstItem.driveFileId,
         if (firstItem != null) 'media_key': firstItem.mediaKey,
         if (firstItem != null) 'media_nonce': firstItem.mediaNonce,
         if (firstItem != null) 'media_mime': firstItem.mediaMime,
+        if (thumbRef != null) 'thumb_drive_file_id': thumbRef,
+        if (thumbKey != null) 'thumb_media_key': thumbKey,
+        if (thumbNonce != null) 'thumb_media_nonce': thumbNonce,
+        if (video != null) 'media_duration_ms': video.durationMs,
         'encryption_version': uploadedItems.isNotEmpty ? 1 : 0,
         if (music != null) 'music_track_id': music.trackId,
         if (music != null) 'music_title': music.title,
@@ -542,22 +735,61 @@ class FeedService extends ChangeNotifier {
         Map<String, dynamic>.from(inserted as Map),
         myUserId: myProfile.id,
       );
+      if (clearVideoBytes != null && firstItem != null) {
+        _putVideoCache(
+          _mediaCacheKey(created.id, firstItem.driveFileId),
+          clearVideoBytes,
+        );
+      }
+      if (clearThumbBytes != null && thumbRef != null) {
+        _putMediaCache(
+          _mediaCacheKey(created.id, thumbRef),
+          clearThumbBytes,
+        );
+      }
       for (var i = 0; i < uploadedItems.length && i < cleanPhotos.length; i++) {
         _putMediaCache(
           _mediaCacheKey(created.id, uploadedItems[i].driveFileId),
           cleanPhotos[i],
         );
       }
-      _posts = [created, ..._posts];
+      if (cleanScope == _activeScope) {
+        _posts = [created, ..._posts];
+      }
       notifyListeners();
     } on FunctionException catch (e) {
       await cleanupUploaded();
       throw StateError(
-        _extractFunctionError(e.details, 'Fotoğraf yüklenemedi.'),
+        _extractFunctionError(e.details, 'Medya yüklenemedi.'),
       );
     } catch (_) {
       await cleanupUploaded();
       rethrow;
+    }
+  }
+
+  Future<Uint8List> loadPostVideoItem(
+    FeedPost post,
+    FeedMediaItem item,
+  ) async {
+    final cacheKey = _mediaCacheKey(post.id, item.driveFileId);
+    final cached = _videoCache[cacheKey];
+    if (cached != null) return cached;
+
+    final existing = _inFlightMedia[cacheKey];
+    if (existing != null) return existing;
+
+    final future = _fetchAndDecryptPostBinaryItem(
+      post,
+      item,
+      cacheKey,
+      isVideo: true,
+    );
+    _inFlightMedia[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      _inFlightMedia.remove(cacheKey);
     }
   }
 
@@ -572,7 +804,12 @@ class FeedService extends ChangeNotifier {
     final existing = _inFlightMedia[cacheKey];
     if (existing != null) return existing;
 
-    final future = _fetchAndDecryptPostMediaItem(post, item, cacheKey);
+    final future = _fetchAndDecryptPostBinaryItem(
+      post,
+      item,
+      cacheKey,
+      isVideo: false,
+    );
     _inFlightMedia[cacheKey] = future;
     try {
       return await future;
@@ -581,46 +818,31 @@ class FeedService extends ChangeNotifier {
     }
   }
 
-  Future<Uint8List> _fetchAndDecryptPostMediaItem(
+  Future<Uint8List> _fetchAndDecryptPostBinaryItem(
     FeedPost post,
     FeedMediaItem item,
-    String cacheKey,
-  ) async {
+    String cacheKey, {
+    required bool isVideo,
+  }) async {
     if (!item.isValid) {
       throw StateError('Gönderi medya anahtarı eksik.');
     }
 
-    try {
-      final res = await _client.functions.invoke(
-        'feed-media',
-        body: {
-          'action': 'download',
-          'postId': post.id,
-          'fileRef': item.driveFileId,
-        },
-      );
-      if (res.status >= 400 || res.data is! Map) {
-        throw StateError(
-          _extractFunctionError(res.data, 'Fotoğraf indirilemedi.'),
-        );
-      }
-      final encryptedB64 = (res.data['encryptedB64'] as String? ?? '').trim();
-      if (encryptedB64.isEmpty) {
-        throw StateError('Şifreli fotoğraf verisi boş.');
-      }
-
-      final clearBytes = await CryptoService.decryptMediaBytes(
-        encryptedBytes: base64Decode(encryptedB64),
-        fileKeyB64: item.mediaKey,
-        fileNonceB64: item.mediaNonce,
-      );
+    final encBytes = await _downloadEncryptedBinary(
+      postId: post.id,
+      fileRef: item.driveFileId,
+    );
+    final clearBytes = await CryptoService.decryptMediaBytes(
+      encryptedBytes: encBytes,
+      fileKeyB64: item.mediaKey,
+      fileNonceB64: item.mediaNonce,
+    );
+    if (isVideo) {
+      _putVideoCache(cacheKey, clearBytes);
+    } else {
       _putMediaCache(cacheKey, clearBytes);
-      return clearBytes;
-    } on FunctionException catch (e) {
-      throw StateError(
-        _extractFunctionError(e.details, 'Fotoğraf indirilemedi.'),
-      );
     }
+    return clearBytes;
   }
 
   Future<void> deletePost(String postId) async {
@@ -637,7 +859,9 @@ class FeedService extends ChangeNotifier {
     notifyListeners();
 
     try {
-      if (target?.hasImage == true || target?.driveFileId != null) {
+      if (target?.hasMedia == true ||
+          target?.driveFileId != null ||
+          target?.thumbDriveFileId != null) {
         try {
           await _client.functions.invoke(
             'feed-media',
@@ -647,7 +871,10 @@ class FeedService extends ChangeNotifier {
       }
       await _client.from('feed_posts').delete().eq('id', postId);
       final prefix = '$postId::';
-      _mediaCache.removeWhere((key, _) => key == postId || key.startsWith(prefix));
+      _mediaCache
+          .removeWhere((key, _) => key == postId || key.startsWith(prefix));
+      _videoCache
+          .removeWhere((key, _) => key == postId || key.startsWith(prefix));
     } catch (_) {
       _posts = prev;
       notifyListeners();
@@ -716,6 +943,12 @@ class FeedService extends ChangeNotifier {
     }
     if (clean.length > 600) {
       throw ArgumentError('Yorum en fazla 600 karakter olabilir.');
+    }
+    final check = ProfanityFilterService.checkBlockedContent(clean);
+    if (check.isBlocked) {
+      throw ArgumentError(
+        check.reason ?? 'Uygunsuz ifadeler içeren yorum paylaşılamaz.',
+      );
     }
 
     final cleanParent = parentCommentId?.trim();

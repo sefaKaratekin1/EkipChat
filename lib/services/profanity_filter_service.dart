@@ -10,6 +10,20 @@ class ProfanityFilterResult {
   });
 }
 
+class BlockedContentCheckResult {
+  final bool isBlocked;
+  final bool hasSelfHarm;
+  final bool hasProfanity;
+  final String? reason;
+
+  const BlockedContentCheckResult({
+    required this.isBlocked,
+    required this.hasSelfHarm,
+    required this.hasProfanity,
+    this.reason,
+  });
+}
+
 /// Client-side Turkish + English profanity detector and `#` masker.
 /// Runs before E2EE encryption on send/edit and defensively on render
 /// when the group admin has enabled the profanity filter.
@@ -137,10 +151,90 @@ class ProfanityFilterService {
     r'|bastard[a-z]*'
     r'|whore[a-z]*'
     r'|slut[a-z]*'
+    r'|kys'
     r')'
     r'(?![a-z0-9])',
     caseSensitive: false,
   );
+
+  // Turkish + English self-harm encouragement, death-wish, and severe bullying phrases
+  // matched against folded ASCII lowercase text.
+  static final RegExp _selfHarmOrHarassmentPattern = RegExp(
+    r'(?<![a-z0-9])'
+    r'(?:'
+    r'oldur[\s._*\-]+kendin[a-z]*'
+    r'|kendin[a-z]*[\s._*\-]+oldur[a-z]*'
+    r'|kendin[a-z]*[\s._*\-]+(?:as|kes|yak|vur|bog)[a-z]*'
+    r'|kendin[a-z]*[\s._*\-]+(?:balkondan|camdan|catidan|kopruden)[\s._*\-]+at[a-z]*'
+    r'|(?:balkondan|camdan|catidan|kopruden)[\s._*\-]+atla[a-z]*'
+    r'|canin[a-z]*[\s._*\-]+kiy[a-z]*'
+    r'|intihar[\s._*\-]+(?:et|etsene|edsen|edin|edeyim|yap)[a-z]*'
+    r'|acindan[\s._*\-]+geber[a-z]*'
+    r'|geber(?:sen|sin|ip|e|in|irsin|ir|se|s[ei]n|mek|mekten|git|[\s._*\-]+artik)?'
+    r'|ol[\s._*\-]+(?:de|ve)[\s._*\-]+kurtul[a-z]*'
+    r'|olsen[\s._*\-]+keske'
+    r'|keske[\s._*\-]+olsen'
+    r'|keske[\s._*\-]+gebersen'
+    r'|olmen[\s._*\-]+(?:lazim|gerek|sart)[a-z]*'
+    r'|yasamay[a-z]*[\s._*\-]+hak[\s._*\-]+etmi[a-z]*'
+    r'|yasama[\s._*\-]+artik'
+    r'|dunyadan[\s._*\-]+(?:silin|defol|yok[\s._*\-]+ol)[a-z]*'
+    r'|allah[\s._*\-]+belan[a-z]*[\s._*\-]+versin'
+    r'|kan[\s._*\-]+kus[a-z]*'
+    r'|kanser[\s._*\-]+ol[a-z]*'
+    r'|soyunu[\s._*\-]+sopunu'
+    r'|baban[a-z]*[\s._*\-]+olsun'
+    r'|anan[a-z]*[\s._*\-]+olsun'
+    r'|kill[\s._*\-]+yourself'
+    r'|go[\s._*\-]+die'
+    r'|hope[\s._*\-]+you[\s._*\-]+die'
+    r'|commit[\s._*\-]+suicide'
+    r')'
+    r'(?![a-z0-9])',
+    caseSensitive: false,
+  );
+
+  /// Strictly checks text for Feed posts and comments (blocks profanity and
+  /// self-harm / death-wish / severe bullying phrases).
+  static BlockedContentCheckResult checkBlockedContent(String input) {
+    if (input.trim().isEmpty) {
+      return const BlockedContentCheckResult(
+        isBlocked: false,
+        hasSelfHarm: false,
+        hasProfanity: false,
+      );
+    }
+
+    final lower = _normalizeTurkishLower(input);
+    final folded = _foldForDetection(lower);
+
+    final hasSelfHarm = _selfHarmOrHarassmentPattern.hasMatch(folded);
+    final hasProfanity =
+        _spacedPattern.hasMatch(folded) || _wordPattern.hasMatch(folded);
+
+    if (hasSelfHarm) {
+      return const BlockedContentCheckResult(
+        isBlocked: true,
+        hasSelfHarm: true,
+        hasProfanity: true,
+        reason:
+            'Kendine zarar verme, ölüm dileği veya ağır zorbalık içeren ifadeler paylaşılamaz.',
+      );
+    }
+    if (hasProfanity) {
+      return const BlockedContentCheckResult(
+        isBlocked: true,
+        hasSelfHarm: false,
+        hasProfanity: true,
+        reason: 'Küfür veya uygunsuz ifadeler içeren metin paylaşılamaz.',
+      );
+    }
+    return const BlockedContentCheckResult(
+      isBlocked: false,
+      hasSelfHarm: false,
+      hasProfanity: false,
+    );
+  }
 
   static ProfanityFilterResult filterText(String input) {
     if (input.trim().isEmpty) {
@@ -159,6 +253,9 @@ class ProfanityFilterService {
       spans.add((start: m.start, end: m.end));
     }
     for (final m in _wordPattern.allMatches(folded)) {
+      spans.add((start: m.start, end: m.end));
+    }
+    for (final m in _selfHarmOrHarassmentPattern.allMatches(folded)) {
       spans.add((start: m.start, end: m.end));
     }
 

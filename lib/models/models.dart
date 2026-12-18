@@ -10,6 +10,7 @@ class UserProfile {
   final String? avatarUrl;
   final int? memberNumber;
   final bool isModerator;
+  final String? schoolCode;
   final String identityDhPub;
   final String identitySignPub;
   final DateTime lastSeenAt;
@@ -23,12 +24,14 @@ class UserProfile {
     this.avatarUrl,
     this.memberNumber,
     this.isModerator = false,
+    this.schoolCode,
     required this.identityDhPub,
     required this.identitySignPub,
     required this.lastSeenAt,
   });
 
   factory UserProfile.fromMap(Map<String, dynamic> map) {
+    final rawSchool = (map['school_code'] as String?)?.trim().toLowerCase();
     return UserProfile(
       id: map['id'] as String,
       username: (map['username'] as String? ?? '').toLowerCase(),
@@ -39,6 +42,7 @@ class UserProfile {
       avatarUrl: map['avatar_url'] as String?,
       memberNumber: (map['member_number'] as num?)?.toInt(),
       isModerator: map['is_moderator'] as bool? ?? false,
+      schoolCode: (rawSchool != null && rawSchool.isNotEmpty) ? rawSchool : null,
       identityDhPub: map['identity_dh_pub'] as String? ?? '',
       identitySignPub: map['identity_sign_pub'] as String? ?? '',
       lastSeenAt: DateTime.tryParse(map['last_seen_at'] as String? ?? '') ??
@@ -54,6 +58,7 @@ class UserProfile {
     bool clearAvatar = false,
     int? memberNumber,
     bool? isModerator,
+    String? schoolCode,
     DateTime? lastSeenAt,
   }) {
     return UserProfile(
@@ -65,6 +70,7 @@ class UserProfile {
       avatarUrl: clearAvatar ? null : (avatarUrl ?? this.avatarUrl),
       memberNumber: memberNumber ?? this.memberNumber,
       isModerator: isModerator ?? this.isModerator,
+      schoolCode: schoolCode ?? this.schoolCode,
       identityDhPub: identityDhPub,
       identitySignPub: identitySignPub,
       lastSeenAt: lastSeenAt ?? this.lastSeenAt,
@@ -1012,12 +1018,18 @@ class FeedPost {
   final String id;
   final String authorId;
   final PostVisibility visibility;
+  final String schoolScope; // 'all' | 'school'
+  final String? schoolCode;
   final String mediaType;
   final String body;
   final String? driveFileId;
   final String? mediaKey;
   final String? mediaNonce;
   final String? mediaMime;
+  final String? thumbDriveFileId;
+  final String? thumbMediaKey;
+  final String? thumbMediaNonce;
+  final int? mediaDurationMs;
   final List<FeedMediaItem> mediaItems;
   final PostMusic? music;
   final int encryptionVersion;
@@ -1032,12 +1044,18 @@ class FeedPost {
     required this.id,
     required this.authorId,
     required this.visibility,
+    this.schoolScope = 'all',
+    this.schoolCode,
     this.mediaType = 'text',
     required this.body,
     this.driveFileId,
     this.mediaKey,
     this.mediaNonce,
     this.mediaMime,
+    this.thumbDriveFileId,
+    this.thumbMediaKey,
+    this.thumbMediaNonce,
+    this.mediaDurationMs,
     this.mediaItems = const [],
     this.music,
     this.encryptionVersion = 0,
@@ -1107,16 +1125,26 @@ class FeedPost {
       );
     }
 
+    final rawSchoolScope = (map['school_scope'] as String? ?? 'all').trim();
+    final rawSchoolCode = (map['school_code'] as String?)?.trim().toLowerCase();
     return FeedPost(
       id: map['id'] as String? ?? '',
       authorId: map['author_id'] as String? ?? '',
       visibility: PostVisibility.fromDb(map['visibility'] as String?),
+      schoolScope: rawSchoolScope == 'school' ? 'school' : 'all',
+      schoolCode: (rawSchoolCode != null && rawSchoolCode.isNotEmpty)
+          ? rawSchoolCode
+          : null,
       mediaType: map['media_type'] as String? ?? 'text',
       body: map['body'] as String? ?? '',
       driveFileId: driveFileId,
       mediaKey: mediaKey,
       mediaNonce: mediaNonce,
       mediaMime: mediaMime,
+      thumbDriveFileId: map['thumb_drive_file_id'] as String?,
+      thumbMediaKey: map['thumb_media_key'] as String?,
+      thumbMediaNonce: map['thumb_media_nonce'] as String?,
+      mediaDurationMs: (map['media_duration_ms'] as num?)?.toInt(),
       mediaItems: parsedItems,
       music: PostMusic.fromPostMap(map),
       encryptionVersion: (map['encryption_version'] as num?)?.toInt() ?? 0,
@@ -1145,12 +1173,18 @@ class FeedPost {
       id: id,
       authorId: authorId,
       visibility: visibility ?? this.visibility,
+      schoolScope: schoolScope,
+      schoolCode: schoolCode,
       mediaType: mediaType,
       body: body ?? this.body,
       driveFileId: driveFileId,
       mediaKey: mediaKey,
       mediaNonce: mediaNonce,
       mediaMime: mediaMime,
+      thumbDriveFileId: thumbDriveFileId,
+      thumbMediaKey: thumbMediaKey,
+      thumbMediaNonce: thumbMediaNonce,
+      mediaDurationMs: mediaDurationMs,
       mediaItems: mediaItems,
       music: music,
       encryptionVersion: encryptionVersion,
@@ -1163,7 +1197,30 @@ class FeedPost {
     );
   }
 
-  bool get hasImage => mediaItems.isNotEmpty;
+  bool get isVideo => mediaType == 'video';
+
+  bool get isSchoolOnly => schoolScope == 'school';
+
+  bool get hasImage => !isVideo && mediaItems.isNotEmpty;
+
+  bool get hasMedia => mediaItems.isNotEmpty;
+
+  bool get hasThumbnail =>
+      thumbDriveFileId != null &&
+      thumbDriveFileId!.trim().isNotEmpty &&
+      thumbMediaKey != null &&
+      thumbMediaKey!.trim().isNotEmpty &&
+      thumbMediaNonce != null &&
+      thumbMediaNonce!.trim().isNotEmpty;
+
+  FeedMediaItem? get thumbnailItem => hasThumbnail
+      ? FeedMediaItem(
+          driveFileId: thumbDriveFileId!.trim(),
+          mediaKey: thumbMediaKey!.trim(),
+          mediaNonce: thumbMediaNonce!.trim(),
+          mediaMime: 'image/jpeg',
+        )
+      : null;
 
   bool get hasMusic => music != null && music!.trackId.isNotEmpty;
 }

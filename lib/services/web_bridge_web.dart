@@ -65,6 +65,18 @@ external int _jsWebAudioPositionMs(String slot);
 @JS('ekipWebAudioIsPlaying')
 external bool _jsWebAudioIsPlaying(String slot);
 
+@JS('ekipCreateBlobUrl')
+external String? _jsCreateBlobUrl(JSUint8Array bytes, String mimeType);
+
+@JS('ekipRevokeBlobUrl')
+external void _jsRevokeBlobUrl(String url);
+
+@JS('ekipProbeVideoBytes')
+external JSPromise<JSString> _jsProbeVideoBytes(
+  JSUint8Array bytes,
+  String mimeType,
+);
+
 String getWebNotificationPermission() {
   try {
     return _jsGetNotifPerm();
@@ -231,5 +243,35 @@ bool isWebAudioPlaying(String slot) {
     return _jsWebAudioIsPlaying(slot);
   } catch (_) {
     return false;
+  }
+}
+
+String? createWebBlobUrl(Uint8List bytes, String mimeType) {
+  try {
+    return _jsCreateBlobUrl(bytes.toJS, mimeType);
+  } catch (_) {
+    return null;
+  }
+}
+
+void revokeWebBlobUrl(String url) {
+  try {
+    _jsRevokeBlobUrl(url);
+  } catch (_) {}
+}
+
+Future<Map<String, dynamic>?> probeWebVideoBytes(
+  Uint8List bytes, {
+  String mimeType = 'video/mp4',
+}) async {
+  try {
+    final jsRes = await _jsProbeVideoBytes(bytes.toJS, mimeType).toDart;
+    final decoded = jsonDecode(jsRes.toDart);
+    if (decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    return null;
+  } catch (_) {
+    return null;
   }
 }

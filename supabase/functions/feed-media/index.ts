@@ -11,14 +11,16 @@ const GOOGLE_DRIVE_CLIENT_SECRET = (Deno.env.get("GOOGLE_DRIVE_CLIENT_SECRET") ?
 const GOOGLE_DRIVE_REFRESH_TOKEN = (Deno.env.get("GOOGLE_DRIVE_REFRESH_TOKEN") ?? "").trim();
 const GOOGLE_DRIVE_FOLDER_ID = (Deno.env.get("GOOGLE_DRIVE_FOLDER_ID") ?? "").trim();
 
-const MAX_ENCRYPTED_BYTES = 12 * 1024 * 1024;
+const MAX_ENCRYPTED_BYTES = 26 * 1024 * 1024;
 const MIN_ENCRYPTED_BYTES = 28;
 const DEFAULT_FOLDER_NAME = "EkipChat_Feed_Media";
 
 const corsHeaders: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type, x-feed-action, x-post-id, x-file-ref",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Expose-Headers": "X-File-Ref, Content-Length",
 };
 
 let cachedDriveToken: { token: string; expiresAtMs: number } | null = null;
@@ -212,6 +214,7 @@ async function deleteFromGoogleDrive(driveFileId: string): Promise<void> {
 
 function collectPostFileRefs(post: {
   drive_file_id?: string | null;
+  thumb_drive_file_id?: string | null;
   media_items?: unknown;
 }): string[] {
   const refs: string[] = [];
@@ -232,6 +235,7 @@ function collectPostFileRefs(post: {
     }
   }
   addRef(post.drive_file_id);
+  addRef(post.thumb_drive_file_id);
   return refs;
 }
 
@@ -284,6 +288,36 @@ Deno.serve(async (req: Request) => {
   }
   const viewerId = authUser.id;
 
+  const contentType = (req.headers.get("Content-Type") ?? "").toLowerCase();
+  const headerAction = (req.headers.get("X-Feed-Action") ?? "").trim();
+
+  // Raw binary upload path avoids base64 JSON memory spikes on videos up to 25 MB.
+  if (headerAction === "upload" || contentType.startsWith("application/octet-stream")) {
+    try {
+      if (!hasGoogleDriveConfig()) {
+        return jsonResponse(
+          { error: "1 TB Google Drive depolama bağlantısı henüz yapılandırılmadı." },
+          503,
+        );
+      }
+      const bytes = new Uint8Array(await req.arrayBuffer());
+      if (bytes.byteLength < MIN_ENCRYPTED_BYTES || bytes.byteLength > MAX_ENCRYPTED_BYTES) {
+        return jsonResponse(
+          { error: "Medya boyutu izin verilen aralığın dışında (en fazla 25 MB)." },
+          400,
+        );
+      }
+      const fileRef = await uploadToGoogleDrive(viewerId, bytes);
+      return jsonResponse({
+        fileRef,
+        storage: "google_drive",
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return jsonResponse({ error: msg }, 500);
+    }
+  }
+
   let body: Record<string, unknown>;
   try {
     body = await req.json();
@@ -291,7 +325,7 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: "Geçersiz istek gövdesi." }, 400);
   }
 
-  const action = String(body.action ?? "").trim();
+  const action = String(body.action ?? headerAction ?? "").trim();
 
   try {
     if (action === "status") {
@@ -319,7 +353,7 @@ Deno.serve(async (req: Request) => {
       const bytes = base64ToBytes(encryptedB64);
       if (bytes.byteLength < MIN_ENCRYPTED_BYTES || bytes.byteLength > MAX_ENCRYPTED_BYTES) {
         return jsonResponse(
-          { error: "Medya boyutu izin verilen aralığın dışında (en fazla 12 MB)." },
+          { error: "Medya boyutu izin verilen aralığın dışında (en fazla 25 MB)." },
           400,
         );
       }
@@ -331,14 +365,14 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    if (action === "download") {
-      const postId = String(body.postId ?? "").trim();
+    if (action === "download" || action === "download_raw") {
+      const postId = String(body.postId ?? req.headers.get("X-Post-Id") ?? "").trim();
       if (!postId) {
         return jsonResponse({ error: "postId eksik." }, 400);
       }
 
       const postRes = await fetch(
-        `${SUPABASE_URL}/rest/v1/feed_posts?select=id,author_id,visibility,drive_file_id,media_items&id=eq.${encodeURIComponent(postId)}&limit=1`,
+        `${SUPABASE_URL}/rest/v1/feed_posts?select=id,author_id,visibility,school_scope,school_code,drive_file_id,thumb_drive_file_id,media_items&id=eq.${encodeURIComponent(postId)}&limit=1`,
         {
           headers: {
             apikey: SUPABASE_SERVICE_ROLE_KEY,
@@ -353,7 +387,10 @@ Deno.serve(async (req: Request) => {
         id: string;
         author_id: string;
         visibility: string;
+        school_scope?: string | null;
+        school_code?: string | null;
         drive_file_id?: string | null;
+        thumb_drive_file_id?: string | null;
         media_items?: unknown;
       }>;
       const post = posts[0];
@@ -362,7 +399,9 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: "Gönderi medyası bulunamadı." }, 404);
       }
 
-      const requestedFileRef = String(body.fileRef ?? "").trim();
+      const requestedFileRef = String(
+        body.fileRef ?? req.headers.get("X-File-Ref") ?? "",
+      ).trim();
       const rawIdx = typeof body.mediaIndex === "number" ? body.mediaIndex : 0;
       const mediaIndex = Number.isInteger(rawIdx) && rawIdx >= 0 ? rawIdx : 0;
 
@@ -391,6 +430,8 @@ Deno.serve(async (req: Request) => {
           p_author_id: post.author_id,
           p_visibility: post.visibility,
           p_viewer_id: viewerId,
+          p_school_scope: post.school_scope ?? "all",
+          p_school_code: post.school_code ?? null,
         }),
       });
       if (!visRes.ok) {
@@ -404,6 +445,18 @@ Deno.serve(async (req: Request) => {
       const driveId = targetRef.startsWith("gdrive:") ? targetRef.slice(7) : targetRef;
       const bytes = await downloadFromGoogleDrive(driveId);
 
+      if (action === "download_raw") {
+        return new Response(bytes, {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/octet-stream",
+            "Content-Length": String(bytes.byteLength),
+            "X-File-Ref": targetRef,
+          },
+        });
+      }
+
       return jsonResponse({ encryptedB64: bytesToBase64(bytes) });
     }
 
@@ -413,7 +466,7 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: "postId eksik." }, 400);
       }
       const postRes = await fetch(
-        `${SUPABASE_URL}/rest/v1/feed_posts?select=id,author_id,drive_file_id,media_items&id=eq.${encodeURIComponent(postId)}&limit=1`,
+        `${SUPABASE_URL}/rest/v1/feed_posts?select=id,author_id,drive_file_id,thumb_drive_file_id,media_items&id=eq.${encodeURIComponent(postId)}&limit=1`,
         {
           headers: {
             apikey: SUPABASE_SERVICE_ROLE_KEY,
@@ -428,6 +481,7 @@ Deno.serve(async (req: Request) => {
         id: string;
         author_id: string;
         drive_file_id?: string | null;
+        thumb_drive_file_id?: string | null;
         media_items?: unknown;
       }>;
       const post = posts[0];
