@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/models.dart';
@@ -11,12 +12,54 @@ import 'web_bridge.dart';
 /// Ensures at most one feed post music clip plays at a time, starts muted on app entry,
 /// persists global unmuted preference across visible music posts, and loops the chosen clip segment.
 class FeedAudioController extends ChangeNotifier {
-  final AudioPlayer? _player = kIsWeb ? null : AudioPlayer();
+  static const MethodChannel _iosAudioChannel =
+      MethodChannel('com.ekipchat/audio_session');
+
+  static bool get _isIosNative =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+  /// Configures iOS AVAudioSession with mixWithOthers and suppresses Dynamic Island/Now Playing controls.
+  static Future<void> configureIosFeedAudio() async {
+    if (!_isIosNative) return;
+    try {
+      await _iosAudioChannel.invokeMethod<bool>('configureFeedAudio');
+    } catch (_) {}
+  }
+
+  /// Clears system Now Playing/Remote Commands and optionally deactivates iOS AVAudioSession.
+  static Future<void> releaseIosFeedAudio({bool deactivate = true}) async {
+    if (!_isIosNative) return;
+    try {
+      await _iosAudioChannel.invokeMethod<bool>(
+        'releaseFeedAudio',
+        {'deactivate': deactivate},
+      );
+    } catch (_) {}
+  }
+
+  /// Notifies iOS native layer whether an active WebRTC call owns AVAudioSession.
+  static Future<void> setIosCallActive(bool active) async {
+    if (!_isIosNative) return;
+    try {
+      await _iosAudioChannel.invokeMethod<bool>(
+        'setCallActive',
+        {'active': active},
+      );
+    } catch (_) {}
+  }
+
+  final AudioPlayer? _player = kIsWeb
+      ? null
+      : AudioPlayer(
+          handleAudioSessionActivation: !_isIosNative,
+          handleInterruptions: !_isIosNative,
+        );
 
   bool _isMuted = true;
   bool _isFeedActive = true;
   bool _suspended = false;
   String? _activePostId;
+  String? _pinnedPostId;
   PostMusic? _activeMusic;
   bool _isPlaying = false;
   bool _isBuffering = false;
@@ -38,7 +81,7 @@ class FeedAudioController extends ChangeNotifier {
           _isMuted || !_isFeedActive || _suspended || _activePostId == null;
       if (shouldBeStopped) {
         if (state.playing) {
-          unawaited(player.pause());
+          unawaited(player.stop());
         }
         if (_isPlaying || _isBuffering) {
           _isPlaying = false;
@@ -110,13 +153,86 @@ class FeedAudioController extends ChangeNotifier {
     return overlap >= minRequired;
   }
 
+  /// Picks the music post to play for the current viewport and scroll position.
+  /// Respects a visible user-pinned post first, prefers the topmost visible post at
+  /// top-of-feed and the bottommost visible post at bottom-of-feed, and otherwise
+  /// selects the card closest to upper-middle viewport.
+  static String? pickBestVisiblePostId({
+    required List<({String id, double top, double height})> candidates,
+    required double viewportTop,
+    required double viewportBottom,
+    required double scrollPixels,
+    required double maxScrollExtent,
+    String? pinnedPostId,
+  }) {
+    if (candidates.isEmpty || viewportBottom <= viewportTop) return null;
+    final visible = candidates
+        .where(
+          (c) => isCardSufficientlyVisible(
+            cardTop: c.top,
+            cardHeight: c.height,
+            viewportTop: viewportTop,
+            viewportBottom: viewportBottom,
+          ),
+        )
+        .toList();
+    if (visible.isEmpty) return null;
+
+    if (pinnedPostId != null) {
+      for (final c in visible) {
+        if (c.id == pinnedPostId) {
+          return pinnedPostId;
+        }
+      }
+    }
+
+    if (scrollPixels <= 36.0) {
+      var topMost = visible.first;
+      for (final c in visible.skip(1)) {
+        if (c.top < topMost.top) {
+          topMost = c;
+        }
+      }
+      return topMost.id;
+    }
+
+    if (maxScrollExtent > 0 && (maxScrollExtent - scrollPixels) <= 36.0) {
+      var bottomMost = visible.first;
+      for (final c in visible.skip(1)) {
+        if (c.top + c.height > bottomMost.top + bottomMost.height) {
+          bottomMost = c;
+        }
+      }
+      return bottomMost.id;
+    }
+
+    final targetCenter = viewportTop + (viewportBottom - viewportTop) * 0.42;
+    var best = visible.first;
+    var bestDist = (best.top + best.height * 0.5 - targetCenter).abs();
+    for (final c in visible.skip(1)) {
+      final dist = (c.top + c.height * 0.5 - targetCenter).abs();
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = c;
+      }
+    }
+    return best.id;
+  }
+
   bool get isMuted => _isMuted;
   bool get isFeedActive => _isFeedActive;
   bool get suspended => _suspended;
   String? get activePostId => _activePostId;
+  String? get pinnedPostId => _pinnedPostId;
   PostMusic? get activeMusic => _activeMusic;
   bool get isPlaying => _isPlaying;
   bool get isBuffering => _isBuffering;
+
+  void clearPin() {
+    _pinnedPostId = null;
+  }
+
+  Future<void> setCallActive(bool active) => setIosCallActive(active);
 
   bool isPostPlaying(String postId) =>
       !_isMuted && !_suspended && _isFeedActive && _activePostId == postId && (_isPlaying || _isBuffering);
@@ -157,17 +273,19 @@ class FeedAudioController extends ChangeNotifier {
     if (!post.hasMusic) return;
     if (_isMuted) {
       _isMuted = false;
-      notifyListeners();
+      _pinnedPostId = post.id;
       await playPost(post);
       return;
     }
 
     if (_activePostId == post.id) {
       _isMuted = true;
+      _pinnedPostId = null;
       await pauseCurrent(clearPost: true);
       return;
     }
 
+    _pinnedPostId = post.id;
     await playPost(post);
   }
 
@@ -238,7 +356,7 @@ class FeedAudioController extends ChangeNotifier {
 
       final player = _player;
       if (player == null) return;
-      await player.pause();
+      await player.stop();
       if (_disposed || seq != _playSeq) return;
 
       var url = MusicService.resolvePlaybackUrl(
@@ -264,16 +382,17 @@ class FeedAudioController extends ChangeNotifier {
 
       if (_disposed || seq != _playSeq || _isMuted || !_isFeedActive || _suspended) {
         if (player.playing) {
-          unawaited(player.pause());
+          unawaited(player.stop());
         }
         return;
       }
 
       await player.setVolume(1.0);
       await player.seek(Duration(milliseconds: _startMs));
+      await configureIosFeedAudio();
       if (_disposed || seq != _playSeq || _isMuted || !_isFeedActive || _suspended) {
         if (player.playing) {
-          unawaited(player.pause());
+          unawaited(player.stop());
         }
         return;
       }
@@ -289,7 +408,10 @@ class FeedAudioController extends ChangeNotifier {
     }
   }
 
-  Future<void> pauseCurrent({bool clearPost = false}) async {
+  Future<void> pauseCurrent({
+    bool clearPost = false,
+    bool releaseAudioSession = true,
+  }) async {
     final hadState = _isPlaying ||
         _isBuffering ||
         (clearPost && (_activePostId != null || _activeMusic != null));
@@ -297,6 +419,7 @@ class FeedAudioController extends ChangeNotifier {
     if (clearPost) {
       _activePostId = null;
       _activeMusic = null;
+      _pinnedPostId = null;
     }
     _isPlaying = false;
     _isBuffering = false;
@@ -304,18 +427,17 @@ class FeedAudioController extends ChangeNotifier {
       notifyListeners();
     }
     if (kIsWeb) {
-      if (clearPost) {
-        stopWebAudio('feed');
-      } else {
-        pauseWebAudio('feed');
-      }
+      stopWebAudio('feed');
       return;
     }
     final player = _player;
-    if (player != null && (player.playing || hadState)) {
+    if (player != null) {
       try {
-        await player.pause();
+        await player.stop();
       } catch (_) {}
+    }
+    if (releaseAudioSession) {
+      unawaited(releaseIosFeedAudio(deactivate: true));
     }
   }
 
@@ -329,11 +451,17 @@ class FeedAudioController extends ChangeNotifier {
     }
   }
 
-  Future<void> setSuspended(bool value) async {
+  Future<void> setSuspended(
+    bool value, {
+    bool releaseAudioSession = true,
+  }) async {
     if (_suspended == value) return;
     _suspended = value;
     if (value) {
-      await pauseCurrent(clearPost: false);
+      await pauseCurrent(
+        clearPost: true,
+        releaseAudioSession: releaseAudioSession,
+      );
     } else {
       notifyListeners();
     }
@@ -352,6 +480,7 @@ class FeedAudioController extends ChangeNotifier {
       if (player != null) {
         unawaited(player.dispose());
       }
+      unawaited(releaseIosFeedAudio(deactivate: true));
     }
     super.dispose();
   }

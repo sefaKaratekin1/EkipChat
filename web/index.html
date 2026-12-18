@@ -314,128 +314,245 @@
       };
 
       var audioSlots = {};
+      var audioBufferCache = new Map();
+      var audioCtx = null;
+      var MAX_BUFFER_CACHE = 16;
+
+      function clearOsMediaSession() {
+        try {
+          if (!('mediaSession' in navigator)) return;
+          navigator.mediaSession.metadata = null;
+          navigator.mediaSession.playbackState = 'none';
+          var actions = [
+            'play',
+            'pause',
+            'stop',
+            'seekbackward',
+            'seekforward',
+            'previoustrack',
+            'nexttrack'
+          ];
+          for (var i = 0; i < actions.length; i++) {
+            try {
+              navigator.mediaSession.setActionHandler(actions[i], null);
+            } catch (_) {}
+          }
+        } catch (_) {}
+      }
+
+      clearOsMediaSession();
+
+      function ensureAudioContext() {
+        var Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return null;
+        if (!audioCtx || audioCtx.state === 'closed') {
+          audioCtx = new Ctx();
+        }
+        return audioCtx;
+      }
 
       function getAudioSlot(slotName) {
         if (audioSlots[slotName]) return audioSlots[slotName];
-        var el = document.createElement('audio');
-        el.preload = 'auto';
-        el.playsInline = true;
-        el.setAttribute('playsinline', '');
         var state = {
-          el: el,
+          src: null,
+          buffer: null,
           url: '',
           startMs: 0,
           endMs: 30000,
           loop: false,
           playSeq: 0,
-          seekingLoop: false
+          playing: false,
+          startedAtCtxTime: 0,
+          offsetSec: 0,
+          pausedOffsetSec: 0,
+          abortCtrl: null
         };
-        el.addEventListener('timeupdate', function () {
-          if (state.seekingLoop || el.paused) return;
-          if (state.loop && state.endMs > state.startMs) {
-            var posMs = Math.floor((el.currentTime || 0) * 1000);
-            if (posMs >= state.endMs) {
-              state.seekingLoop = true;
-              try {
-                el.currentTime = Math.max(0, state.startMs / 1000);
-                if (el.paused) {
-                  var p = el.play();
-                  if (p && p.catch) p.catch(function () {});
-                }
-              } catch (_) {} finally {
-                state.seekingLoop = false;
-              }
-            }
-          }
-        });
-        el.addEventListener('ended', function () {
-          if (state.loop) {
-            try {
-              el.currentTime = Math.max(0, state.startMs / 1000);
-              var p = el.play();
-              if (p && p.catch) p.catch(function () {});
-            } catch (_) {}
-          }
-        });
         audioSlots[slotName] = state;
         return state;
       }
 
-      function pauseOtherAudioSlots(activeSlotName) {
+      function cacheAudioBuffer(url, buf) {
+        if (!buf) return;
+        if (audioBufferCache.has(url)) {
+          audioBufferCache.delete(url);
+        } else if (audioBufferCache.size >= MAX_BUFFER_CACHE) {
+          var oldestKey = audioBufferCache.keys().next().value;
+          if (oldestKey) audioBufferCache.delete(oldestKey);
+        }
+        audioBufferCache.set(url, buf);
+      }
+
+      function getSlotPosSec(s) {
+        if (!s) return 0;
+        var startSec = Math.max(0, s.startMs / 1000);
+        if (!s.playing || !audioCtx) {
+          return Math.max(0, s.pausedOffsetSec || startSec);
+        }
+        var elapsed = Math.max(0, audioCtx.currentTime - s.startedAtCtxTime);
+        var posInClip = s.offsetSec + elapsed;
+        var dur = s.buffer && isFinite(s.buffer.duration) ? s.buffer.duration : 30;
+        var endSec = Math.min(dur, Math.max(startSec + 0.25, s.endMs / 1000));
+        if (s.loop && endSec > startSec) {
+          var loopDur = endSec - startSec;
+          if (posInClip >= startSec) {
+            return startSec + ((posInClip - startSec) % loopDur);
+          }
+          return posInClip;
+        }
+        return Math.min(dur, posInClip);
+      }
+
+      function stopAudioSlotNode(s, preservePos) {
+        if (!s) return;
+        if (preservePos) {
+          s.pausedOffsetSec = getSlotPosSec(s);
+        }
+        if (s.abortCtrl) {
+          try { s.abortCtrl.abort(); } catch (_) {}
+          s.abortCtrl = null;
+        }
+        var src = s.src;
+        s.src = null;
+        s.playing = false;
+        if (src) {
+          try { src.onended = null; } catch (_) {}
+          try { src.stop(0); } catch (_) {}
+          try { src.disconnect(); } catch (_) {}
+        }
+      }
+
+      function stopAllOtherSlots(activeSlotName) {
         Object.keys(audioSlots).forEach(function (key) {
           if (key === activeSlotName) return;
           var other = audioSlots[key];
           if (!other) return;
           other.playSeq++;
-          try {
-            other.el.pause();
-          } catch (_) {}
+          stopAudioSlotNode(other, true);
         });
       }
+
+      function startSlotPlayback(s, fromSec) {
+        var ctx = ensureAudioContext();
+        if (!ctx || !s || !s.buffer) return false;
+        var buf = s.buffer;
+        var dur = isFinite(buf.duration) && buf.duration > 0 ? buf.duration : 30;
+        var startSec = Math.max(0, s.startMs / 1000);
+        if (startSec >= dur) startSec = 0;
+        var endSec = Math.min(dur, Math.max(startSec + 0.5, s.endMs / 1000));
+        if (endSec <= startSec + 0.25) {
+          startSec = 0;
+          endSec = dur;
+        }
+        var offsetSec = typeof fromSec === 'number' && isFinite(fromSec) ? fromSec : startSec;
+        if (s.loop) {
+          if (offsetSec < startSec || offsetSec >= endSec) offsetSec = startSec;
+        } else {
+          if (offsetSec < 0 || offsetSec >= dur) offsetSec = 0;
+        }
+
+        stopAudioSlotNode(s, false);
+
+        var src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = !!s.loop;
+        if (s.loop) {
+          src.loopStart = startSec;
+          src.loopEnd = endSec;
+        }
+        src.connect(ctx.destination);
+        src.onended = function () {
+          if (s.src !== src) return;
+          if (!s.loop) {
+            s.src = null;
+            s.playing = false;
+            s.pausedOffsetSec = startSec;
+            clearOsMediaSession();
+          }
+        };
+
+        s.src = src;
+        s.offsetSec = offsetSec;
+        s.pausedOffsetSec = offsetSec;
+        s.startedAtCtxTime = ctx.currentTime;
+        s.playing = true;
+        if (s.loop) {
+          src.start(0, offsetSec);
+        } else {
+          src.start(0, offsetSec, Math.max(0.05, dur - offsetSec));
+        }
+        clearOsMediaSession();
+        return true;
+      }
+
+      function suspendAllWebAudio() {
+        Object.keys(audioSlots).forEach(function (key) {
+          var s = audioSlots[key];
+          if (!s) return;
+          s.playSeq++;
+          stopAudioSlotNode(s, false);
+        });
+        if (audioCtx && audioCtx.state === 'running') {
+          try {
+            var p = audioCtx.suspend();
+            if (p && p.catch) p.catch(function () {});
+          } catch (_) {}
+        }
+        clearOsMediaSession();
+      }
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'hidden') {
+          suspendAllWebAudio();
+        }
+      });
+      window.addEventListener('pagehide', suspendAllWebAudio);
 
       window.ekipWebAudioPlay = async function (slot, url, startMs, endMs, loop) {
         try {
           if (!url) return false;
-          pauseOtherAudioSlots(slot);
+          var ctx = ensureAudioContext();
+          if (!ctx) return false;
+          var resumePromise = null;
+          if (ctx.state === 'suspended') {
+            try { resumePromise = ctx.resume(); } catch (_) {}
+          }
+
+          stopAllOtherSlots(slot);
           var s = getAudioSlot(slot);
           var seq = ++s.playSeq;
+          stopAudioSlotNode(s, false);
+
           s.startMs = Number(startMs) || 0;
           s.endMs = Number(endMs) || 30000;
           s.loop = !!loop;
-          var el = s.el;
-          el.pause();
-          if (s.url !== url || el.error || !el.getAttribute('src')) {
-            s.url = url;
-            el.removeAttribute('src');
-            el.load();
-            el.src = url;
-            el.load();
-            await new Promise(function (resolve, reject) {
-              if (seq !== s.playSeq) return resolve();
-              if (el.readyState >= 1) return resolve();
-              var done = false;
-              var timer = setTimeout(function () {
-                cleanup();
-                resolve();
-              }, 12000);
-              function cleanup() {
-                if (done) return;
-                done = true;
-                clearTimeout(timer);
-                el.removeEventListener('loadedmetadata', onReady);
-                el.removeEventListener('canplay', onReady);
-                el.removeEventListener('error', onErr);
-              }
-              function onReady() {
-                cleanup();
-                resolve();
-              }
-              function onErr() {
-                cleanup();
-                reject(new Error('audio_load_error'));
-              }
-              el.addEventListener('loadedmetadata', onReady);
-              el.addEventListener('canplay', onReady);
-              el.addEventListener('error', onErr);
-            });
+
+          var buf = s.url === url && s.buffer ? s.buffer : audioBufferCache.get(url);
+          if (buf) {
+            cacheAudioBuffer(url, buf);
+          } else {
+            var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            s.abortCtrl = ctrl;
+            var res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+            if (!res.ok) return false;
+            var raw = await res.arrayBuffer();
+            if (seq !== s.playSeq) return false;
+            buf = await ctx.decodeAudioData(raw);
+            cacheAudioBuffer(url, buf);
           }
+
+          s.abortCtrl = null;
           if (seq !== s.playSeq) return false;
-          var targetSec = Math.max(0, s.startMs / 1000);
-          if (isFinite(el.duration) && el.duration > 0 && targetSec >= el.duration) {
-            targetSec = 0;
+          if (resumePromise) {
+            try { await resumePromise; } catch (_) {}
           }
-          try {
-            el.currentTime = targetSec;
-          } catch (_) {}
-          el.volume = 1.0;
-          el.muted = false;
-          if (seq !== s.playSeq) return false;
-          await el.play();
-          if (seq !== s.playSeq) {
-            try { el.pause(); } catch (_) {}
-            return false;
+          if (ctx.state === 'suspended') {
+            try { await ctx.resume(); } catch (_) {}
           }
-          return true;
+          if (seq !== s.playSeq || ctx.state !== 'running') return false;
+
+          s.url = url;
+          s.buffer = buf;
+          return startSlotPlayback(s, Math.max(0, s.startMs / 1000));
         } catch (_) {
           return false;
         }
@@ -443,22 +560,31 @@
 
       window.ekipWebAudioResume = async function (slot, startMs) {
         try {
-          pauseOtherAudioSlots(slot);
+          var ctx = ensureAudioContext();
+          if (!ctx) return false;
+          var resumePromise = null;
+          if (ctx.state === 'suspended') {
+            try { resumePromise = ctx.resume(); } catch (_) {}
+          }
+          stopAllOtherSlots(slot);
           var s = getAudioSlot(slot);
           var seq = ++s.playSeq;
           if (typeof startMs === 'number' && !isNaN(startMs) && startMs >= 0) {
             s.startMs = startMs;
           }
-          var el = s.el;
-          if (!s.url || !el.getAttribute('src')) return false;
-          el.volume = 1.0;
-          el.muted = false;
-          await el.play();
-          if (seq !== s.playSeq) {
-            try { el.pause(); } catch (_) {}
-            return false;
+          if (!s.url || !s.buffer) return false;
+          if (resumePromise) {
+            try { await resumePromise; } catch (_) {}
           }
-          return true;
+          if (ctx.state === 'suspended') {
+            try { await ctx.resume(); } catch (_) {}
+          }
+          if (seq !== s.playSeq || ctx.state !== 'running') return false;
+          var fromSec = Math.max(0, s.startMs / 1000);
+          if (typeof s.pausedOffsetSec === 'number' && s.pausedOffsetSec >= fromSec) {
+            fromSec = s.pausedOffsetSec;
+          }
+          return startSlotPlayback(s, fromSec);
         } catch (_) {
           return false;
         }
@@ -469,7 +595,8 @@
           var s = audioSlots[slot];
           if (!s) return;
           s.playSeq++;
-          s.el.pause();
+          stopAudioSlotNode(s, true);
+          clearOsMediaSession();
         } catch (_) {}
       };
 
@@ -478,22 +605,25 @@
           var s = audioSlots[slot];
           if (!s) return;
           s.playSeq++;
+          stopAudioSlotNode(s, false);
           s.url = '';
-          s.el.pause();
-          s.el.removeAttribute('src');
-          s.el.load();
+          s.buffer = null;
+          s.pausedOffsetSec = 0;
+          clearOsMediaSession();
         } catch (_) {}
       };
 
       window.ekipWebAudioSeek = function (slot, ms) {
         try {
           var s = audioSlots[slot];
-          if (!s || !s.el) return;
+          if (!s || !s.buffer) return;
+          var dur = isFinite(s.buffer.duration) && s.buffer.duration > 0 ? s.buffer.duration : 30;
           var sec = Math.max(0, (Number(ms) || 0) / 1000);
-          if (isFinite(s.el.duration) && s.el.duration > 0 && sec >= s.el.duration) {
-            sec = 0;
+          if (sec >= dur) sec = 0;
+          s.pausedOffsetSec = sec;
+          if (s.playing && audioCtx && audioCtx.state === 'running') {
+            startSlotPlayback(s, sec);
           }
-          s.el.currentTime = sec;
         } catch (_) {}
       };
 
@@ -502,14 +632,25 @@
           var s = getAudioSlot(slot);
           s.startMs = Number(startMs) || 0;
           s.endMs = Number(endMs) || 30000;
+          if (s.src && s.buffer) {
+            var dur = isFinite(s.buffer.duration) && s.buffer.duration > 0 ? s.buffer.duration : 30;
+            var startSec = Math.max(0, s.startMs / 1000);
+            var endSec = Math.min(dur, Math.max(startSec + 0.5, s.endMs / 1000));
+            if (endSec <= startSec + 0.25) {
+              startSec = 0;
+              endSec = dur;
+            }
+            s.src.loopStart = startSec;
+            s.src.loopEnd = endSec;
+          }
         } catch (_) {}
       };
 
       window.ekipWebAudioPositionMs = function (slot) {
         try {
           var s = audioSlots[slot];
-          if (!s || !s.el) return 0;
-          return Math.max(0, Math.floor((s.el.currentTime || 0) * 1000));
+          if (!s) return 0;
+          return Math.max(0, Math.floor(getSlotPosSec(s) * 1000));
         } catch (_) {
           return 0;
         }
@@ -518,8 +659,7 @@
       window.ekipWebAudioIsPlaying = function (slot) {
         try {
           var s = audioSlots[slot];
-          if (!s || !s.el) return false;
-          return !s.el.paused && !s.el.ended;
+          return !!(s && s.playing && audioCtx && audioCtx.state === 'running');
         } catch (_) {
           return false;
         }

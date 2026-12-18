@@ -91,7 +91,13 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
 
   void _syncFeedAudioSuspension() {
     final inCall = _callService.phase != CallPhase.idle;
-    unawaited(_feedAudioController.setSuspended(_appBackgrounded || inCall));
+    unawaited(_feedAudioController.setCallActive(inCall));
+    unawaited(
+      _feedAudioController.setSuspended(
+        _appBackgrounded || inCall,
+        releaseAudioSession: !inCall,
+      ),
+    );
   }
 
   @override

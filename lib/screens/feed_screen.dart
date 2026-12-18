@@ -95,7 +95,9 @@ class _FeedScreenState extends State<FeedScreen> {
   void _onAudioUpdate() {
     if (!mounted) return;
     final eligible = _isAudioEligible;
-    if (eligible && !_wasEligibleToAutoPlay) {
+    if (eligible &&
+        !_wasEligibleToAutoPlay &&
+        widget.feedAudioController.activePostId == null) {
       _scheduleVisibilityAudioCheck();
     }
     _wasEligibleToAutoPlay = eligible;
@@ -140,11 +142,11 @@ class _FeedScreenState extends State<FeedScreen> {
     final vpBottom = vpBox != null
         ? vpBox.localToGlobal(Offset.zero).dy + vpBox.size.height
         : screenSize.height;
-    final targetCenter = (vpTop + vpBottom) * 0.5;
 
-    FeedPost? bestPost;
-    var bestDistance = double.infinity;
+    final candidates = <({String id, double top, double height})>[];
+    final postById = <String, FeedPost>{};
     var activePostStillVisible = false;
+    var pinnedStillVisible = false;
 
     for (final post in widget.feedService.posts) {
       if (!post.hasMusic) continue;
@@ -159,26 +161,42 @@ class _FeedScreenState extends State<FeedScreen> {
 
       final top = renderObj.localToGlobal(Offset.zero).dy;
       final height = renderObj.size.height;
-      if (!FeedAudioController.isCardSufficientlyVisible(
+      candidates.add((id: post.id, top: top, height: height));
+      postById[post.id] = post;
+
+      if (FeedAudioController.isCardSufficientlyVisible(
         cardTop: top,
         cardHeight: height,
         viewportTop: vpTop,
         viewportBottom: vpBottom,
       )) {
-        continue;
-      }
-
-      if (post.id == audio.activePostId) {
-        activePostStillVisible = true;
-      }
-
-      final center = top + height * 0.5;
-      final dist = (center - targetCenter).abs();
-      if (dist < bestDistance) {
-        bestDistance = dist;
-        bestPost = post;
+        if (post.id == audio.activePostId) {
+          activePostStillVisible = true;
+        }
+        if (post.id == audio.pinnedPostId) {
+          pinnedStillVisible = true;
+        }
       }
     }
+
+    if (audio.pinnedPostId != null && !pinnedStillVisible) {
+      audio.clearPin();
+    }
+
+    final scrollPixels =
+        _scrollController.hasClients ? _scrollController.position.pixels : 0.0;
+    final maxScrollExtent = _scrollController.hasClients
+        ? _scrollController.position.maxScrollExtent
+        : 0.0;
+    final bestId = FeedAudioController.pickBestVisiblePostId(
+      candidates: candidates,
+      viewportTop: vpTop,
+      viewportBottom: vpBottom,
+      scrollPixels: scrollPixels,
+      maxScrollExtent: maxScrollExtent,
+      pinnedPostId: audio.pinnedPostId,
+    );
+    final bestPost = bestId != null ? postById[bestId] : null;
 
     if ((audio.activePostId != null && !activePostStillVisible) ||
         (bestPost == null &&
@@ -188,7 +206,7 @@ class _FeedScreenState extends State<FeedScreen> {
       unawaited(audio.pauseCurrent(clearPost: true));
     }
 
-    if (allowStartNew && bestPost != null) {
+    if (allowStartNew && bestPost != null && bestPost.id != audio.activePostId) {
       unawaited(audio.playPost(bestPost));
     }
   }

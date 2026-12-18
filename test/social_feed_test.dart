@@ -297,5 +297,82 @@ void main() {
         isFalse,
       );
     });
+
+    test('pickBestVisiblePostId prefers compact top/bottom edge posts and respects pins', () {
+      const vpTop = 100.0;
+      const vpBottom = 860.0;
+      const topPost = (id: 'top-music', top: 120.0, height: 160.0);
+      const photoPost = (id: 'photo-music', top: 292.0, height: 520.0);
+
+      // 1. At top of feed (scrollPixels <= 36), compact top post wins over taller photo post.
+      expect(
+        FeedAudioController.pickBestVisiblePostId(
+          candidates: const [topPost, photoPost],
+          viewportTop: vpTop,
+          viewportBottom: vpBottom,
+          scrollPixels: 0.0,
+          maxScrollExtent: 900.0,
+        ),
+        equals('top-music'),
+      );
+
+      // 2. Scrolled mid-feed where top post is mostly off-screen, photo post wins.
+      expect(
+        FeedAudioController.pickBestVisiblePostId(
+          candidates: const [
+            (id: 'top-music', top: -40.0, height: 160.0),
+            (id: 'photo-music', top: 132.0, height: 520.0),
+          ],
+          viewportTop: vpTop,
+          viewportBottom: vpBottom,
+          scrollPixels: 160.0,
+          maxScrollExtent: 900.0,
+        ),
+        equals('photo-music'),
+      );
+
+      // 3. Pinned top post stays active mid-scroll while still sufficiently visible,
+      // and releases once scrolled out of view.
+      expect(
+        FeedAudioController.pickBestVisiblePostId(
+          candidates: const [topPost, photoPost],
+          viewportTop: vpTop,
+          viewportBottom: vpBottom,
+          scrollPixels: 160.0,
+          maxScrollExtent: 900.0,
+          pinnedPostId: 'top-music',
+        ),
+        equals('top-music'),
+      );
+      expect(
+        FeedAudioController.pickBestVisiblePostId(
+          candidates: const [
+            (id: 'top-music', top: -80.0, height: 160.0),
+            (id: 'photo-music', top: 132.0, height: 520.0),
+          ],
+          viewportTop: vpTop,
+          viewportBottom: vpBottom,
+          scrollPixels: 240.0,
+          maxScrollExtent: 900.0,
+          pinnedPostId: 'top-music',
+        ),
+        equals('photo-music'),
+      );
+
+      // 4. At bottom of feed, compact bottom post wins over tall post above it.
+      expect(
+        FeedAudioController.pickBestVisiblePostId(
+          candidates: const [
+            (id: 'photo-above', top: 120.0, height: 520.0),
+            (id: 'bottom-music', top: 652.0, height: 160.0),
+          ],
+          viewportTop: vpTop,
+          viewportBottom: vpBottom,
+          scrollPixels: 900.0,
+          maxScrollExtent: 900.0,
+        ),
+        equals('bottom-music'),
+      );
+    });
   });
 }

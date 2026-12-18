@@ -7,10 +7,22 @@ import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/models.dart';
+import '../services/feed_audio_controller.dart';
 import '../services/music_service.dart';
 import '../services/web_bridge.dart';
 import 'hig_hover.dart';
 import 'hig_skeleton.dart';
+
+bool get _useCustomIosAudioSession =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+AudioPlayer? _createPickerAudioPlayer() {
+  if (kIsWeb) return null;
+  return AudioPlayer(
+    handleAudioSessionActivation: !_useCustomIosAudioSession,
+    handleInterruptions: !_useCustomIosAudioSession,
+  );
+}
 
 Future<PostMusic?> showFeedMusicPicker(
   BuildContext context, {
@@ -38,7 +50,7 @@ class _FeedMusicSearchSheet extends StatefulWidget {
 
 class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
   final _searchCtrl = TextEditingController();
-  final AudioPlayer? _previewPlayer = kIsWeb ? null : AudioPlayer();
+  final AudioPlayer? _previewPlayer = _createPickerAudioPlayer();
 
   Timer? _debounce;
   Timer? _webPreviewTimer;
@@ -84,6 +96,7 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
       if (previewPlayer != null) {
         unawaited(previewPlayer.dispose());
       }
+      unawaited(FeedAudioController.releaseIosFeedAudio(deactivate: true));
     }
     super.dispose();
   }
@@ -128,7 +141,8 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
       if (kIsWeb) {
         pauseWebAudio('picker');
       } else {
-        await _previewPlayer?.pause();
+        await _previewPlayer?.stop();
+        unawaited(FeedAudioController.releaseIosFeedAudio(deactivate: true));
       }
       if (mounted) {
         setState(() {
@@ -188,11 +202,13 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
 
       final previewPlayer = _previewPlayer;
       if (previewPlayer == null) return;
-      await previewPlayer.pause();
+      await previewPlayer.stop();
       if (!mounted || seq != _previewSeq) return;
       await previewPlayer.setUrl(url);
       if (!mounted || seq != _previewSeq) return;
       await previewPlayer.setVolume(1.0);
+      await FeedAudioController.configureIosFeedAudio();
+      if (!mounted || seq != _previewSeq) return;
       unawaited(previewPlayer.play());
     } catch (_) {
       if (mounted && seq == _previewSeq && _previewTrackId == track.trackId) {
@@ -214,7 +230,8 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
     if (kIsWeb) {
       stopWebAudio('picker');
     } else {
-      await _previewPlayer?.pause();
+      await _previewPlayer?.stop();
+      unawaited(FeedAudioController.releaseIosFeedAudio(deactivate: true));
     }
     if (mounted) {
       setState(() {
@@ -484,7 +501,7 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
   static const int _barCount = 52;
   static const List<int> _durationOptions = [10000, 15000, 20000, 30000];
 
-  final AudioPlayer? _player = kIsWeb ? null : AudioPlayer();
+  final AudioPlayer? _player = _createPickerAudioPlayer();
   late int _startMs;
   late int _clipDurationMs;
   late List<double> _barHeights;
@@ -599,6 +616,7 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
       await player.setUrl(url);
       await player.setVolume(1.0);
       await player.seek(Duration(milliseconds: _startMs));
+      await FeedAudioController.configureIosFeedAudio();
       if (!mounted) return;
       setState(() {
         _loadingAudio = false;
@@ -657,8 +675,11 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
     if (player == null) return;
     if (_isPlaying) {
       await player.pause();
+      unawaited(FeedAudioController.releaseIosFeedAudio(deactivate: true));
     } else {
       await player.seek(Duration(milliseconds: _startMs));
+      await FeedAudioController.configureIosFeedAudio();
+      if (!mounted) return;
       unawaited(player.play());
     }
   }
@@ -695,6 +716,7 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
       if (player != null) {
         unawaited(player.dispose());
       }
+      unawaited(FeedAudioController.releaseIosFeedAudio(deactivate: true));
     }
     super.dispose();
   }
