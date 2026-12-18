@@ -54,6 +54,7 @@ class FeedService extends ChangeNotifier {
   String _activeFilter = 'all'; // 'all' | 'following' | 'close_friends'
   String _activeScope = 'all'; // 'all' | 'school'
   String? _modSelectedSchoolCode;
+  int _refreshSeq = 0;
 
   static String formatSocialNotificationSnippet(
     String rawBody, {
@@ -499,6 +500,7 @@ class FeedService extends ChangeNotifier {
       _modSelectedSchoolCode = schoolCode.trim().toLowerCase();
     }
 
+    final seq = ++_refreshSeq;
     _isLoading = true;
     _error = null;
     notifyListeners();
@@ -509,7 +511,7 @@ class FeedService extends ChangeNotifier {
       if (_activeScope == 'school') {
         final targetSchool = effectiveSchoolCode;
         if (targetSchool == null || targetSchool.isEmpty) {
-          _posts = [];
+          if (seq == _refreshSeq) _posts = [];
           return;
         }
         query = query
@@ -530,6 +532,7 @@ class FeedService extends ChangeNotifier {
           .order('created_at', ascending: false)
           .limit(60);
 
+      if (seq != _refreshSeq) return;
       _posts = rows
           .map(
             (r) => FeedPost.fromMap(
@@ -539,10 +542,14 @@ class FeedService extends ChangeNotifier {
           )
           .toList();
     } catch (e) {
-      _error = e.toString();
+      if (seq == _refreshSeq) {
+        _error = e.toString();
+      }
     } finally {
-      _isLoading = false;
-      notifyListeners();
+      if (seq == _refreshSeq) {
+        _isLoading = false;
+        notifyListeners();
+      }
     }
   }
 

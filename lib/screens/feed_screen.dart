@@ -1291,43 +1291,40 @@ class _FeedScreenState extends State<FeedScreen> {
                     children: [
                       const Text('EkipChat'),
                       const SizedBox(width: 10),
-                      Flexible(
-                        child: CupertinoSlidingSegmentedControl<String>(
-                          groupValue: activeScope,
-                          padding: const EdgeInsets.all(2),
-                          onValueChanged: (v) {
-                            if (v == null || v == activeScope) return;
-                            HapticFeedback.selectionClick();
-                            unawaited(widget.feedService.refreshFeed(scope: v));
-                          },
-                          children: const {
-                            'school': Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              child: Text(
-                                'Okulum',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                      Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.tertiarySystemFill
+                              .resolveFrom(context),
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _ScopeTabButton(
+                              label: 'Okulum',
+                              selected: activeScope == 'school',
+                              onTap: () {
+                                if (activeScope == 'school') return;
+                                HapticFeedback.selectionClick();
+                                unawaited(
+                                  widget.feedService
+                                      .refreshFeed(scope: 'school'),
+                                );
+                              },
                             ),
-                            'all': Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              child: Text(
-                                'Tamamı',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                            _ScopeTabButton(
+                              label: 'Tamamı',
+                              selected: activeScope == 'all',
+                              onTap: () {
+                                if (activeScope == 'all') return;
+                                HapticFeedback.selectionClick();
+                                unawaited(
+                                  widget.feedService.refreshFeed(scope: 'all'),
+                                );
+                              },
                             ),
-                          },
+                          ],
                         ),
                       ),
                     ],
@@ -1367,83 +1364,88 @@ class _FeedScreenState extends State<FeedScreen> {
                     await widget.feedService.refreshFeed();
                   },
                 ),
-                if (activeScope == 'school' && isMod)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                      child: HigHoverSurface(
-                        onTap: () async {
-                          final picked = await showSchoolPickerSheet(
-                            context,
-                            selectedCode: effectiveSchool,
-                            title: 'Okul Keşfeti (MOD)',
-                          );
-                          if (picked != null && mounted) {
-                            unawaited(
-                              widget.feedService.refreshFeed(
-                                scope: 'school',
-                                schoolCode: picked.code,
-                              ),
-                            );
-                          }
-                        },
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        borderRadius: BorderRadius.circular(12),
-                        baseColor: CupertinoColors.systemIndigo
-                            .withValues(alpha: 0.12),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              CupertinoIcons.building_2_fill,
-                              size: 16,
-                              color: CupertinoColors.systemIndigo,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                effectiveSchool != null
-                                    ? '${SchoolsData.fullLabel(effectiveSchool)} (MOD görünümü)'
-                                    : 'İncelemek için okul seç',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: CupertinoColors.systemIndigo,
-                                ),
-                              ),
-                            ),
-                            const Icon(
-                              CupertinoIcons.chevron_down,
-                              size: 14,
-                              color: CupertinoColors.systemIndigo,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: CupertinoSlidingSegmentedControl<String>(
-                        groupValue: activeFilter,
-                        onValueChanged: (v) {
-                          if (v == null || v == activeFilter) return;
-                          HapticFeedback.selectionClick();
-                          unawaited(widget.feedService.refreshFeed(filter: v));
-                        },
-                        children: const {
-                          'all': HigSegmentLabel('Tümü'),
-                          'following': HigSegmentLabel('Takip Edilenler'),
-                          'close_friends': HigSegmentLabel('Yakın Arkadaşlar'),
-                        },
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (activeScope == 'school' && isMod) ...[
+                          HigHoverSurface(
+                            onTap: () async {
+                              final picked = await showSchoolPickerSheet(
+                                context,
+                                selectedCode: effectiveSchool,
+                                title: 'Okul Keşfeti (MOD)',
+                              );
+                              if (picked != null && mounted) {
+                                unawaited(
+                                  widget.feedService.refreshFeed(
+                                    scope: 'school',
+                                    schoolCode: picked.code,
+                                  ),
+                                );
+                              }
+                            },
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            baseColor: CupertinoColors.systemIndigo
+                                .withValues(alpha: 0.12),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  CupertinoIcons.building_2_fill,
+                                  size: 16,
+                                  color: CupertinoColors.systemIndigo,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    effectiveSchool != null
+                                        ? '${SchoolsData.fullLabel(effectiveSchool)} (MOD görünümü)'
+                                        : 'İncelemek için okul seç',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: CupertinoColors.systemIndigo,
+                                    ),
+                                  ),
+                                ),
+                                const Icon(
+                                  CupertinoIcons.chevron_down,
+                                  size: 14,
+                                  color: CupertinoColors.systemIndigo,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        SizedBox(
+                          width: double.infinity,
+                          child: CupertinoSlidingSegmentedControl<String>(
+                            groupValue: activeFilter,
+                            onValueChanged: (v) {
+                              if (v == null || v == activeFilter) return;
+                              HapticFeedback.selectionClick();
+                              unawaited(
+                                widget.feedService.refreshFeed(filter: v),
+                              );
+                            },
+                            children: const {
+                              'all': HigSegmentLabel('Tümü'),
+                              'following': HigSegmentLabel('Takip Edilenler'),
+                              'close_friends':
+                                  HigSegmentLabel('Yakın Arkadaşlar'),
+                            },
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -3277,6 +3279,47 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ScopeTabButton extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ScopeTabButton({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final activeBg =
+        CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context);
+    return HigPointer(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: selected ? activeBg : CupertinoColors.transparent,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected
+                  ? CupertinoColors.label.resolveFrom(context)
+                  : CupertinoColors.secondaryLabel.resolveFrom(context),
             ),
           ),
         ),
