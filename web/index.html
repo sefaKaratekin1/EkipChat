@@ -5,7 +5,29 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="description" content="EkipChat — Uçtan Uca Şifreli Sohbet, Arama ve Destek Platformu">
+  <meta name="description" content="EkipChat — Uçtan uca şifreli sohbet, grup mesajlaşma, sesli ve görüntülü arama, sosyal akış ve okul topluluğu platformu. Web, iOS ve Android'de ücretsiz.">
+  <meta name="keywords" content="EkipChat, Ekip Chat, uçtan uca şifreli sohbet, şifreli mesajlaşma, görüntülü arama, sesli arama, grup sohbeti, sosyal akış, WebRTC, E2EE">
+  <meta name="application-name" content="EkipChat">
+  <meta name="author" content="EkipChat">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <meta name="googlebot" content="index, follow">
+  <!-- EKIPCHAT_GOOGLE_VERIFICATION -->
+  <!-- EKIPCHAT_CANONICAL -->
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="EkipChat">
+  <meta property="og:locale" content="tr_TR">
+  <meta property="og:title" content="EkipChat — Uçtan Uca Şifreli Sohbet, Sosyal Akış ve Arama">
+  <meta property="og:description" content="Uçtan uca şifreli mesajlaşma, grup sohbeti, HD sesli ve görüntülü arama ile sosyal akış platformu. Web, iOS ve Android'de ücretsiz kullanın.">
+  <meta property="og:image" content="icons/Icon-512.png">
+  <meta property="og:image:alt" content="EkipChat Uygulama Simgesi">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="EkipChat — Uçtan Uca Şifreli Sohbet, Sosyal Akış ve Arama">
+  <meta name="twitter:description" content="Uçtan uca şifreli mesajlaşma, grup sohbeti, sesli/görüntülü arama ve sosyal akış platformu.">
+  <meta name="twitter:image" content="icons/Icon-512.png">
 
   <!-- iOS Home Screen PWA ("Ana Ekrana Ekle") -->
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -18,7 +40,35 @@
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="manifest" href="manifest.json">
 
-  <title>EkipChat</title>
+  <title>EkipChat — Uçtan Uca Şifreli Sohbet, Sosyal Akış ve Arama</title>
+
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "name": "EkipChat",
+          "alternateName": ["Ekip Chat", "EkipChat Web"],
+          "inLanguage": "tr",
+          "description": "EkipChat — Uçtan uca şifreli sohbet, grup mesajlaşma, sesli ve görüntülü arama ile sosyal akış platformu."
+        },
+        {
+          "@type": "SoftwareApplication",
+          "name": "EkipChat",
+          "applicationCategory": "CommunicationApplication",
+          "operatingSystem": "Web, iOS, Android",
+          "inLanguage": "tr",
+          "description": "X25519, Ed25519 ve AES-256-GCM ile uçtan uca şifreli sohbet, grup mesajlaşma, WebRTC sesli ve görüntülü arama ve sosyal akış uygulaması.",
+          "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "TRY"
+          }
+        }
+      ]
+    }
+  </script>
 
   <style>
     html, body {
@@ -770,6 +820,19 @@
   </script>
 </head>
 <body>
+  <noscript>
+    <main style="max-width: 720px; margin: 40px auto; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6;">
+      <h1>EkipChat — Uçtan Uca Şifreli Sohbet, Sosyal Akış ve Arama</h1>
+      <p>
+        EkipChat; kullanıcı adı ve şifre ile hızlıca katılabileceğiniz, X25519, Ed25519 ve AES-256-GCM
+        tabanlı gerçek uçtan uca şifreli (E2EE) mesajlaşma, grup sohbeti, şifreli medya paylaşımı,
+        WebRTC sesli ve görüntülü arama ile okul odaklı sosyal akış platformudur.
+      </p>
+      <p>
+        Uygulamayı kullanmak için tarayıcınızda JavaScript'i etkinleştirin. Web (PWA), iOS ve Android desteklenir.
+      </p>
+    </main>
+  </noscript>
   <div id="ekip-boot-loader">
     <img src="icons/Icon-192.png" alt="EkipChat">
     <div id="ekip-boot-spinner"></div>

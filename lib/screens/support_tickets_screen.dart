@@ -8,6 +8,7 @@ import '../services/auth_service.dart';
 import '../services/support_service.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/hig_skeleton.dart';
+import '../widgets/linkified_text.dart';
 import '../widgets/member_tag_badge.dart';
 
 class SupportTicketsScreen extends StatefulWidget {
@@ -1049,8 +1050,8 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                               ),
                             ],
                             const SizedBox(height: 8),
-                            Text(
-                              _ticket.description,
+                            LinkifiedText(
+                              text: _ticket.description,
                               style: const TextStyle(fontSize: 14.5),
                             ),
                             if (_ticket.modAnsweredBannerText != null) ...[
@@ -1152,7 +1153,10 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                                   ],
                                 ),
                                 const SizedBox(height: 6),
-                                Text(m.body, style: const TextStyle(fontSize: 14)),
+                                LinkifiedText(
+                                  text: m.body,
+                                  style: const TextStyle(fontSize: 14),
+                                ),
                                 if (invite != null) ...[
                                   const SizedBox(height: 8),
                                   HigPointer(

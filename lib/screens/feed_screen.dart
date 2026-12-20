@@ -19,6 +19,7 @@ import '../widgets/feed_video_player.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/hig_skeleton.dart';
+import '../widgets/linkified_text.dart';
 import '../widgets/member_tag_badge.dart';
 import '../widgets/school_selector.dart';
 
@@ -2401,8 +2402,8 @@ class _FeedPostCard extends StatelessWidget {
           ],
           if (post.body.trim().isNotEmpty) ...[
             const SizedBox(height: 10),
-            Text(
-              post.body,
+            LinkifiedText(
+              text: post.body,
               style: const TextStyle(fontSize: 15.5, height: 1.38),
             ),
           ],
@@ -2874,31 +2875,14 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
 
   Widget _buildRichCommentBody(BuildContext ctx, String body) {
     final baseColor = CupertinoColors.label.resolveFrom(ctx);
-    final match = RegExp(
-      r'^(@[a-zA-Z0-9_.-]+)(\s+.*)?$',
-      dotAll: true,
-    ).firstMatch(body);
-    if (match == null) {
-      return Text(
-        body,
-        style: TextStyle(fontSize: 14, color: baseColor),
-      );
-    }
-    final mention = match.group(1)!;
-    final rest = match.group(2) ?? '';
-    return Text.rich(
-      TextSpan(
-        style: TextStyle(fontSize: 14, color: baseColor),
-        children: [
-          TextSpan(
-            text: mention,
-            style: const TextStyle(
-              color: CupertinoColors.systemBlue,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          TextSpan(text: rest),
-        ],
+    return LinkifiedText(
+      text: body,
+      style: TextStyle(fontSize: 14, color: baseColor),
+      highlightMentions: true,
+      leadingMentionOnly: true,
+      mentionStyle: const TextStyle(
+        color: CupertinoColors.systemBlue,
+        fontWeight: FontWeight.w600,
       ),
     );
   }
