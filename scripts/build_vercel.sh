@@ -59,4 +59,3 @@ if [ -n "$TURN_CREDENTIAL" ]; then
 fi
 
 flutter build web --release --pwa-strategy=none --no-web-resources-cdn "${DART_DEFINES[@]}"
-node scripts/inject_web_seo.mjs build/web
