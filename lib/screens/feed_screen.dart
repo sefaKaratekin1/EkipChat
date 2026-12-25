@@ -1496,14 +1496,19 @@ class _FeedScreenState extends State<FeedScreen> {
     final isMod = me?.isModerator == true;
     final bottomPad = MediaQuery.paddingOf(context).bottom;
 
-    List<Widget> buildFeedContentSlivers() {
+    List<Widget> buildFeedContentSlivers({
+      double contentLeft = 0,
+      double contentRight = 0,
+    }) {
       return [
         if (widget.feedService.error != null)
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 6,
+              padding: EdgeInsets.fromLTRB(
+                contentLeft + 16,
+                6,
+                contentRight + 16,
+                6,
               ),
               child: Text(
                 widget.feedService.error!,
@@ -1516,14 +1521,24 @@ class _FeedScreenState extends State<FeedScreen> {
           ),
         if (widget.feedService.isLoading && posts.isEmpty)
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, 28 + bottomPad),
+            padding: EdgeInsets.fromLTRB(
+              contentLeft + 16,
+              4,
+              contentRight + 16,
+              28 + bottomPad,
+            ),
             sliver: const HigFeedSkeletonSliver(),
           )
         else if (posts.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
             child: Padding(
-              padding: EdgeInsets.fromLTRB(28, 0, 28, 24 + bottomPad),
+              padding: EdgeInsets.fromLTRB(
+                contentLeft + 28,
+                0,
+                contentRight + 28,
+                24 + bottomPad,
+              ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -1563,7 +1578,12 @@ class _FeedScreenState extends State<FeedScreen> {
           )
         else
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, 28 + bottomPad),
+            padding: EdgeInsets.fromLTRB(
+              contentLeft + 16,
+              4,
+              contentRight + 16,
+              28 + bottomPad,
+            ),
             sliver: SliverList(
               delegate: SliverChildBuilderDelegate(
                 (context, index) {
@@ -1638,77 +1658,96 @@ class _FeedScreenState extends State<FeedScreen> {
         builder: (context, constraints) {
           final isWideDesktop = constraints.maxWidth >= 900;
           if (!isWideDesktop) {
-            return Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680),
-                child: wrapScrollListener(
-                  CustomScrollView(
-                    key: _feedViewportKey,
-                    controller: _scrollController,
-                    slivers: [
-                      CupertinoSliverNavigationBar(
-                        largeTitle: const Text('EkipChat'),
-                        trailing: _buildActionButtons(),
-                      ),
-                      CupertinoSliverRefreshControl(
-                        onRefresh: () async {
-                          await widget.feedService.refreshSocialGraph();
-                          await widget.feedService.refreshFeed();
-                        },
-                      ),
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              _buildScopeSwitch(context, activeScope),
-                              if (activeScope == 'school' && isMod) ...[
-                                const SizedBox(height: 8),
-                                _buildModSchoolPicker(context, effectiveSchool),
-                              ],
-                              const SizedBox(height: 8),
-                              SizedBox(
-                                width: double.infinity,
-                                child: CupertinoSlidingSegmentedControl<String>(
-                                  groupValue: activeFilter,
-                                  onValueChanged: (v) {
-                                    if (v == null || v == activeFilter) return;
-                                    HapticFeedback.selectionClick();
-                                    unawaited(
-                                      widget.feedService.refreshFeed(filter: v),
-                                    );
-                                  },
-                                  children: {
-                                    'all': HigSegmentLabel(
-                                      s.isTr ? 'Tümü' : 'All',
-                                    ),
-                                    'following': HigSegmentLabel(
-                                      s.isTr ? 'Takip Edilenler' : 'Following',
-                                    ),
-                                    'close_friends': HigSegmentLabel(
-                                      s.isTr
-                                          ? 'Yakın Arkadaşlar'
-                                          : 'Close Friends',
-                                    ),
-                                  },
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      ...buildFeedContentSlivers(),
-                    ],
+            final sidePad =
+                ((constraints.maxWidth - 680) / 2).clamp(0.0, double.infinity);
+            return wrapScrollListener(
+              CustomScrollView(
+                key: _feedViewportKey,
+                controller: _scrollController,
+                slivers: [
+                  CupertinoSliverNavigationBar(
+                    largeTitle: const Text('EkipChat'),
+                    trailing: _buildActionButtons(),
                   ),
-                ),
+                  CupertinoSliverRefreshControl(
+                    onRefresh: () async {
+                      await widget.feedService.refreshSocialGraph();
+                      await widget.feedService.refreshFeed();
+                    },
+                  ),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        sidePad + 16,
+                        10,
+                        sidePad + 16,
+                        10,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildScopeSwitch(context, activeScope),
+                          if (activeScope == 'school' && isMod) ...[
+                            const SizedBox(height: 8),
+                            _buildModSchoolPicker(context, effectiveSchool),
+                          ],
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: CupertinoSlidingSegmentedControl<String>(
+                              groupValue: activeFilter,
+                              onValueChanged: (v) {
+                                if (v == null || v == activeFilter) return;
+                                HapticFeedback.selectionClick();
+                                unawaited(
+                                  widget.feedService.refreshFeed(filter: v),
+                                );
+                              },
+                              children: {
+                                'all': HigSegmentLabel(
+                                  s.isTr ? 'Tümü' : 'All',
+                                ),
+                                'following': HigSegmentLabel(
+                                  s.isTr ? 'Takip Edilenler' : 'Following',
+                                ),
+                                'close_friends': HigSegmentLabel(
+                                  s.isTr
+                                      ? 'Yakın Arkadaşlar'
+                                      : 'Close Friends',
+                                ),
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  ...buildFeedContentSlivers(
+                    contentLeft: sidePad,
+                    contentRight: sidePad,
+                  ),
+                ],
               ),
             );
           }
 
-          final panelWidth = constraints.maxWidth >= 1120
-              ? ((constraints.maxWidth - 620) / 2 - 28).clamp(212.0, 256.0)
-              : 220.0;
+          final double contentLeft;
+          final double contentRight;
+          final double panelWidth;
+          if (constraints.maxWidth >= 1120) {
+            final sidePad =
+                ((constraints.maxWidth - 620) / 2).clamp(0.0, double.infinity);
+            contentLeft = sidePad;
+            contentRight = sidePad;
+            panelWidth = (sidePad - 28).clamp(212.0, 256.0);
+          } else {
+            final avail =
+                (constraints.maxWidth - 20 - 244).clamp(0.0, double.infinity);
+            final extra = ((avail - 620) / 2).clamp(0.0, double.infinity);
+            contentLeft = 20 + extra;
+            contentRight = 244 + extra;
+            panelWidth = 220.0;
+          }
           final desktopScroll = wrapScrollListener(
             CustomScrollView(
               key: _feedViewportKey,
@@ -1721,7 +1760,10 @@ class _FeedScreenState extends State<FeedScreen> {
                     await widget.feedService.refreshFeed();
                   },
                 ),
-                ...buildFeedContentSlivers(),
+                ...buildFeedContentSlivers(
+                  contentLeft: contentLeft,
+                  contentRight: contentRight,
+                ),
               ],
             ),
           );
@@ -1729,25 +1771,7 @@ class _FeedScreenState extends State<FeedScreen> {
           return SafeArea(
             child: Stack(
               children: [
-                if (constraints.maxWidth >= 1120)
-                  Align(
-                    alignment: Alignment.topCenter,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 620),
-                      child: desktopScroll,
-                    ),
-                  )
-                else
-                  Padding(
-                    padding: const EdgeInsets.only(left: 20, right: 244),
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 620),
-                        child: desktopScroll,
-                      ),
-                    ),
-                  ),
+                Positioned.fill(child: desktopScroll),
                 Positioned(
                   top: 0,
                   left: 0,
