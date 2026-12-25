@@ -15,6 +15,7 @@ import '../services/crypto_service.dart';
 import '../theme/hig_theme.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
+import '../widgets/linkified_text.dart';
 import '../widgets/member_tag_badge.dart';
 
 class ChatInfoScreen extends StatefulWidget {
@@ -887,8 +888,8 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               const SizedBox(height: 8),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 28),
-                child: Text(
-                  conv.description,
+                child: LinkifiedText(
+                  text: conv.description,
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 14,
@@ -900,8 +901,8 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
               const SizedBox(height: 8),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 28),
-                child: Text(
-                  peer!.bio,
+                child: LinkifiedText(
+                  text: peer!.bio,
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 14,

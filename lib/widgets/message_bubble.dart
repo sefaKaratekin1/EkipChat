@@ -13,6 +13,7 @@ import '../services/web_bridge.dart';
 import '../theme/hig_theme.dart';
 import 'hig_hover.dart';
 import 'hig_skeleton.dart';
+import 'linkified_text.dart';
 import 'voice_note_player.dart';
 
 /// Displays message delivery/read state using flat 2D circles:
@@ -511,9 +512,10 @@ class _MessageBubbleState extends State<MessageBubble>
                     ),
                   if ((msg.payload?.text ?? '').isNotEmpty) ...[
                     const SizedBox(height: 6),
-                    Text(
+                    _buildMessageText(
+                      context,
                       msg.payload!.text,
-                      style: TextStyle(fontSize: 16, color: textColor),
+                      textColor,
                     ),
                   ],
                 ] else if ((msg.messageType == 'audio' ||
@@ -814,21 +816,6 @@ class _MessageBubbleState extends State<MessageBubble>
     String text,
     Color textColor,
   ) {
-    final regex = RegExp(
-      r'(?:^|(?<=[\s(,.:;!?/\[\]{"\x27]))(@[a-zA-Z0-9_.]{3,24})',
-    );
-    final matches = regex.allMatches(text).toList();
-    if (matches.isEmpty) {
-      return Text(
-        text,
-        style: TextStyle(
-          fontSize: 16,
-          height: 1.28,
-          color: textColor,
-        ),
-      );
-    }
-
     final mentionStyle = TextStyle(
       fontSize: 16,
       height: 1.28,
@@ -841,24 +828,17 @@ class _MessageBubbleState extends State<MessageBubble>
           ? CupertinoColors.white.withValues(alpha: 0.72)
           : null,
     );
-    final baseStyle = TextStyle(
-      fontSize: 16,
-      height: 1.28,
-      color: textColor,
+    return LinkifiedText(
+      text: text,
+      style: TextStyle(
+        fontSize: 16,
+        height: 1.28,
+        color: textColor,
+      ),
+      onColoredBubble: widget.isOutgoing,
+      highlightMentions: true,
+      mentionStyle: mentionStyle,
     );
-    final spans = <InlineSpan>[];
-    var cursor = 0;
-    for (final m in matches) {
-      if (m.start > cursor) {
-        spans.add(TextSpan(text: text.substring(cursor, m.start)));
-      }
-      spans.add(TextSpan(text: m.group(1), style: mentionStyle));
-      cursor = m.end;
-    }
-    if (cursor < text.length) {
-      spans.add(TextSpan(text: text.substring(cursor)));
-    }
-    return Text.rich(TextSpan(style: baseStyle, children: spans));
   }
 
   String _formatBytes(int bytes) {

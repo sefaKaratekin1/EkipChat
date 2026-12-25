@@ -8,6 +8,7 @@ import 'screens/home_tabs_screen.dart';
 import 'screens/setup_server_screen.dart';
 import 'services/app_state.dart';
 import 'services/auth_service.dart';
+import 'services/link_history_service.dart';
 import 'services/notification_service.dart';
 import 'services/update_service.dart';
 import 'theme/hig_theme.dart';
@@ -21,6 +22,10 @@ Future<void> main() async {
 
   try {
     await NotificationService.initialize();
+  } catch (_) {}
+
+  try {
+    await LinkHistoryService.instance.load();
   } catch (_) {}
 
   final appState = AppState();

@@ -237,4 +237,14 @@ class AppStrings {
   String get signOutConfirm => isTr
       ? 'Oturumu kapatmak istediğinize emin misiniz? Tekrar girmek için kullanıcı adı ve şifreniz gerekecektir.'
       : 'Sign out of EkipChat? You will need your username and password to sign back in.';
+
+  // External Links
+  String get leavingAppTitle =>
+      isTr ? 'Uygulamadan Ayrılıyorsunuz' : 'Leaving EkipChat';
+  String get leavingAppWarning => isTr
+      ? 'Uygulamadan ayrılıyorsunuz. EkipChat uygulama dışında gizliliğinizi taahhüt etmez.'
+      : 'You are leaving the app. EkipChat does not guarantee your privacy outside the app.';
+  String get openLinkAction => isTr ? 'Devam Et' : 'Continue';
+  String get linkOpenFailed =>
+      isTr ? 'Bağlantı açılamadı.' : 'Could not open the link.';
 }
