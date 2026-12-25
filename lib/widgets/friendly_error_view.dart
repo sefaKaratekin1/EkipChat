@@ -15,31 +15,36 @@ class FriendlyError {
     this.technicalDetails,
   });
 
-  factory FriendlyError.from(Object error) {
+  factory FriendlyError.from(Object error, {bool isTr = true}) {
     if (error is FriendlyError) {
-      return error;
+      return FriendlyError(
+        message: _translateKnownMessage(error.message, isTr: isTr),
+        technicalDetails: error.technicalDetails,
+      );
     }
     if (error is AuthExceptionFriendly) {
-      return FriendlyError(message: error.message);
+      return FriendlyError(
+        message: _translateKnownMessage(error.message, isTr: isTr),
+      );
     }
     if (error is PostgrestException) {
       final raw = error.toString();
       return FriendlyError(
-        message: _humanizePostgresMessage(error.message),
+        message: _humanizePostgresMessage(error.message, isTr: isTr),
         technicalDetails: raw,
       );
     }
     if (error is AuthException) {
       final raw = error.toString();
       return FriendlyError(
-        message: _humanizeAuthMessage(error.message),
+        message: _humanizeAuthMessage(error.message, isTr: isTr),
         technicalDetails: raw,
       );
     }
     if (error is FunctionException) {
       final raw = error.toString();
       return FriendlyError(
-        message: _extractFunctionMessage(error.details),
+        message: _extractFunctionMessage(error.details, isTr: isTr),
         technicalDetails: raw,
       );
     }
@@ -48,7 +53,7 @@ class FriendlyError {
     if (raw.startsWith('PostgrestException(')) {
       final inner = _extractFieldMessage(raw);
       return FriendlyError(
-        message: _humanizePostgresMessage(inner ?? raw),
+        message: _humanizePostgresMessage(inner ?? raw, isTr: isTr),
         technicalDetails: raw,
       );
     }
@@ -56,19 +61,22 @@ class FriendlyError {
         raw.startsWith('AuthException(')) {
       final inner = _extractFieldMessage(raw);
       return FriendlyError(
-        message: _humanizeAuthMessage(inner ?? raw),
+        message: _humanizeAuthMessage(inner ?? raw, isTr: isTr),
         technicalDetails: raw,
       );
     }
     if (raw.startsWith('Exception: ')) {
       final stripped = raw.substring('Exception: '.length).trim();
       return FriendlyError(
-        message: stripped.isEmpty ? raw : stripped,
+        message: _translateKnownMessage(
+          stripped.isEmpty ? raw : stripped,
+          isTr: isTr,
+        ),
         technicalDetails: raw,
       );
     }
 
-    return FriendlyError(message: raw);
+    return FriendlyError(message: _translateKnownMessage(raw, isTr: isTr));
   }
 
   static String? _extractFieldMessage(String raw) {
@@ -89,52 +97,135 @@ class FriendlyError {
     return extracted.isEmpty ? null : extracted;
   }
 
-  static String _humanizePostgresMessage(String rawMessage) {
+  static String _translateKnownMessage(String rawMessage, {required bool isTr}) {
     final msg = rawMessage.trim();
     final lower = msg.toLowerCase();
-    if (lower.contains('permission denied')) {
-      return 'Bu işlem için yetkiniz yok.';
+
+    if (lower.contains('demo hesabı') || lower.contains('demo account')) {
+      if (lower.contains('sohbet başlatabilir') ||
+          lower.contains('start chats')) {
+        return isTr
+            ? 'Demo hesabı yalnızca moderatörlerle sohbet başlatabilir.'
+            : 'The demo account can only start chats with moderators.';
+      }
+      if (lower.contains('mesaj gönderebilir') ||
+          lower.contains('send messages')) {
+        return isTr
+            ? 'Demo hesabı yalnızca moderatörlere mesaj gönderebilir.'
+            : 'The demo account can only send messages to moderators.';
+      }
+      if (lower.contains('arayabilir') || lower.contains('only call')) {
+        return isTr
+            ? 'Demo hesabı yalnızca moderatörleri arayabilir.'
+            : 'The demo account can only call moderators.';
+      }
+      if (lower.contains('şifresi değiştirilemez') ||
+          lower.contains('password cannot be changed')) {
+        return isTr
+            ? 'Demo hesabının şifresi değiştirilemez.'
+            : 'The demo account password cannot be changed.';
+      }
+      if (lower.contains('profili değiştirilemez') ||
+          lower.contains('profile cannot be edited')) {
+        return isTr
+            ? 'Demo hesap profili değiştirilemez.'
+            : 'The demo account profile cannot be edited.';
+      }
+      if (lower.contains('hesabı silinemez') ||
+          lower.contains('cannot be deleted')) {
+        return isTr
+            ? 'Demo hesabı silinemez.'
+            : 'The demo account cannot be deleted.';
+      }
     }
-    if (lower.contains('row-level security')) {
-      return 'Bu işlem güvenlik kuralları gereği engellendi.';
-    }
-    if (lower.contains('duplicate key')) {
-      return 'Bu kayıt zaten mevcut.';
-    }
-    return msg.isEmpty ? 'Beklenmeyen bir veritabanı hatası oluştu.' : msg;
+
+    if (isTr) return msg;
+
+    return switch (msg) {
+      'Mevcut şifreniz yanlış.' => 'Your current password is incorrect.',
+      'Yeni şifre en az 6 karakter olmalı.' =>
+        'New password must be at least 6 characters.',
+      'Yeni şifreler birbiriyle eşleşmiyor.' => 'New passwords do not match.',
+      'Oturum açık değil.' => 'Not signed in.',
+      'Anahtar kasası tuzu alınamadı.' => 'Could not load key vault salt.',
+      'Kullanıcı adı veya şifre hatalı.' => 'Invalid username or password.',
+      _ => msg,
+    };
   }
 
-  static String _humanizeAuthMessage(String rawMessage) {
+  static String _humanizePostgresMessage(String rawMessage, {required bool isTr}) {
+    final msg = rawMessage.trim();
+    final lower = msg.toLowerCase();
+    if (lower.contains('demo hesabı') || lower.contains('demo account')) {
+      return _translateKnownMessage(msg, isTr: isTr);
+    }
+    if (lower.contains('permission denied')) {
+      return isTr
+          ? 'Bu işlem için yetkiniz yok.'
+          : 'You do not have permission for this action.';
+    }
+    if (lower.contains('row-level security')) {
+      return isTr
+          ? 'Bu işlem güvenlik kuralları gereği engellendi.'
+          : 'This action was blocked by security rules.';
+    }
+    if (lower.contains('duplicate key')) {
+      return isTr
+          ? 'Bu kayıt zaten mevcut.'
+          : 'This record already exists.';
+    }
+    if (msg.isEmpty) {
+      return isTr
+          ? 'Beklenmeyen bir veritabanı hatası oluştu.'
+          : 'An unexpected database error occurred.';
+    }
+    return _translateKnownMessage(msg, isTr: isTr);
+  }
+
+  static String _humanizeAuthMessage(String rawMessage, {required bool isTr}) {
     final msg = rawMessage.trim();
     final lower = msg.toLowerCase();
     if (lower.contains('same_password') ||
         lower.contains('different from the old password')) {
-      return 'Yeni şifre mevcut şifrenizden farklı olmalıdır.';
+      return isTr
+          ? 'Yeni şifre mevcut şifrenizden farklı olmalıdır.'
+          : 'New password must be different from your current password.';
     }
     if (lower.contains('invalid login credentials') ||
         lower.contains('invalid_credentials')) {
-      return 'Kullanıcı adı veya şifre hatalı.';
+      return isTr
+          ? 'Kullanıcı adı veya şifre hatalı.'
+          : 'Invalid username or password.';
     }
     if (lower.contains('weak_password') ||
         lower.contains('password should be at least')) {
-      return 'Şifre çok zayıf. En az 6 karakterli daha güçlü bir şifre girin.';
+      return isTr
+          ? 'Şifre çok zayıf. En az 6 karakterli daha güçlü bir şifre girin.'
+          : 'Password is too weak. Use at least 6 characters.';
     }
     if (lower.contains('rate limit') || lower.contains('too many requests')) {
-      return 'Çok fazla deneme yapıldı. Lütfen biraz bekleyin.';
+      return isTr
+          ? 'Çok fazla deneme yapıldı. Lütfen biraz bekleyin.'
+          : 'Too many attempts. Please wait a moment and try again.';
     }
-    return msg.isEmpty ? 'Kimlik doğrulama sırasında bir hata oluştu.' : msg;
+    if (msg.isEmpty) {
+      return isTr
+          ? 'Kimlik doğrulama sırasında bir hata oluştu.'
+          : 'An authentication error occurred.';
+    }
+    return _translateKnownMessage(msg, isTr: isTr);
   }
 
-  static String _extractFunctionMessage(Object? details) {
+  static String _extractFunctionMessage(Object? details, {required bool isTr}) {
     if (details is Map) {
       final err = details['error'] ?? details['message'];
       if (err is String && err.trim().isNotEmpty) {
-        return err.trim();
+        return _translateKnownMessage(err.trim(), isTr: isTr);
       }
     } else if (details is String && details.trim().isNotEmpty) {
-      return details.trim();
+      return _translateKnownMessage(details.trim(), isTr: isTr);
     }
-    return 'Sunucu isteği başarısız oldu.';
+    return isTr ? 'Sunucu isteği başarısız oldu.' : 'Server request failed.';
   }
 }
 
@@ -252,8 +343,8 @@ Future<void> showFriendlyErrorDialog(
   Object error, {
   String? title,
 }) {
-  final friendly = FriendlyError.from(error);
   final s = AppStrings.of(context);
+  final friendly = FriendlyError.from(error, isTr: s.isTr);
   return showCupertinoDialog<void>(
     context: context,
     builder: (ctx) => CupertinoAlertDialog(

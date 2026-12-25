@@ -53,6 +53,34 @@ void main() {
       expect(friendly.message, 'Demo hesabının şifresi değiştirilemez.');
       expect(friendly.technicalDetails, isNull);
     });
+
+    test('localizes demo and auth errors into English when isTr is false', () {
+      const pgDemo = PostgrestException(
+        message: 'Demo hesabı yalnızca moderatörlere mesaj gönderebilir.',
+        code: '42501',
+      );
+      expect(
+        FriendlyError.from(pgDemo, isTr: false).message,
+        'The demo account can only send messages to moderators.',
+      );
+
+      const authSame = AuthException(
+        'New password should be different from the old password.',
+        statusCode: '422',
+        code: 'same_password',
+      );
+      expect(
+        FriendlyError.from(authSame, isTr: false).message,
+        'New password must be different from your current password.',
+      );
+
+      const demoPw =
+          AuthExceptionFriendly('Demo hesabının şifresi değiştirilemez.');
+      expect(
+        FriendlyError.from(demoPw, isTr: false).message,
+        'The demo account password cannot be changed.',
+      );
+    });
   });
 
   group('FriendlyErrorText widget', () {

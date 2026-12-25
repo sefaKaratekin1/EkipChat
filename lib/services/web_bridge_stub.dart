@@ -67,3 +67,5 @@ Future<Map<String, dynamic>?> probeWebVideoBytes(
   String mimeType = 'video/mp4',
 }) async =>
     null;
+
+Map<String, String>? consumeWebDemoLogin() => null;

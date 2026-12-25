@@ -11,6 +11,7 @@ import 'services/auth_service.dart';
 import 'services/link_history_service.dart';
 import 'services/notification_service.dart';
 import 'services/update_service.dart';
+import 'services/web_bridge.dart';
 import 'theme/hig_theme.dart';
 
 Future<void> main() async {
@@ -95,6 +96,11 @@ class _EkipChatAppState extends State<EkipChatApp> with WidgetsBindingObserver {
   }
 
   @override
+  void didChangeLocales(List<Locale>? locales) {
+    widget.appState.syncWithDeviceLanguageIfAuto();
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted && _serverReady) {
       final navCtx = _navigatorKey.currentContext;
@@ -123,8 +129,32 @@ class _EkipChatAppState extends State<EkipChatApp> with WidgetsBindingObserver {
       setState(() => _checkingSession = false);
       return;
     }
+    final pendingDemo = consumeWebDemoLogin();
     try {
       await _authService.tryRestoreSession();
+      if (pendingDemo != null) {
+        final demoUser = pendingDemo['username']!;
+        final demoPass = pendingDemo['password']!;
+        final currentUser =
+            (_authService.currentProfile?.username ?? '').toLowerCase();
+        if (!_authService.isAuthenticated ||
+            currentUser != demoUser.toLowerCase()) {
+          if (_authService.isAuthenticated) {
+            try {
+              await _authService.signOut();
+            } catch (_) {}
+          }
+          try {
+            await _authService.signInWithUsername(
+              username: demoUser,
+              password: demoPass,
+              unlockingLabel: widget.appState.locale.languageCode == 'tr'
+                  ? 'Demo hesabına giriş yapılıyor...'
+                  : 'Signing in to demo account...',
+            );
+          } catch (_) {}
+        }
+      }
     } finally {
       if (mounted) {
         setState(() => _checkingSession = false);

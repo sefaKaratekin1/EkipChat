@@ -292,6 +292,24 @@
       font-size: 14px;
     }
 
+    .judge-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btn-subtle {
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .cred-row[hidden] {
+      display: none;
+    }
+
     .cred-row {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -577,6 +595,27 @@
       var nodes = document.querySelectorAll('[data-en][data-tr]');
       for (var i = 0; i < nodes.length; i++) {
         nodes[i].textContent = nodes[i].getAttribute(normalized === 'tr' ? 'data-tr' : 'data-en');
+      }
+    }
+
+    function toggleManualCreds() {
+      var box = document.getElementById('manual-creds');
+      if (!box) return;
+      box.hidden = !box.hidden;
+    }
+
+    function autoSignInDemo(btn) {
+      var u = btn.getAttribute('data-demo-u') || '';
+      var p = btn.getAttribute('data-demo-p') || '';
+      try {
+        window.sessionStorage.setItem(
+          'ekipchat_demo_autologin',
+          JSON.stringify({ u: u, p: p, ts: Date.now() })
+        );
+        window.location.href = '/';
+      } catch (e) {
+        var box = document.getElementById('manual-creds');
+        if (box) box.hidden = false;
       }
     }
 

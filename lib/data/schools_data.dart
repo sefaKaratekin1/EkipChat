@@ -23,6 +23,14 @@ class SchoolsData {
 
   static const String dbflCode = 'osmaniye_dbfl';
   static const String tobbCode = 'osmaniye_tobb';
+  static const String demoCode = 'demo';
+  static const SchoolInfo demoSchool = SchoolInfo(
+    code: demoCode,
+    name: 'DEMO',
+    shortName: 'DEMO',
+    city: 'Demo',
+    district: 'Demo',
+  );
 
   static const List<String> cities = ['Osmaniye', 'Adana', 'Hatay'];
 
@@ -861,7 +869,9 @@ class SchoolsData {
 
   static SchoolInfo? byCode(String? code) {
     if (code == null || code.trim().isEmpty) return null;
-    return _byCode[code.trim()];
+    final trimmed = code.trim();
+    if (trimmed.toLowerCase() == demoCode) return demoSchool;
+    return _byCode[trimmed];
   }
 
   static String shortLabel(String? code) {

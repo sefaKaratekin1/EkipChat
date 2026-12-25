@@ -11,9 +11,11 @@ class AppState extends ChangeNotifier {
 
   AppThemePreference _themePreference = AppThemePreference.system;
   AppLanguage _language = AppLanguage.tr;
+  bool _hasExplicitLanguage = false;
 
   AppThemePreference get themePreference => _themePreference;
   AppLanguage get language => _language;
+  bool get hasExplicitLanguage => _hasExplicitLanguage;
   Locale get locale => Locale(_language == AppLanguage.tr ? 'tr' : 'en');
   AppStrings get strings => AppStrings(_language);
 
@@ -47,12 +49,24 @@ class AppState extends ChangeNotifier {
     final langStr = prefs.getString(_prefLang);
     if (langStr == 'en') {
       _language = AppLanguage.en;
+      _hasExplicitLanguage = true;
     } else if (langStr == 'tr') {
       _language = AppLanguage.tr;
+      _hasExplicitLanguage = true;
     } else {
       _language = detectDeviceLanguage();
+      _hasExplicitLanguage = false;
     }
     notifyListeners();
+  }
+
+  void syncWithDeviceLanguageIfAuto() {
+    if (_hasExplicitLanguage) return;
+    final detected = detectDeviceLanguage();
+    if (detected != _language) {
+      _language = detected;
+      notifyListeners();
+    }
   }
 
   Future<void> setThemePreference(AppThemePreference pref) async {
@@ -64,6 +78,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> setLanguage(AppLanguage lang) async {
     _language = lang;
+    _hasExplicitLanguage = true;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefLang, lang.name);

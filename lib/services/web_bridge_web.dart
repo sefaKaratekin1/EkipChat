@@ -77,6 +77,9 @@ external JSPromise<JSString> _jsProbeVideoBytes(
   String mimeType,
 );
 
+@JS('ekipConsumeDemoLogin')
+external String _jsConsumeDemoLogin();
+
 String getWebNotificationPermission() {
   try {
     return _jsGetNotifPerm();
@@ -271,6 +274,26 @@ Future<Map<String, dynamic>?> probeWebVideoBytes(
       return Map<String, dynamic>.from(decoded);
     }
     return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+Map<String, String>? consumeWebDemoLogin() {
+  try {
+    final raw = _jsConsumeDemoLogin();
+    if (raw.isEmpty) return null;
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) return null;
+    final u = (decoded['u'] ?? '').toString().trim();
+    final p = (decoded['p'] ?? '').toString();
+    final ts = decoded['ts'];
+    if (u.isEmpty || p.isEmpty) return null;
+    if (ts is num) {
+      final ageMs = DateTime.now().millisecondsSinceEpoch - ts.toInt();
+      if (ageMs < -60000 || ageMs > 5 * 60 * 1000) return null;
+    }
+    return <String, String>{'username': u, 'password': p};
   } catch (_) {
     return null;
   }

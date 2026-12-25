@@ -401,9 +401,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ? null
                     : () async {
                         if (newCtrl.text != confirmCtrl.text) {
-                          setModalState(() => errorObj = const FriendlyError(
-                                message: 'Yeni şifreler birbiriyle eşleşmiyor.',
-                              ));
+                          setModalState(
+                            () => errorObj = FriendlyError(
+                              message: s.isTr
+                                  ? 'Yeni şifreler birbiriyle eşleşmiyor.'
+                                  : 'New passwords do not match.',
+                            ),
+                          );
                           return;
                         }
                         setModalState(() {
@@ -432,7 +436,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           );
                         } catch (e) {
-                          setModalState(() => errorObj = FriendlyError.from(e));
+                          setModalState(
+                            () => errorObj = FriendlyError.from(e, isTr: s.isTr),
+                          );
                         } finally {
                           if (ctx.mounted) setModalState(() => saving = false);
                         }

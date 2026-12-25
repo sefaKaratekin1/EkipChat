@@ -1,3 +1,4 @@
+import 'package:ekip_chat/data/schools_data.dart';
 import 'package:ekip_chat/l10n/app_strings.dart';
 import 'package:ekip_chat/services/app_state.dart';
 import 'package:flutter/widgets.dart';
@@ -51,6 +52,14 @@ void main() {
       final stateAuto = AppState();
       await stateAuto.load();
       expect(stateAuto.language, AppState.detectDeviceLanguage());
+    });
+  });
+
+  group('SchoolsData demo school', () {
+    test('resolves demo code to DEMO without exposing it in public list', () {
+      expect(SchoolsData.shortLabel('demo'), 'DEMO');
+      expect(SchoolsData.fullLabel('demo'), 'DEMO');
+      expect(SchoolsData.filter().any((s) => s.code == 'demo'), isFalse);
     });
   });
 }

@@ -766,6 +766,16 @@
           }
         }
       };
+      window.ekipConsumeDemoLogin = function () {
+        try {
+          var raw = window.sessionStorage.getItem('ekipchat_demo_autologin');
+          if (!raw) return '';
+          window.sessionStorage.removeItem('ekipchat_demo_autologin');
+          return raw;
+        } catch (_) {
+          return '';
+        }
+      };
     })();
   </script>
 </head>
