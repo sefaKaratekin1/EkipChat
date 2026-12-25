@@ -63,6 +63,7 @@ class _FeedScreenState extends State<FeedScreen> {
   Timer? _visibilityTimer;
   int _lastScrollCheckMs = 0;
   bool _wasEligibleToAutoPlay = false;
+  bool _isAtTop = true;
 
   bool get _isAudioEligible {
     final a = widget.feedAudioController;
@@ -114,7 +115,14 @@ class _FeedScreenState extends State<FeedScreen> {
       _musicPostKeys.putIfAbsent(postId, () => GlobalKey());
 
   void _onFeedScroll() {
-    if (!mounted || !_isAudioEligible) return;
+    if (!mounted) return;
+    if (_scrollController.hasClients) {
+      final atTop = _scrollController.offset <= 24.0;
+      if (atTop != _isAtTop) {
+        setState(() => _isAtTop = atTop);
+      }
+    }
+    if (!_isAudioEligible) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     if (nowMs - _lastScrollCheckMs >= 50) {
       _lastScrollCheckMs = nowMs;
@@ -1243,8 +1251,210 @@ class _FeedScreenState extends State<FeedScreen> {
     );
   }
 
+  Widget _buildActionButtons() {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        HigPointer(
+          child: CupertinoButton(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            minimumSize: const Size(34, 34),
+            onPressed: _openPeopleAndCloseFriendsSheet,
+            child: const Icon(
+              CupertinoIcons.star_circle_fill,
+              color: CupertinoColors.systemGreen,
+              size: 26,
+            ),
+          ),
+        ),
+        HigPointer(
+          child: CupertinoButton(
+            padding: const EdgeInsets.only(left: 4),
+            minimumSize: const Size(34, 34),
+            onPressed: _openCreatePostSheet,
+            child: const Icon(
+              CupertinoIcons.add,
+              size: 28,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildScopeSwitch(BuildContext context, String activeScope) {
+    final s = AppStrings.of(context);
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: CupertinoColors.tertiarySystemFill.resolveFrom(context),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _ScopeTabButton(
+              label: s.isTr ? 'Okulum' : 'My School',
+              selected: activeScope == 'school',
+              onTap: () {
+                if (activeScope == 'school') return;
+                HapticFeedback.selectionClick();
+                unawaited(widget.feedService.refreshFeed(scope: 'school'));
+              },
+            ),
+          ),
+          Expanded(
+            child: _ScopeTabButton(
+              label: s.isTr ? 'Tamamı' : 'All',
+              selected: activeScope == 'all',
+              onTap: () {
+                if (activeScope == 'all') return;
+                HapticFeedback.selectionClick();
+                unawaited(widget.feedService.refreshFeed(scope: 'all'));
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildModSchoolPicker(BuildContext context, String? effectiveSchool) {
+    return HigHoverSurface(
+      onTap: () async {
+        final picked = await showSchoolPickerSheet(
+          context,
+          selectedCode: effectiveSchool,
+          title: 'Okul Keşfeti (MOD)',
+        );
+        if (picked != null && mounted) {
+          unawaited(
+            widget.feedService.refreshFeed(
+              scope: 'school',
+              schoolCode: picked.code,
+            ),
+          );
+        }
+      },
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      borderRadius: BorderRadius.circular(12),
+      baseColor: CupertinoColors.systemIndigo.withValues(alpha: 0.12),
+      child: Row(
+        children: [
+          const Icon(
+            CupertinoIcons.building_2_fill,
+            size: 16,
+            color: CupertinoColors.systemIndigo,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              effectiveSchool != null
+                  ? '${SchoolsData.fullLabel(effectiveSchool)} (MOD görünümü)'
+                  : 'İncelemek için okul seç',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: CupertinoColors.systemIndigo,
+              ),
+            ),
+          ),
+          const Icon(
+            CupertinoIcons.chevron_down,
+            size: 14,
+            color: CupertinoColors.systemIndigo,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDesktopDiscoverPanel(
+    BuildContext context, {
+    required String activeScope,
+    required String activeFilter,
+    required bool isMod,
+    required String? effectiveSchool,
+  }) {
+    final s = AppStrings.of(context);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color:
+            CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: CupertinoColors.separator.resolveFrom(context),
+          width: 0.5,
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(
+              s.isTr ? 'Keşfet' : 'Discover',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.3,
+                color: CupertinoColors.secondaryLabel.resolveFrom(context),
+              ),
+            ),
+          ),
+          _buildScopeSwitch(context, activeScope),
+          if (activeScope == 'school' && isMod) ...[
+            const SizedBox(height: 8),
+            _buildModSchoolPicker(context, effectiveSchool),
+          ],
+          const SizedBox(height: 10),
+          _DesktopFilterTile(
+            icon: CupertinoIcons.sparkles,
+            label: s.isTr ? 'Tümü' : 'All',
+            selected: activeFilter == 'all',
+            onTap: () {
+              if (activeFilter == 'all') return;
+              HapticFeedback.selectionClick();
+              unawaited(widget.feedService.refreshFeed(filter: 'all'));
+            },
+          ),
+          const SizedBox(height: 4),
+          _DesktopFilterTile(
+            icon: CupertinoIcons.person_2_fill,
+            label: s.isTr ? 'Takip Edilenler' : 'Following',
+            selected: activeFilter == 'following',
+            onTap: () {
+              if (activeFilter == 'following') return;
+              HapticFeedback.selectionClick();
+              unawaited(widget.feedService.refreshFeed(filter: 'following'));
+            },
+          ),
+          const SizedBox(height: 4),
+          _DesktopFilterTile(
+            icon: CupertinoIcons.star_fill,
+            label: s.isTr ? 'Yakın Arkadaşlar' : 'Close Friends',
+            selected: activeFilter == 'close_friends',
+            accentColor: CupertinoColors.systemGreen,
+            onTap: () {
+              if (activeFilter == 'close_friends') return;
+              HapticFeedback.selectionClick();
+              unawaited(
+                widget.feedService.refreshFeed(filter: 'close_friends'),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     final me = widget.authService.currentProfile;
     final posts = widget.feedService.posts;
     final activeFilter = widget.feedService.activeFilter;
@@ -1253,304 +1463,337 @@ class _FeedScreenState extends State<FeedScreen> {
     final isMod = me?.isModerator == true;
     final bottomPad = MediaQuery.paddingOf(context).bottom;
 
-    return CupertinoPageScaffold(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680),
-          child: NotificationListener<ScrollNotification>(
-            onNotification: (notification) {
-              if (notification.metrics.axis != Axis.vertical) {
-                return false;
-              }
-              if (notification is ScrollEndNotification) {
-                _visibilityTimer?.cancel();
-                _evaluateMusicVisibility(allowStartNew: true);
-              } else if (notification is ScrollUpdateNotification) {
-                _onFeedScroll();
-              }
-              return false;
-            },
-            child: CustomScrollView(
-              key: _feedViewportKey,
-              controller: _scrollController,
-              slivers: [
-                CupertinoSliverNavigationBar(
-                  largeTitle: const Text('EkipChat'),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      HigPointer(
-                        child: CupertinoButton(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          minimumSize: const Size(34, 34),
-                          onPressed: _openPeopleAndCloseFriendsSheet,
-                          child: const Icon(
-                            CupertinoIcons.star_circle_fill,
-                            color: CupertinoColors.systemGreen,
-                            size: 25,
-                          ),
-                        ),
-                      ),
-                      HigPointer(
-                        child: CupertinoButton(
-                          padding: const EdgeInsets.only(left: 4),
-                          minimumSize: const Size(34, 34),
-                          onPressed: _openCreatePostSheet,
-                          child: const Icon(
-                            CupertinoIcons.add,
-                            size: 27,
-                          ),
-                        ),
-                      ),
-                    ],
+    List<Widget> buildFeedContentSlivers() {
+      return [
+        if (widget.feedService.error != null)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 6,
+              ),
+              child: Text(
+                widget.feedService.error!,
+                style: const TextStyle(
+                  color: CupertinoColors.systemRed,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          ),
+        if (widget.feedService.isLoading && posts.isEmpty)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 28 + bottomPad),
+            sliver: const HigFeedSkeletonSliver(),
+          )
+        else if (posts.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(28, 0, 28, 24 + bottomPad),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    CupertinoIcons.sparkles,
+                    size: 52,
+                    color:
+                        CupertinoColors.tertiaryLabel.resolveFrom(context),
                   ),
-                ),
-                CupertinoSliverRefreshControl(
-                  onRefresh: () async {
-                    await widget.feedService.refreshSocialGraph();
-                    await widget.feedService.refreshFeed();
-                  },
-                ),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: CupertinoColors.tertiarySystemFill
-                                .resolveFrom(context),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Row(
+                  const SizedBox(height: 12),
+                  Text(
+                    s.isTr ? 'Akış Henüz Boş' : 'No Posts Yet',
+                    style: const TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    activeFilter == 'close_friends'
+                        ? (s.isTr
+                            ? 'Yakın arkadaşlara özel henüz gönderi yok. Sağ üstteki yıldız simgesinden Yakın Arkadaşlarını düzenleyebilirsin.'
+                            : 'No close friends posts yet. Use the star icon at the top right to manage your Close Friends list.')
+                        : (s.isTr
+                            ? 'Sağ üstteki + butonundan ilk gönderini paylaşabilir veya yıldız simgesinden arkadaşlarını takip edebilirsin.'
+                            : 'Tap the + button at the top right to share your first post or the star icon to follow friends.'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: CupertinoColors.secondaryLabel
+                          .resolveFrom(context),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 28 + bottomPad),
+            sliver: SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final post = posts[index];
+                  final isOwn = post.authorId == me?.id;
+                  final canDelete = isOwn || (me?.isModerator == true);
+                  final isFollowingAuthor =
+                      widget.feedService.isFollowing(post.authorId);
+
+                  return Container(
+                    key: post.hasMusic ? _musicKeyFor(post.id) : null,
+                    child: _FeedPostCard(
+                      post: post,
+                      feedService: widget.feedService,
+                      audioController: widget.feedAudioController,
+                      isOwn: isOwn,
+                      canDelete: canDelete,
+                      isFollowingAuthor: isFollowingAuthor,
+                      relativeTime: _formatFeedRelativeTime(post.createdAt),
+                      onToggleFollow: isOwn
+                          ? null
+                          : () async {
+                              try {
+                                await widget.feedService
+                                    .toggleFollow(post.authorId);
+                              } catch (e) {
+                                if (mounted) _showError(e.toString());
+                              }
+                            },
+                      onToggleLike: () async {
+                        try {
+                          await widget.feedService.toggleLike(post);
+                        } catch (e) {
+                          if (mounted) _showError(e.toString());
+                        }
+                      },
+                      onOpenComments: () => _openCommentsSheet(post),
+                      onDelete: canDelete
+                          ? () => _confirmDeletePost(post)
+                          : null,
+                    ),
+                  );
+                },
+                childCount: posts.length,
+              ),
+            ),
+          ),
+      ];
+    }
+
+    Widget wrapScrollListener(Widget child) {
+      return NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (notification.metrics.axis != Axis.vertical) {
+            return false;
+          }
+          if (notification is ScrollEndNotification) {
+            _visibilityTimer?.cancel();
+            _evaluateMusicVisibility(allowStartNew: true);
+          } else if (notification is ScrollUpdateNotification) {
+            _onFeedScroll();
+          }
+          return false;
+        },
+        child: child,
+      );
+    }
+
+    return CupertinoPageScaffold(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWideDesktop = constraints.maxWidth >= 900;
+          if (!isWideDesktop) {
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: wrapScrollListener(
+                  CustomScrollView(
+                    key: _feedViewportKey,
+                    controller: _scrollController,
+                    slivers: [
+                      CupertinoSliverNavigationBar(
+                        largeTitle: const Text('EkipChat'),
+                        trailing: _buildActionButtons(),
+                      ),
+                      CupertinoSliverRefreshControl(
+                        onRefresh: () async {
+                          await widget.feedService.refreshSocialGraph();
+                          await widget.feedService.refreshFeed();
+                        },
+                      ),
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Expanded(
-                                child: _ScopeTabButton(
-                                  label: 'Okulum',
-                                  selected: activeScope == 'school',
-                                  onTap: () {
-                                    if (activeScope == 'school') return;
+                              _buildScopeSwitch(context, activeScope),
+                              if (activeScope == 'school' && isMod) ...[
+                                const SizedBox(height: 8),
+                                _buildModSchoolPicker(context, effectiveSchool),
+                              ],
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                width: double.infinity,
+                                child: CupertinoSlidingSegmentedControl<String>(
+                                  groupValue: activeFilter,
+                                  onValueChanged: (v) {
+                                    if (v == null || v == activeFilter) return;
                                     HapticFeedback.selectionClick();
                                     unawaited(
-                                      widget.feedService
-                                          .refreshFeed(scope: 'school'),
+                                      widget.feedService.refreshFeed(filter: v),
                                     );
                                   },
-                                ),
-                              ),
-                              Expanded(
-                                child: _ScopeTabButton(
-                                  label: 'Tamamı',
-                                  selected: activeScope == 'all',
-                                  onTap: () {
-                                    if (activeScope == 'all') return;
-                                    HapticFeedback.selectionClick();
-                                    unawaited(
-                                      widget.feedService
-                                          .refreshFeed(scope: 'all'),
-                                    );
+                                  children: {
+                                    'all': HigSegmentLabel(
+                                      s.isTr ? 'Tümü' : 'All',
+                                    ),
+                                    'following': HigSegmentLabel(
+                                      s.isTr ? 'Takip Edilenler' : 'Following',
+                                    ),
+                                    'close_friends': HigSegmentLabel(
+                                      s.isTr
+                                          ? 'Yakın Arkadaşlar'
+                                          : 'Close Friends',
+                                    ),
                                   },
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        if (activeScope == 'school' && isMod) ...[
-                          const SizedBox(height: 8),
-                          HigHoverSurface(
-                            onTap: () async {
-                              final picked = await showSchoolPickerSheet(
-                                context,
-                                selectedCode: effectiveSchool,
-                                title: 'Okul Keşfeti (MOD)',
-                              );
-                              if (picked != null && mounted) {
-                                unawaited(
-                                  widget.feedService.refreshFeed(
-                                    scope: 'school',
-                                    schoolCode: picked.code,
-                                  ),
+                      ),
+                      ...buildFeedContentSlivers(),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+
+          final panelWidth = constraints.maxWidth >= 1120
+              ? ((constraints.maxWidth - 620) / 2 - 28).clamp(212.0, 256.0)
+              : 220.0;
+          final desktopScroll = wrapScrollListener(
+            CustomScrollView(
+              key: _feedViewportKey,
+              controller: _scrollController,
+              slivers: [
+                const SliverToBoxAdapter(child: SizedBox(height: 68)),
+                CupertinoSliverRefreshControl(
+                  onRefresh: () async {
+                    await widget.feedService.refreshSocialGraph();
+                    await widget.feedService.refreshFeed();
+                  },
+                ),
+                ...buildFeedContentSlivers(),
+              ],
+            ),
+          );
+
+          return SafeArea(
+            child: Stack(
+              children: [
+                if (constraints.maxWidth >= 1120)
+                  Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 620),
+                      child: desktopScroll,
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(left: 20, right: 244),
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 620),
+                        child: desktopScroll,
+                      ),
+                    ),
+                  ),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOut,
+                    padding: const EdgeInsets.fromLTRB(24, 12, 20, 10),
+                    decoration: BoxDecoration(
+                      color: _isAtTop
+                          ? CupertinoColors.transparent
+                          : CupertinoTheme.of(context).barBackgroundColor,
+                      border: Border(
+                        bottom: BorderSide(
+                          color: _isAtTop
+                              ? CupertinoColors.transparent
+                              : CupertinoColors.separator.resolveFrom(context),
+                          width: 0.5,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        HigPointer(
+                          child: GestureDetector(
+                            onTap: () {
+                              if (_scrollController.hasClients) {
+                                _scrollController.animateTo(
+                                  0,
+                                  duration: const Duration(milliseconds: 260),
+                                  curve: Curves.easeOutCubic,
                                 );
                               }
                             },
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
+                            child: const Text(
+                              'EkipChat',
+                              style: TextStyle(
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.6,
+                              ),
                             ),
-                            borderRadius: BorderRadius.circular(12),
-                            baseColor: CupertinoColors.systemIndigo
-                                .withValues(alpha: 0.12),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  CupertinoIcons.building_2_fill,
-                                  size: 16,
-                                  color: CupertinoColors.systemIndigo,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    effectiveSchool != null
-                                        ? '${SchoolsData.fullLabel(effectiveSchool)} (MOD görünümü)'
-                                        : 'İncelemek için okul seç',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: CupertinoColors.systemIndigo,
-                                    ),
-                                  ),
-                                ),
-                                const Icon(
-                                  CupertinoIcons.chevron_down,
-                                  size: 14,
-                                  color: CupertinoColors.systemIndigo,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          width: double.infinity,
-                          child: CupertinoSlidingSegmentedControl<String>(
-                            groupValue: activeFilter,
-                            onValueChanged: (v) {
-                              if (v == null || v == activeFilter) return;
-                              HapticFeedback.selectionClick();
-                              unawaited(
-                                widget.feedService.refreshFeed(filter: v),
-                              );
-                            },
-                            children: const {
-                              'all': HigSegmentLabel('Tümü'),
-                              'following': HigSegmentLabel('Takip Edilenler'),
-                              'close_friends':
-                                  HigSegmentLabel('Yakın Arkadaşlar'),
-                            },
                           ),
                         ),
+                        const Spacer(),
+                        _buildActionButtons(),
                       ],
                     ),
                   ),
                 ),
-                if (widget.feedService.error != null)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 6,
-                      ),
-                      child: Text(
-                        widget.feedService.error!,
-                        style: const TextStyle(
-                          color: CupertinoColors.systemRed,
-                          fontSize: 13,
+                Positioned(
+                  top: 72,
+                  right: 18,
+                  width: panelWidth,
+                  child: IgnorePointer(
+                    ignoring: !_isAtTop,
+                    child: AnimatedSlide(
+                      offset:
+                          _isAtTop ? Offset.zero : const Offset(0.14, -0.04),
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                      child: AnimatedOpacity(
+                        opacity: _isAtTop ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOut,
+                        child: _buildDesktopDiscoverPanel(
+                          context,
+                          activeScope: activeScope,
+                          activeFilter: activeFilter,
+                          isMod: isMod,
+                          effectiveSchool: effectiveSchool,
                         ),
                       ),
                     ),
                   ),
-                if (widget.feedService.isLoading && posts.isEmpty)
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(16, 4, 16, 28 + bottomPad),
-                    sliver: const HigFeedSkeletonSliver(),
-                  )
-                else if (posts.isEmpty)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(28, 0, 28, 24 + bottomPad),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            CupertinoIcons.sparkles,
-                            size: 52,
-                            color: CupertinoColors.tertiaryLabel
-                                .resolveFrom(context),
-                          ),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'Akış Henüz Boş',
-                            style: TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            activeFilter == 'close_friends'
-                                ? 'Yakın arkadaşlara özel henüz gönderi yok. Sağ üstteki yıldız simgesinden Yakın Arkadaşlarını düzenleyebilirsin.'
-                                : 'Sağ üstteki + butonundan ilk gönderini paylaşabilir veya yıldız simgesinden arkadaşlarını takip edebilirsin.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: CupertinoColors.secondaryLabel
-                                  .resolveFrom(context),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(16, 4, 16, 28 + bottomPad),
-                    sliver: SliverList(
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) {
-                          final post = posts[index];
-                          final isOwn = post.authorId == me?.id;
-                          final canDelete = isOwn || (me?.isModerator == true);
-                          final isFollowingAuthor =
-                              widget.feedService.isFollowing(post.authorId);
-
-                          return Container(
-                            key: post.hasMusic ? _musicKeyFor(post.id) : null,
-                            child: _FeedPostCard(
-                              post: post,
-                              feedService: widget.feedService,
-                              audioController: widget.feedAudioController,
-                              isOwn: isOwn,
-                              canDelete: canDelete,
-                              isFollowingAuthor: isFollowingAuthor,
-                              relativeTime:
-                                  _formatFeedRelativeTime(post.createdAt),
-                              onToggleFollow: isOwn
-                                  ? null
-                                  : () async {
-                                      try {
-                                        await widget.feedService
-                                            .toggleFollow(post.authorId);
-                                      } catch (e) {
-                                        if (mounted) _showError(e.toString());
-                                      }
-                                    },
-                              onToggleLike: () async {
-                                try {
-                                  await widget.feedService.toggleLike(post);
-                                } catch (e) {
-                                  if (mounted) _showError(e.toString());
-                                }
-                              },
-                              onOpenComments: () => _openCommentsSheet(post),
-                              onDelete: canDelete
-                                  ? () => _confirmDeletePost(post)
-                                  : null,
-                            ),
-                          );
-                        },
-                        childCount: posts.length,
-                      ),
-                    ),
-                  ),
+                ),
               ],
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -3252,6 +3495,61 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _DesktopFilterTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  const _DesktopFilterTile({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    this.accentColor = CupertinoColors.systemBlue,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fgColor = selected
+        ? accentColor
+        : CupertinoColors.label.resolveFrom(context);
+    return HigHoverSurface(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      borderRadius: BorderRadius.circular(10),
+      baseColor: selected
+          ? accentColor.withValues(alpha: 0.14)
+          : CupertinoColors.transparent,
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            size: 16,
+            color: selected
+                ? accentColor
+                : CupertinoColors.secondaryLabel.resolveFrom(context),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: fgColor,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
