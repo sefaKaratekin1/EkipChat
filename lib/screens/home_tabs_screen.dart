@@ -718,7 +718,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                 _railItem(
                   context,
                   icon: CupertinoIcons.tickets_fill,
-                  label: 'Destek',
+                  label: s.tabSupport,
                   selected: navIndex == 3,
                   onTap: () {
                     setState(() => _desktopNavIndex = 3);

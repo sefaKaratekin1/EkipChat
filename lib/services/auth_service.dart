@@ -482,6 +482,11 @@ class AuthService extends ChangeNotifier {
     if (profile == null || bundle == null) {
       throw const AuthExceptionFriendly('Oturum açık değil.');
     }
+    if (profile.username.toLowerCase() == 'embarko_judge') {
+      throw const AuthExceptionFriendly(
+        'Demo hesabının şifresi değiştirilemez.',
+      );
+    }
     if (newPassword.length < 6) {
       throw const AuthExceptionFriendly('Yeni şifre en az 6 karakter olmalı.');
     }

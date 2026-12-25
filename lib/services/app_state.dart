@@ -23,6 +23,18 @@ class AppState extends ChangeNotifier {
         AppThemePreference.dark => Brightness.dark,
       };
 
+  static AppLanguage detectLanguageFromLocale(Locale? locale) {
+    final code = (locale?.languageCode ?? '').toLowerCase();
+    return code == 'tr' ? AppLanguage.tr : AppLanguage.en;
+  }
+
+  static AppLanguage detectDeviceLanguage() {
+    final dispatcher = WidgetsBinding.instance.platformDispatcher;
+    final primary =
+        dispatcher.locales.isNotEmpty ? dispatcher.locales.first : dispatcher.locale;
+    return detectLanguageFromLocale(primary);
+  }
+
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final themeStr = prefs.getString(_prefTheme);
@@ -33,7 +45,13 @@ class AppState extends ChangeNotifier {
     };
 
     final langStr = prefs.getString(_prefLang);
-    _language = langStr == 'en' ? AppLanguage.en : AppLanguage.tr;
+    if (langStr == 'en') {
+      _language = AppLanguage.en;
+    } else if (langStr == 'tr') {
+      _language = AppLanguage.tr;
+    } else {
+      _language = detectDeviceLanguage();
+    }
     notifyListeners();
   }
 

@@ -8,6 +8,7 @@ import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../theme/hig_theme.dart';
+import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
@@ -113,19 +114,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      showCupertinoDialog<void>(
-        context: context,
-        builder: (ctx) => CupertinoAlertDialog(
-          title: Text(s.errorTitle),
-          content: Text(e.toString()),
-          actions: [
-            CupertinoDialogAction(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(s.ok),
-            ),
-          ],
-        ),
-      );
+      showFriendlyErrorDialog(context, e);
     } finally {
       if (mounted) setState(() => _creating = false);
     }

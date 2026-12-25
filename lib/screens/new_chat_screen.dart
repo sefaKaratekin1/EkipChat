@@ -5,6 +5,7 @@ import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
+import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
@@ -75,19 +76,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      showCupertinoDialog<void>(
-        context: context,
-        builder: (ctx) => CupertinoAlertDialog(
-          title: Text(AppStrings.of(context).errorTitle),
-          content: Text(e.toString()),
-          actions: [
-            CupertinoDialogAction(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(AppStrings.of(context).ok),
-            ),
-          ],
-        ),
-      );
+      showFriendlyErrorDialog(context, e);
     } finally {
       if (mounted) setState(() => _opening = false);
     }

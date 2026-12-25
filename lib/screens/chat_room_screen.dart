@@ -15,6 +15,7 @@ import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../services/web_bridge.dart';
+import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_context_menu.dart';
 import '../widgets/hig_hover.dart';
@@ -352,7 +353,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
       }
     } catch (e) {
       if (mounted) {
-        _showError(e.toString());
+        _showError(e);
       }
     } finally {
       if (mounted) {
@@ -422,7 +423,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
       setState(() => _replyingTo = null);
       _scrollToBottom();
     } catch (e) {
-      if (mounted) _showError(e.toString());
+      if (mounted) _showError(e);
     } finally {
       if (mounted) setState(() => _uploadingMedia = false);
     }
@@ -472,7 +473,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
       setState(() => _replyingTo = null);
       _scrollToBottom();
     } catch (e) {
-      if (mounted) _showError(e.toString());
+      if (mounted) _showError(e);
     } finally {
       if (mounted) setState(() => _uploadingMedia = false);
     }
@@ -516,7 +517,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
       });
       setState(() => _isRecording = true);
     } catch (e) {
-      if (mounted) _showError(e.toString());
+      if (mounted) _showError(e);
     }
   }
 
@@ -567,7 +568,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
       setState(() => _replyingTo = null);
       _scrollToBottom();
     } catch (e) {
-      if (mounted) _showError(e.toString());
+      if (mounted) _showError(e);
     } finally {
       if (mounted) setState(() => _uploadingMedia = false);
     }
@@ -594,7 +595,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
       await widget.chatService.toggleReaction(message: msg, emoji: emoji);
     } catch (e) {
       if (mounted) {
-        _showError(e.toString());
+        _showError(e);
       }
     }
   }
@@ -927,7 +928,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                             try {
                               await widget.chatService.deleteMessage(msg);
                             } catch (e) {
-                              if (mounted) _showError(e.toString());
+                              if (mounted) _showError(e);
                             }
                           },
                           child: Text(s.deleteForEveryone),
@@ -940,7 +941,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                             try {
                               await widget.chatService.adminDeleteMessage(msg);
                             } catch (e) {
-                              if (mounted) _showError(e.toString());
+                              if (mounted) _showError(e);
                             }
                           },
                           child: Text('${s.deleteForEveryone} (${s.adminBadge})'),
@@ -979,7 +980,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
         if (mounted) setState(() => _recentlyHiddenMessage = null);
       });
     } catch (e) {
-      if (mounted) _showError(e.toString());
+      if (mounted) _showError(e);
     }
   }
 
@@ -991,7 +992,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     try {
       await widget.chatService.restoreMessageForMe(msg);
     } catch (e) {
-      if (mounted) _showError(e.toString());
+      if (mounted) _showError(e);
     }
   }
 
@@ -1051,7 +1052,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
             try {
               await widget.chatService.deleteMessage(msg);
             } catch (e) {
-              if (mounted) _showError(e.toString());
+              if (mounted) _showError(e);
             }
           },
         ),
@@ -1064,7 +1065,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
             try {
               await widget.chatService.adminDeleteMessage(msg);
             } catch (e) {
-              if (mounted) _showError(e.toString());
+              if (mounted) _showError(e);
             }
           },
         ),
@@ -1207,21 +1208,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
     );
   }
 
-  void _showError(String msg) {
-    final s = AppStrings.of(context);
-    showCupertinoDialog<void>(
-      context: context,
-      builder: (ctx) => CupertinoAlertDialog(
-        title: Text(s.errorTitle),
-        content: Text(msg),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(s.ok),
-          ),
-        ],
-      ),
-    );
+  void _showError(Object error) {
+    showFriendlyErrorDialog(context, error);
   }
 
   String _senderName(ConversationItem? conv, String senderId) {

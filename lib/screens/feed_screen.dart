@@ -16,6 +16,7 @@ import '../services/image_metadata_stripper.dart';
 import '../services/video_helper.dart';
 import '../widgets/feed_music_picker.dart';
 import '../widgets/feed_video_player.dart';
+import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/hig_skeleton.dart';
@@ -216,21 +217,8 @@ class _FeedScreenState extends State<FeedScreen> {
     }
   }
 
-  void _showError(String msg) {
-    final s = AppStrings.of(context);
-    showCupertinoDialog<void>(
-      context: context,
-      builder: (ctx) => CupertinoAlertDialog(
-        title: Text(s.errorTitle),
-        content: Text(msg),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(s.ok),
-          ),
-        ],
-      ),
-    );
+  void _showError(Object error) {
+    showFriendlyErrorDialog(context, error);
   }
 
   Future<void> _runWithSuspendedFeedAudio(Future<void> Function() action) async {

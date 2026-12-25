@@ -12,6 +12,7 @@ import '../services/notification_service.dart';
 import '../services/push_service.dart';
 import '../services/web_bridge.dart';
 import '../theme/hig_theme.dart';
+import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
@@ -378,7 +379,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final currentCtrl = TextEditingController();
     final newCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
-    String? errorMsg;
+    FriendlyError? errorObj;
     var saving = false;
 
     showCupertinoModalPopup<void>(
@@ -400,13 +401,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ? null
                     : () async {
                         if (newCtrl.text != confirmCtrl.text) {
-                          setModalState(() =>
-                              errorMsg = 'Yeni şifreler birbiriyle eşleşmiyor.');
+                          setModalState(() => errorObj = const FriendlyError(
+                                message: 'Yeni şifreler birbiriyle eşleşmiyor.',
+                              ));
                           return;
                         }
                         setModalState(() {
                           saving = true;
-                          errorMsg = null;
+                          errorObj = null;
                         });
                         try {
                           await widget.authService.changePassword(
@@ -430,7 +432,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           );
                         } catch (e) {
-                          setModalState(() => errorMsg = e.toString());
+                          setModalState(() => errorObj = FriendlyError.from(e));
                         } finally {
                           if (ctx.mounted) setModalState(() => saving = false);
                         }
@@ -471,11 +473,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ],
                   ),
-                  if (errorMsg != null)
+                  if (errorObj != null)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Text(
-                        errorMsg!,
+                      child: FriendlyErrorText(
+                        error: errorObj!,
                         style: const TextStyle(
                           color: CupertinoColors.systemRed,
                           fontSize: 14,

@@ -1,0 +1,14 @@
+{
+  "name": "ekipchat-embarko",
+  "version": "1.0.37",
+  "description": "EkipChat Web PWA server configured for Embarko deployment",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {}
+}

@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>EkipChat — End-to-End Encrypted School Messaging & Social Platform</title>
+  <meta name="description" content="EkipChat combines Signal-style E2EE messaging, WebRTC HD voice/video calls, school-scoped social feeds, and zero-knowledge encrypted media across Web, Android, and iOS." />
+  <style>
+    :root {
+      --bg: #f5f5f7;
+      --surface: #ffffff;
+      --surface-alt: #eef0f4;
+      --text: #1d1d1f;
+      --muted: #6e6e73;
+      --border: rgba(0, 0, 0, 0.08);
+      --blue: #007aff;
+      --blue-hover: #0066d6;
+      --green: #34c759;
+      --purple: #af52de;
+      --pink: #ff2d55;
+      --orange: #ff9500;
+      --radius: 20px;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.06);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #000000;
+        --surface: #1c1c1e;
+        --surface-alt: #2c2c2e;
+        --text: #f5f5f7;
+        --muted: #98989d;
+        --border: rgba(255, 255, 255, 0.12);
+        --blue: #0a84ff;
+        --blue-hover: #409cff;
+        --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 24px 20px 64px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 24px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 20px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #007aff, #5856d6);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-size: 19px;
+      font-weight: 800;
+      box-shadow: 0 6px 16px rgba(0, 122, 255, 0.35);
+    }
+
+    .lang-toggle {
+      display: inline-flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .lang-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.18s ease, color 0.18s ease;
+    }
+
+    .lang-btn.active {
+      background: var(--blue);
+      color: #fff;
+    }
+
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 28px;
+      padding: 44px 32px;
+      box-shadow: var(--shadow);
+      text-align: center;
+      margin-bottom: 28px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(0, 122, 255, 0.12);
+      color: var(--blue);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 14px;
+      border-radius: 999px;
+      margin-bottom: 18px;
+    }
+
+    .pill-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+    }
+
+    h1 {
+      font-size: clamp(30px, 5vw, 50px);
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+      font-weight: 800;
+      max-width: 780px;
+      margin: 0 auto 16px;
+    }
+
+    .subtitle {
+      font-size: clamp(16px, 2.2vw, 19px);
+      color: var(--muted);
+      max-width: 680px;
+      margin: 0 auto 28px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 13px 22px;
+      border-radius: 14px;
+      font-size: 15px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: transform 0.14s ease, background 0.18s ease, opacity 0.18s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.98);
+    }
+
+    .btn-primary {
+      background: var(--blue);
+      color: #fff;
+      box-shadow: 0 8px 20px rgba(0, 122, 255, 0.3);
+    }
+
+    .btn-primary:hover {
+      background: var(--blue-hover);
+    }
+
+    .btn-secondary {
+      background: var(--surface-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .btn-secondary:hover {
+      opacity: 0.88;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-top: 32px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+    }
+
+    .stat-val {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    .stat-label {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.03);
+    }
+
+    .card-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      font-size: 20px;
+      margin-bottom: 14px;
+    }
+
+    .card h2 {
+      font-size: 18px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      letter-spacing: -0.01em;
+    }
+
+    .card p {
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+
+    .judge-card {
+      background: var(--surface);
+      border: 1px solid rgba(0, 122, 255, 0.28);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+      margin-bottom: 24px;
+      box-shadow: 0 6px 20px rgba(0, 122, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .judge-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .judge-title {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .judge-desc {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .cred-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+    }
+
+    .cred-box {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .cred-meta {
+      min-width: 0;
+    }
+
+    .cred-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    .cred-value {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      overflow-wrap: anywhere;
+    }
+
+    .copy-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--blue);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 10px;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.16s ease, color 0.16s ease;
+    }
+
+    .copy-btn:hover {
+      background: rgba(0, 122, 255, 0.1);
+    }
+
+    .copy-btn.copied {
+      background: var(--green);
+      color: #fff;
+      border-color: transparent;
+    }
+
+    .architecture {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      margin-bottom: 24px;
+    }
+
+    .architecture h2 {
+      font-size: 19px;
+      margin-bottom: 12px;
+    }
+
+    .tech-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .chip {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+      padding-top: 12px;
+    }
+
+    footer a {
+      color: var(--blue);
+      text-decoration: none;
+    }
+
+    footer a:hover {
+      text-decoration: underline;
+    }
+
+    @media (max-width: 600px) {
+      .hero {
+        padding: 30px 20px;
+      }
+      .btn {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-icon">E</div>
+        <span>EkipChat</span>
+      </div>
+      <div class="lang-toggle" role="group" aria-label="Language switch">
+        <button id="btn-en" class="lang-btn active" type="button" onclick="setLang('en')">EN</button>
+        <button id="btn-tr" class="lang-btn" type="button" onclick="setLang('tr')">TR</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="pill">
+          <span class="pill-dot"></span>
+          <span data-en="v1.0.37 Live • #DeployWithEmbarko" data-tr="v1.0.37 Yayında • #DeployWithEmbarko">v1.0.37 Live • #DeployWithEmbarko</span>
+        </div>
+
+        <h1
+          data-en="Private E2EE messaging, HD calls & school social feed — in one app."
+          data-tr="Uçtan uca şifreli sohbet, HD arama ve okul sosyal akışı — tek uygulamada.">
+          Private E2EE messaging, HD calls & school social feed — in one app.
+        </h1>
+
+        <p class="subtitle"
+          data-en="Built for real students across 3 provinces, EkipChat pairs X25519/AES-GCM encryption, WebRTC voice & video calls, music-backed carousels, and zero-knowledge encrypted media on Web, Android, and iOS."
+          data-tr="3 ildeki gerçek öğrenciler için geliştirilen EkipChat; X25519/AES-GCM şifreleme, WebRTC sesli ve görüntülü arama, müzikli gönderiler ve sıfır bilgi (zero-knowledge) şifreli medyayı Web, Android ve iOS'ta birleştirir.">
+          Built for real students across 3 provinces, EkipChat pairs X25519/AES-GCM encryption, WebRTC voice & video calls, music-backed carousels, and zero-knowledge encrypted media on Web, Android, and iOS.
+        </p>
+
+        <div class="cta-row">
+          <a class="btn btn-primary" href="/" data-en="Open Live EkipChat App →" data-tr="Canlı EkipChat'i Aç →">Open Live EkipChat App →</a>
+          <a class="btn btn-secondary" href="https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.37/EkipChat.apk" target="_blank" rel="noopener noreferrer" data-en="Download Android APK" data-tr="Android APK İndir">Download Android APK</a>
+          <a class="btn btn-secondary" href="https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.37/EkipChat-unsigned.ipa" target="_blank" rel="noopener noreferrer" data-en="Download iOS IPA" data-tr="iOS IPA İndir">Download iOS IPA</a>
+        </div>
+
+        <div class="stats">
+          <div>
+            <div class="stat-val">37</div>
+            <div class="stat-label" data-en="Shipped Releases" data-tr="Yayınlanan Sürüm">Shipped Releases</div>
+          </div>
+          <div>
+            <div class="stat-val">3</div>
+            <div class="stat-label" data-en="Platforms (Web, Android, iOS)" data-tr="Platform (Web, Android, iOS)">Platforms (Web, Android, iOS)</div>
+          </div>
+          <div>
+            <div class="stat-val">E2EE</div>
+            <div class="stat-label" data-en="X25519 • Ed25519 • AES-GCM" data-tr="X25519 • Ed25519 • AES-GCM">X25519 • Ed25519 • AES-GCM</div>
+          </div>
+          <div>
+            <div class="stat-val">0 B</div>
+            <div class="stat-label" data-en="Plaintext Media on Server" data-tr="Sunucuda Şifresiz Medya">Plaintext Media on Server</div>
+          </div>
+        </div>
+      </section>
+
+      <!--JUDGE_DEMO_CARD-->
+
+      <section class="grid">
+        <article class="card">
+          <div class="card-badge" style="background: rgba(0,122,255,0.14); color: var(--blue);">🔐</div>
+          <h2 data-en="End-to-End Encrypted Chat & Groups" data-tr="Uçtan Uca Şifreli Sohbet ve Gruplar">End-to-End Encrypted Chat & Groups</h2>
+          <p data-en="Real-time DM and group chats with X25519 key agreement, Ed25519 message signatures, key-epoch rotation on member removal, @mentions, swipe-to-reply, reactions, mute controls, and safe green/purple visited hyperlinks."
+             data-tr="X25519 anahtar anlaşması, Ed25519 mesaj imzaları, üye çıkarıldığında anahtar yenileme, @etiketleme, kaydırarak yanıtlama, tepkiler, sessize alma ve yeşil/mor ziyaret edilen hiperlinkler.">
+            Real-time DM and group chats with X25519 key agreement, Ed25519 message signatures, key-epoch rotation on member removal, @mentions, swipe-to-reply, reactions, mute controls, and safe green/purple visited hyperlinks.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-badge" style="background: rgba(52,199,89,0.14); color: var(--green);">📞</div>
+          <h2 data-en="WebRTC Voice & Video Calls" data-tr="WebRTC Sesli ve Görüntülü Aramalar">WebRTC Voice & Video Calls</h2>
+          <p data-en="Peer-to-peer encrypted 1:1 and group calling (up to 10 voice / 6 video participants) with FCM wake-up delivery on Android and camera/mic controls on desktop Web."
+             data-tr="10 sesli / 6 görüntülü katılımcıya kadar şifreli 1:1 ve grup aramaları, Android FCM uyandırma bildirimleri ve masaüstü Web kamera/mikrofon kontrolleri.">
+            Peer-to-peer encrypted 1:1 and group calling (up to 10 voice / 6 video participants) with FCM wake-up delivery on Android and camera/mic controls on desktop Web.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-badge" style="background: rgba(255,45,85,0.14); color: var(--pink);">🎵</div>
+          <h2 data-en="School-Scoped Social Feed & Music" data-tr="Okul Odaklı Sosyal Akış ve Müzik">School-Scoped Social Feed & Music</h2>
+          <p data-en="Switch seamlessly between your school feed (DBFL, TOBB & high schools across Osmaniye, Adana, Hatay) and global feed. Share 5-photo carousels, 30s compressed video, iTunes music clips, nested comments, and Close Friends posts."
+             data-tr="Okul akışı (Osmaniye, Adana, Hatay liseleri — DBFL, TOBB ve daha fazlası) ile genel akış arasında tek tıkla geçiş. 5 fotoğraflı kaydırmalı gönderi, 30 sn sıkıştırılmış video, iTunes müzik klipleri, yanıtlı yorumlar ve Yakın Arkadaşlar.">
+            Switch seamlessly between your school feed (DBFL, TOBB & high schools across Osmaniye, Adana, Hatay) and global feed. Share 5-photo carousels, 30s compressed video, iTunes music clips, nested comments, and Close Friends posts.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-badge" style="background: rgba(175,82,222,0.14); color: var(--purple);">☁️</div>
+          <h2 data-en="Zero-Knowledge Encrypted Drive Storage" data-tr="Sıfır Bilgi Şifreli Drive Depolama">Zero-Knowledge Encrypted Drive Storage</h2>
+          <p data-en="Images (metadata stripped client-side) and videos are encrypted as .enc blobs before leaving the device and stored via an Edge Function into Google Drive — keeping Supabase ultra-light."
+             data-tr="Fotoğraflar (cihazda metadata temizlenerek) ve videolar cihazdan çıkmadan .enc olarak şifrelenir ve Edge Function üzerinden Google Drive'da saklanır — Supabase her zaman hafif kalır.">
+            Images (metadata stripped client-side) and videos are encrypted as .enc blobs before leaving the device and stored via an Edge Function into Google Drive — keeping Supabase ultra-light.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-badge" style="background: rgba(255,149,0,0.14); color: var(--orange);">🛡️</div>
+          <h2 data-en="Built-in Safety & Ticket Moderation" data-tr="Dahili Güvenlik ve Ticket Moderasyonu">Built-in Safety & Ticket Moderation</h2>
+          <p data-en="Strict Turkish/English profanity and self-harm filter on social posts, ticket-based moderator password resets with single-use account-locked codes, granular group admin permissions, and external link privacy warnings."
+             data-tr="Gönderilerde katı Türkçe/İngilizce küfür ve kendine zarar verme filtresi, hesaba özel tek kullanımlık şifre sıfırlama kodlu ticket sistemi, detaylı grup yetkileri ve harici link gizlilik uyarıları.">
+            Strict Turkish/English profanity and self-harm filter on social posts, ticket-based moderator password resets with single-use account-locked codes, granular group admin permissions, and external link privacy warnings.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-badge" style="background: rgba(0,199,190,0.14); color: #00c7be;">⚡</div>
+          <h2 data-en="Cross-Platform Apple HIG Design" data-tr="Çapraz Platform Apple HIG Tasarım">Cross-Platform Apple HIG Design</h2>
+          <p data-en="Responsive Cupertino interface with full Dark/Light mode, desktop right-click context menus, Enter-to-send composer, Web Audio API playback engine (no stuck OS media card), and instant web updates."
+             data-tr="Karanlık/Açık tema uyumlu Cupertino arayüz, masaüstü sağ tık menüleri, Enter ile gönderim, Web Audio API ses motoru (OS medya kartı kilitlenmesi olmadan) ve anında web güncellemeleri.">
+            Responsive Cupertino interface with full Dark/Light mode, desktop right-click context menus, Enter-to-send composer, Web Audio API playback engine (no stuck OS media card), and instant web updates.
+          </p>
+        </article>
+      </section>
+
+      <section class="architecture">
+        <h2 data-en="Technology Stack" data-tr="Teknoloji Yığını">Technology Stack</h2>
+        <div class="tech-list">
+          <span class="chip">Flutter (Web / Android / iOS)</span>
+          <span class="chip">Supabase Auth, Realtime & RLS</span>
+          <span class="chip">Edge Functions (Deno)</span>
+          <span class="chip">WebRTC</span>
+          <span class="chip">X25519 / Ed25519 / AES-GCM</span>
+          <span class="chip">Google Drive .enc Storage</span>
+          <span class="chip">Firebase Cloud Messaging</span>
+          <span class="chip">Web Audio API</span>
+          <span class="chip">Hosted on Embarko</span>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span data-en="Open source & actively maintained by" data-tr="Geliştiren:">Open source & actively maintained by</span>
+      <a href="https://github.com/sefaKaratekin1/EkipChat" target="_blank" rel="noopener noreferrer">sefaKaratekin1/EkipChat</a>
+      •
+      <a href="/health">/health</a>
+    </footer>
+  </div>
+
+  <script>
+    var STORAGE_LANG_KEY = 'ekipchat_showcase_lang';
+    var currentLang = 'en';
+
+    function detectInitialLang() {
+      try {
+        var saved = window.localStorage.getItem(STORAGE_LANG_KEY);
+        if (saved === 'tr' || saved === 'en') return saved;
+      } catch (e) {}
+      var navLang = '';
+      if (navigator.languages && navigator.languages.length > 0) {
+        navLang = navigator.languages[0] || '';
+      } else {
+        navLang = navigator.language || navigator.userLanguage || '';
+      }
+      return String(navLang).toLowerCase().indexOf('tr') === 0 ? 'tr' : 'en';
+    }
+
+    function setLang(lang, persist) {
+      var normalized = lang === 'tr' ? 'tr' : 'en';
+      currentLang = normalized;
+      if (persist !== false) {
+        try { window.localStorage.setItem(STORAGE_LANG_KEY, normalized); } catch (e) {}
+      }
+      document.documentElement.lang = normalized;
+      document.getElementById('btn-en').classList.toggle('active', normalized === 'en');
+      document.getElementById('btn-tr').classList.toggle('active', normalized === 'tr');
+      var nodes = document.querySelectorAll('[data-en][data-tr]');
+      for (var i = 0; i < nodes.length; i++) {
+        nodes[i].textContent = nodes[i].getAttribute(normalized === 'tr' ? 'data-tr' : 'data-en');
+      }
+    }
+
+    setLang(detectInitialLang(), false);
+
+    function fallbackCopy(text) {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+
+    function copyCred(btn) {
+      var value = btn.getAttribute('data-copy') || '';
+      var doneText = currentLang === 'tr' ? 'Kopyalandı!' : 'Copied!';
+      var origText = btn.getAttribute(currentLang === 'tr' ? 'data-tr' : 'data-en') || 'Copy';
+      var showDone = function () {
+        btn.textContent = doneText;
+        btn.classList.add('copied');
+        setTimeout(function () {
+          btn.classList.remove('copied');
+          btn.textContent = btn.getAttribute(currentLang === 'tr' ? 'data-tr' : 'data-en') || origText;
+        }, 1500);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).then(showDone).catch(function () {
+          fallbackCopy(value);
+          showDone();
+        });
+      } else {
+        fallbackCopy(value);
+        showDone();
+      }
+    }
+  </script>
+</body>
+</html>

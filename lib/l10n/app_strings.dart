@@ -23,6 +23,7 @@ class AppStrings {
   String get tabChats => isTr ? 'Sohbetler' : 'Chats';
   String get tabFeed => isTr ? 'Akış' : 'Feed';
   String get tabCalls => isTr ? 'Aramalar' : 'Calls';
+  String get tabSupport => isTr ? 'Destek' : 'Support';
   String get tabSettings => isTr ? 'Ayarlar' : 'Settings';
 
   // Social Feed
@@ -247,4 +248,10 @@ class AppStrings {
   String get openLinkAction => isTr ? 'Devam Et' : 'Continue';
   String get linkOpenFailed =>
       isTr ? 'Bağlantı açılamadı.' : 'Could not open the link.';
+
+  // Errors
+  String get tapForTechnicalDetails =>
+      isTr ? 'Teknik detay için dokunun' : 'Tap for technical details';
+  String get tapToHideDetails =>
+      isTr ? 'Detayı gizlemek için dokunun' : 'Tap to hide details';
 }
