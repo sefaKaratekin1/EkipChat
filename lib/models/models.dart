@@ -689,6 +689,21 @@ enum TicketCategory {
 
   String get prefixBadge => '[$label]';
 
+  String localizedLabel(bool isTr) {
+    if (isTr) return label;
+    return switch (this) {
+      TicketCategory.webAccount => 'Web Account Request',
+      TicketCategory.passwordReset => 'Password Reset',
+      TicketCategory.connection => 'Connection',
+      TicketCategory.accountAccess => 'Account & Login',
+      TicketCategory.bugReport => 'Bug Report',
+      TicketCategory.callMedia => 'Calls & Media',
+      TicketCategory.other => 'Other',
+    };
+  }
+
+  String localizedPrefixBadge(bool isTr) => '[${localizedLabel(isTr)}]';
+
   static TicketCategory fromDb(String? raw) {
     final normalized = (raw ?? '').trim().toLowerCase();
     for (final cat in TicketCategory.values) {
@@ -772,6 +787,18 @@ class SupportTicket {
     }
   }
 
+  String localizedStatusLabel(bool isTr) {
+    if (isTr) return statusLabel;
+    switch (status) {
+      case 'answered':
+        return 'Answered';
+      case 'closed':
+        return 'Closed';
+      default:
+        return 'Open';
+    }
+  }
+
   /// Display name / username of the latest moderator who replied to this ticket.
   String? get lastResponderModName {
     for (var i = messages.length - 1; i >= 0; i--) {
@@ -789,6 +816,14 @@ class SupportTicket {
     final modName = lastResponderModName;
     if (modName == null) return null;
     return 'Ticketiniz $modName tarafından yanıtlandı';
+  }
+
+  String? localizedModAnsweredBanner(bool isTr) {
+    final modName = lastResponderModName;
+    if (modName == null) return null;
+    return isTr
+        ? 'Ticketiniz $modName tarafından yanıtlandı'
+        : 'Your ticket was answered by $modName';
   }
 
   factory SupportTicket.fromMap(Map<String, dynamic> map) {
@@ -865,6 +900,15 @@ enum PostVisibility {
   final String label;
 
   const PostVisibility(this.dbValue, this.label);
+
+  String localizedLabel(bool isTr) {
+    if (isTr) return label;
+    return switch (this) {
+      PostVisibility.public => 'Public',
+      PostVisibility.followers => 'Followers',
+      PostVisibility.closeFriends => 'Close Friends',
+    };
+  }
 
   static PostVisibility fromDb(String? raw) {
     final normalized = (raw ?? '').trim().toLowerCase();

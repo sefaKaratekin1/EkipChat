@@ -75,7 +75,11 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
         context: context,
         builder: (ctx) => CupertinoAlertDialog(
           title: Text(s.errorTitle),
-          content: const Text('Lütfen bir grup adı girin.'),
+          content: Text(
+            s.isTr
+                ? 'Lütfen bir grup adı girin.'
+                : 'Please enter a group name.',
+          ),
           actions: [
             CupertinoDialogAction(
               onPressed: () => Navigator.of(ctx).pop(),
@@ -180,8 +184,12 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
                       const SizedBox(height: 6),
                       Text(
                         _avatarBytes != null
-                            ? 'Grup Fotoğrafını Değiştir'
-                            : 'Grup Fotoğrafı Ekle (İsteğe Bağlı)',
+                            ? (AppStrings.of(context).isTr
+                                ? 'Grup Fotoğrafını Değiştir'
+                                : 'Change Group Photo')
+                            : (AppStrings.of(context).isTr
+                                ? 'Grup Fotoğrafı Ekle (İsteğe Bağlı)'
+                                : 'Add Group Photo (Optional)'),
                         style: const TextStyle(
                           fontSize: 13,
                           color: CupertinoColors.systemBlue,

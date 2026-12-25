@@ -117,7 +117,9 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
         title: Text('${conv.displayTitle(myId)} · ${s.deleteChat}'),
         content: Text(
           conv.isGroup
-              ? 'Bu grup sohbetini sohbet listenizden kaldırmak ve mevcut geçmişi cihazınızdan temizlemek istiyor musunuz? Yeni mesaj geldiğinde grup tekrar görünecektir.'
+              ? (s.isTr
+                  ? 'Bu grup sohbetini sohbet listenizden kaldırmak ve mevcut geçmişi cihazınızdan temizlemek istiyor musunuz? Yeni mesaj geldiğinde grup tekrar görünecektir.'
+                  : 'Remove this group from your chat list and clear its local history? It will reappear when a new message arrives.')
               : s.deleteChatConfirm,
         ),
         actions: [
@@ -207,8 +209,12 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
         title: Text('${conv.displayTitle(myId)} · ${s.muteNotifications}'),
         message: Text(
           conv.isGroup
-              ? 'Sessize aldığınızda normal grup bildirimleri gelmez; ancak @etiketlendiğinizde bildirim almaya devam edersiniz.'
-              : 'Sessize aldığınızda bu sohbetten bildirim gelmez.',
+              ? (s.isTr
+                  ? 'Sessize aldığınızda normal grup bildirimleri gelmez; ancak @etiketlendiğinizde bildirim almaya devam edersiniz.'
+                  : 'Regular group notifications are silenced, but you will still be notified when @mentioned.')
+              : (s.isTr
+                  ? 'Sessize aldığınızda bu sohbetten bildirim gelmez.'
+                  : 'Notifications from this chat will be silenced.'),
         ),
         actions: [
           if (isMuted)

@@ -169,18 +169,20 @@ class CallScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    const Row(
+                    Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(
+                        const Icon(
                           CupertinoIcons.lock_fill,
                           size: 13,
                           color: CupertinoColors.systemGreen,
                         ),
-                        SizedBox(width: 6),
+                        const SizedBox(width: 6),
                         Text(
-                          'DTLS-SRTP Uçtan Uca Şifreli',
-                          style: TextStyle(
+                          AppStrings.of(context).isTr
+                              ? 'DTLS-SRTP Uçtan Uca Şifreli'
+                              : 'DTLS-SRTP End-to-End Encrypted',
+                          style: const TextStyle(
                             color: CupertinoColors.systemGreen,
                             fontSize: 13,
                             fontWeight: FontWeight.w500,

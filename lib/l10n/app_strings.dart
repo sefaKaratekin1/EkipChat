@@ -254,4 +254,63 @@ class AppStrings {
       isTr ? 'Teknik detay için dokunun' : 'Tap for technical details';
   String get tapToHideDetails =>
       isTr ? 'Detayı gizlemek için dokunun' : 'Tap to hide details';
+
+  // Support, Moderation & Shared UI
+  String get supportAndModerationSection =>
+      isTr ? 'Destek ve Moderasyon' : 'Support & Moderation';
+  String get supportTicketsTitle =>
+      isTr ? 'Destek & Ticket Sistemi' : 'Support & Tickets';
+  String get modTicketPanelTitle =>
+      isTr ? 'Mod Ticket Paneli' : 'Mod Ticket Panel';
+  String get deleteAccountSubtitle => isTr
+      ? 'Hesabınızı ve tüm verilerinizi kalıcı olarak siler'
+      : 'Permanently deletes your account and all data';
+  String get selectChatPrompt => isTr
+      ? 'Sohbet seçin veya yeni bir mesaj başlatın.'
+      : 'Select a chat or start a new message.';
+  String get changePhoto => isTr ? 'Fotoğrafı Değiştir' : 'Change Photo';
+  String get removePhoto => isTr ? 'Fotoğrafı Kaldır' : 'Remove Photo';
+  String get blockUser => isTr ? 'Kişiyi Engelle' : 'Block User';
+  String get unblockUser => isTr ? 'Engeli Kaldır' : 'Unblock User';
+
+  String localizePushStatus(String raw) {
+    final trimmed = raw.trim();
+    if (isTr || trimmed.isEmpty) return trimmed;
+    return switch (trimmed) {
+      'Firebase yapılandırılmadı' => 'Firebase is not configured',
+      'Android bildirim izni kapalı' => 'Android notification permission is off',
+      'FCM token alınamadı (Play Services / internet)' =>
+        'Could not fetch FCM token (Play Services / internet)',
+      'Push servisi başlatılamadı (tekrar denenecek)' =>
+        'Push service could not start (will retry)',
+      'Bildirimler kapalı' => 'Notifications are off',
+      'iOS arka plan bildirimi için Ana Ekrana Ekle gerekli' =>
+        'Add to Home Screen is required for iOS background notifications',
+      'Bu tarayıcı arka plan Web Push desteklemiyor' =>
+        'This browser does not support background Web Push',
+      'Tarayıcı bildirim izni engellendi' =>
+        'Browser notification permission is blocked',
+      'Arka plan bildirimi için bildirim iznini açın' =>
+        'Enable notification permission for background alerts',
+      'Web Push sunucu anahtarı hazır değil' =>
+        'Web Push server key is not ready',
+      'Web Push aboneliği oluşturulamadı' =>
+        'Could not create Web Push subscription',
+      'Web Push abonelik verisi geçersiz' =>
+        'Web Push subscription data is invalid',
+      'Web Push anahtarları doğrulanamadı' =>
+        'Could not verify Web Push keys',
+      'Web Push kaydı başarısız (tekrar deneyin)' =>
+        'Web Push registration failed (please retry)',
+      'Anlık arka plan bildirimi aktif (FCM)' =>
+        'Instant background notifications active (FCM)',
+      'Token kayıtlı — Android bildirim izni kapalı' =>
+        'Token registered — Android notification permission is off',
+      'Push kaydı başarısız (tekrar denenecek)' =>
+        'Push registration failed (will retry)',
+      'Push kaydı başarısız (tekrar deneyin)' =>
+        'Push registration failed (please retry)',
+      _ => trimmed,
+    };
+  }
 }

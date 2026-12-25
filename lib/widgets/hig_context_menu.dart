@@ -52,7 +52,7 @@ Future<void> showHigCursorMenu({
   await showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
-    barrierLabel: 'Menüyü kapat',
+    barrierLabel: 'Close',
     barrierColor: const Color(0x14000000),
     transitionDuration: const Duration(milliseconds: 110),
     pageBuilder: (dialogCtx, _, __) {

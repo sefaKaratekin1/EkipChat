@@ -124,7 +124,8 @@ class _CallsHistoryScreenState extends State<CallsHistoryScreen> {
                 (context, index) {
                   final log = logs[index];
                   final conv = _findConv(log.conversationId);
-                  final title = conv?.displayTitle(myId) ?? 'Sohbet';
+                  final title = conv?.displayTitle(myId) ??
+                      (s.isTr ? 'Sohbet' : 'Chat');
                   final isMissed = log.status == 'missed' &&
                       log.initiatorId != myId;
                   final timeText = DateFormat('dd.MM HH:mm')

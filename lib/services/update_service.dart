@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config/app_config.dart';
+import '../l10n/app_strings.dart';
 import 'notification_service.dart';
 
 class UpdateInfo {
@@ -213,7 +214,7 @@ class UpdateService {
                   Text(info.message),
                   const SizedBox(height: 8),
                   Text(
-                    'Sürüm: v${info.latestVersion} (${info.buildNumber})',
+                    '${AppStrings.of(ctx).isTr ? 'Sürüm' : 'Version'}: v${info.latestVersion} (${info.buildNumber})',
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -230,7 +231,11 @@ class UpdateService {
                     await prefs.setString(_prefSkippedVersion, info.versionTag);
                     if (ctx.mounted) Navigator.of(ctx).pop();
                   },
-                  child: const Text('Güncellemeyi Atla'),
+                  child: Text(
+                    AppStrings.of(ctx).isTr
+                        ? 'Güncellemeyi Atla'
+                        : 'Skip Update',
+                  ),
                 ),
               CupertinoDialogAction(
                 isDefaultAction: true,
@@ -243,7 +248,11 @@ class UpdateService {
                     Navigator.of(ctx).pop();
                   }
                 },
-                child: const Text('Güncellemeyi İndir'),
+                child: Text(
+                  AppStrings.of(ctx).isTr
+                      ? 'Güncellemeyi İndir'
+                      : 'Download Update',
+                ),
               ),
             ],
           ),

@@ -174,10 +174,15 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
       if (!_modTicketsPrimed) {
         _modTicketsPrimed = true;
         if (open.isNotEmpty) {
+          final isTr = mounted ? AppStrings.of(context).isTr : true;
           _showModBanner(
             open.length == 1
-                ? 'İlgilenmeniz gereken bir ticket var (${open.first.ticketCode})'
-                : 'İlgilenmeniz gereken ${open.length} ticket var',
+                ? (isTr
+                    ? 'İlgilenmeniz gereken bir ticket var (${open.first.ticketCode})'
+                    : 'There is a ticket waiting for you (${open.first.ticketCode})')
+                : (isTr
+                    ? 'İlgilenmeniz gereken ${open.length} ticket var'
+                    : 'There are ${open.length} tickets waiting for you'),
           );
         }
         return;
@@ -185,15 +190,18 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
 
       if (newTickets.isNotEmpty) {
         final newest = newTickets.first;
+        final isTr = mounted ? AppStrings.of(context).isTr : true;
         unawaited(
           NotificationService.showModTicketNotification(
             ticketCode: newest.ticketCode,
             subject: newest.subject,
-            categoryPrefix: newest.category.prefixBadge,
+            categoryPrefix: newest.category.localizedPrefixBadge(isTr),
           ),
         );
         _showModBanner(
-          'İlgilenmeniz gereken bir ticket var (${newest.ticketCode})',
+          isTr
+              ? 'İlgilenmeniz gereken bir ticket var (${newest.ticketCode})'
+              : 'There is a ticket waiting for you (${newest.ticketCode})',
         );
       }
     } catch (_) {}
@@ -622,7 +630,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Sohbet seçin veya yeni bir mesaj başlatın.',
+                              s.selectChatPrompt,
                               style: TextStyle(
                                 color: CupertinoColors.secondaryLabel
                                     .resolveFrom(context),

@@ -143,7 +143,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     clearAvatar = true;
                   });
                 },
-                child: const Text('Fotoğrafı Kaldır'),
+                child: Text(s.removePhoto),
               ),
           ],
           cancelButton: CupertinoActionSheetAction(
@@ -263,9 +263,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onPressed: uploadingPhoto
                           ? null
                           : () => showAvatarOptions(ctx, setModalState),
-                      child: const Text(
-                        'Fotoğrafı Değiştir',
-                        style: TextStyle(fontSize: 15),
+                      child: Text(
+                        s.changePhoto,
+                        style: const TextStyle(fontSize: 15),
                       ),
                     ),
                   ),
@@ -455,8 +455,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: ListView(
                 children: [
                   CupertinoListSection.insetGrouped(
-                    footer: const Text(
-                      'Şifre değiştirildiğinde sıfır-bilgili E2EE anahtar kasanız yeni şifrenizle yeniden şifrelenir.',
+                    footer: Text(
+                      s.isTr
+                          ? 'Şifre değiştirildiğinde sıfır-bilgili E2EE anahtar kasanız yeni şifrenizle yeniden şifrelenir.'
+                          : 'When you change your password, your zero-knowledge E2EE key vault is re-encrypted with the new password.',
                     ),
                     children: [
                       CupertinoTextFormFieldRow(
@@ -541,9 +543,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: const EdgeInsets.only(top: 10),
             child: Column(
               children: [
-                const Text(
-                  'Bu işlem geri alınamaz! Hesabınız, profiliniz ve bu hesaba bağlı tüm veriler kalıcı olarak silinecektir.',
-                  style: TextStyle(fontSize: 13),
+                Text(
+                  s.isTr
+                      ? 'Bu işlem geri alınamaz! Hesabınız, profiliniz ve bu hesaba bağlı tüm veriler kalıcı olarak silinecektir.'
+                      : 'This action cannot be undone! Your account, profile, and all associated data will be permanently deleted.',
+                  style: const TextStyle(fontSize: 13),
                 ),
                 const SizedBox(height: 12),
                 CupertinoTextField(
@@ -590,21 +594,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         if (ctx.mounted) {
                           setDialogState(() {
                             busy = false;
-                            errMsg = e.message;
+                            errMsg = FriendlyError.from(e, isTr: s.isTr).message;
                           });
                         }
                       } catch (e) {
                         if (ctx.mounted) {
                           setDialogState(() {
                             busy = false;
-                            errMsg = e.toString();
+                            errMsg = FriendlyError.from(e, isTr: s.isTr).message;
                           });
                         }
                       }
                     },
               child: busy
                   ? const CupertinoActivityIndicator()
-                  : const Text('Kalıcı Olarak Sil'),
+                  : Text(
+                      s.isTr ? 'Kalıcı Olarak Sil' : 'Delete Permanently',
+                    ),
             ),
           ],
         ),
@@ -762,19 +768,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               valueListenable: PushService.statusNotifier,
                               builder: (_, status, __) {
                                 final text = status.isNotEmpty
-                                    ? status
+                                    ? s.localizePushStatus(status)
                                     : switch (
                                         NotificationService.webPermissionStatus) {
-                                        'granted' =>
-                                          'Tarayıcı izni açık — Web Push hazırlanıyor',
-                                        'denied' =>
-                                          'Tarayıcı bildirimleri engellendi',
+                                        'granted' => s.isTr
+                                            ? 'Tarayıcı izni açık — Web Push hazırlanıyor'
+                                            : 'Browser permission granted — preparing Web Push',
+                                        'denied' => s.isTr
+                                            ? 'Tarayıcı bildirimleri engellendi'
+                                            : 'Browser notifications blocked',
                                         'default' =>
                                           isWebIosSafari() &&
                                                   !isWebStandalonePwa()
-                                              ? 'iOS için Ana Ekrana Ekle gerekli'
-                                              : 'İzin istemek için açın',
-                                        _ => 'Bu tarayıcıda desteklenmiyor',
+                                              ? (s.isTr
+                                                  ? 'iOS için Ana Ekrana Ekle gerekli'
+                                                  : 'Add to Home Screen required on iOS')
+                                              : (s.isTr
+                                                  ? 'İzin istemek için açın'
+                                                  : 'Turn on to request permission'),
+                                        _ => s.isTr
+                                            ? 'Bu tarayıcıda desteklenmiyor'
+                                            : 'Not supported in this browser',
                                       };
                                 return Text(
                                   text,
@@ -787,8 +801,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   valueListenable: PushService.statusNotifier,
                                   builder: (_, status, __) => Text(
                                     status.isNotEmpty
-                                        ? status
-                                        : 'FCM durumu kontrol ediliyor...',
+                                        ? s.localizePushStatus(status)
+                                        : (s.isTr
+                                            ? 'FCM durumu kontrol ediliyor...'
+                                            : 'Checking FCM status...'),
                                     style: const TextStyle(fontSize: 12),
                                   ),
                                 )
@@ -827,14 +843,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ],
                 ),
                 CupertinoListSection.insetGrouped(
-                  header: const Text('DESTEK VE MODERASYON'),
+                  header: Text(s.supportAndModerationSection.toUpperCase()),
                   children: [
                     HigListTile(
                       leading: const Icon(
                         CupertinoIcons.tickets_fill,
                         color: CupertinoColors.systemBlue,
                       ),
-                      title: const Text('Destek & Ticket Sistemi'),
+                      title: Text(s.supportTicketsTitle),
                       trailing: const CupertinoListTileChevron(),
                       onTap: () {
                         Navigator.of(context, rootNavigator: true).push(
@@ -852,11 +868,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           CupertinoIcons.shield_fill,
                           color: CupertinoColors.systemPurple,
                         ),
-                        title: const Row(
+                        title: Row(
                           children: [
-                            Text('Mod Ticket Paneli'),
-                            SizedBox(width: 8),
-                            ModBadge(fontSize: 10),
+                            Text(s.modTicketPanelTitle),
+                            const SizedBox(width: 8),
+                            const ModBadge(fontSize: 10),
                           ],
                         ),
                         trailing: const CupertinoListTileChevron(),
@@ -942,9 +958,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      subtitle: const Text(
-                        'Hesabınızı ve tüm verilerinizi kalıcı olarak siler',
-                        style: TextStyle(fontSize: 12),
+                      subtitle: Text(
+                        s.deleteAccountSubtitle,
+                        style: const TextStyle(fontSize: 12),
                       ),
                       onTap: _confirmDeleteAccount,
                     ),

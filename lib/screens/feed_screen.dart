@@ -24,13 +24,17 @@ import '../widgets/linkified_text.dart';
 import '../widgets/member_tag_badge.dart';
 import '../widgets/school_selector.dart';
 
-String _formatFeedRelativeTime(DateTime dt) {
+String _formatFeedRelativeTime(DateTime dt, {bool isTr = true}) {
   final local = dt.toLocal();
   final diff = DateTime.now().difference(local);
-  if (diff.inSeconds < 45) return 'az önce';
-  if (diff.inMinutes < 60) return '${diff.inMinutes} dk';
-  if (diff.inHours < 24) return '${diff.inHours} sa';
-  if (diff.inDays < 7) return '${diff.inDays} g';
+  if (diff.inSeconds < 45) return isTr ? 'az önce' : 'just now';
+  if (diff.inMinutes < 60) {
+    return isTr ? '${diff.inMinutes} dk' : '${diff.inMinutes}m';
+  }
+  if (diff.inHours < 24) {
+    return isTr ? '${diff.inHours} sa' : '${diff.inHours}h';
+  }
+  if (diff.inDays < 7) return isTr ? '${diff.inDays} g' : '${diff.inDays}d';
   return DateFormat('dd.MM.yyyy').format(local);
 }
 
@@ -525,8 +529,9 @@ class _FeedScreenState extends State<FeedScreen> {
                                 if (v == null) return;
                                 if (v == 'school' && mySchoolCode == null) {
                                   setModalState(
-                                    () => errMsg =
-                                        'Okulum kapsamında paylaşım için önce okul seçmelisiniz.',
+                                    () => errMsg = s.isTr
+                                        ? 'Okulum kapsamında paylaşım için önce okul seçmelisiniz.'
+                                        : 'Select your school first to post in My School.',
                                   );
                                   return;
                                 }
@@ -534,18 +539,20 @@ class _FeedScreenState extends State<FeedScreen> {
                                 setModalState(() => schoolScope = v);
                               },
                               children: {
-                                'all': const HigSegmentLabel('Tamamı'),
+                                'all': HigSegmentLabel(
+                                  s.isTr ? 'Tamamı' : 'All',
+                                ),
                                 'school': HigSegmentLabel(
                                   mySchoolCode != null
-                                      ? 'Okulum (${SchoolsData.shortLabel(mySchoolCode)})'
-                                      : 'Okulum',
+                                      ? '${s.isTr ? 'Okulum' : 'My School'} (${SchoolsData.shortLabel(mySchoolCode)})'
+                                      : (s.isTr ? 'Okulum' : 'My School'),
                                 ),
                               },
                             ),
                           ),
                           const SizedBox(height: 14),
                           Text(
-                            'KİM GÖREBİLİR?',
+                            s.isTr ? 'KİM GÖREBİLİR?' : 'WHO CAN SEE THIS?',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -609,7 +616,7 @@ class _FeedScreenState extends State<FeedScreen> {
                                     ),
                                     const SizedBox(width: 6),
                                     Text(
-                                      v.label,
+                                      v.localizedLabel(s.isTr),
                                       style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w600,
@@ -627,12 +634,15 @@ class _FeedScreenState extends State<FeedScreen> {
                           const SizedBox(height: 6),
                           Text(
                             switch (visibility) {
-                              PostVisibility.public =>
-                                'Engellemediğin tüm EkipChat kullanıcıları bu gönderiyi görebilir.',
-                              PostVisibility.followers =>
-                                'Seni takip edenler ve Yakın Arkadaş listen bu gönderiyi görebilir.',
-                              PostVisibility.closeFriends =>
-                                'Yalnızca Yakın Arkadaşlarım listene eklediğin kişiler görebilir.',
+                              PostVisibility.public => s.isTr
+                                  ? 'Engellemediğin tüm EkipChat kullanıcıları bu gönderiyi görebilir.'
+                                  : 'All EkipChat users you have not blocked can see this post.',
+                              PostVisibility.followers => s.isTr
+                                  ? 'Seni takip edenler ve Yakın Arkadaş listen bu gönderiyi görebilir.'
+                                  : 'Your followers and Close Friends list can see this post.',
+                              PostVisibility.closeFriends => s.isTr
+                                  ? 'Yalnızca Yakın Arkadaşlarım listene eklediğin kişiler görebilir.'
+                                  : 'Only people on your Close Friends list can see this post.',
                             },
                             style: TextStyle(
                               fontSize: 12,
@@ -651,7 +661,9 @@ class _FeedScreenState extends State<FeedScreen> {
                             ),
                             child: CupertinoTextField.borderless(
                               controller: bodyCtrl,
-                              placeholder: 'Aklından ne geçiyor?',
+                              placeholder: s.isTr
+                                  ? 'Aklından ne geçiyor?'
+                                  : 'What\'s on your mind?',
                               minLines: 4,
                               maxLines: 12,
                               maxLength: 2000,
@@ -711,8 +723,12 @@ class _FeedScreenState extends State<FeedScreen> {
                                     const SizedBox(width: 7),
                                     Text(
                                       selectedPhotos.isEmpty
-                                          ? 'Fotoğraf Seç (en fazla ${FeedService.maxFeedPhotosPerPost})'
-                                          : 'Fotoğraf (${selectedPhotos.length}/${FeedService.maxFeedPhotosPerPost})',
+                                          ? (s.isTr
+                                              ? 'Fotoğraf Seç (en fazla ${FeedService.maxFeedPhotosPerPost})'
+                                              : 'Select Photos (max ${FeedService.maxFeedPhotosPerPost})')
+                                          : (s.isTr
+                                              ? 'Fotoğraf (${selectedPhotos.length}/${FeedService.maxFeedPhotosPerPost})'
+                                              : 'Photos (${selectedPhotos.length}/${FeedService.maxFeedPhotosPerPost})'),
                                       style: const TextStyle(
                                         fontSize: 13.5,
                                         fontWeight: FontWeight.w600,
@@ -792,10 +808,16 @@ class _FeedScreenState extends State<FeedScreen> {
                                     const SizedBox(width: 7),
                                     Text(
                                       processingVideo
-                                          ? 'Sıkıştırılıyor...'
+                                          ? (s.isTr
+                                              ? 'Sıkıştırılıyor...'
+                                              : 'Compressing...')
                                           : (selectedVideo == null
-                                              ? 'Video Seç (max 30 sn)'
-                                              : 'Videoyu Değiştir'),
+                                              ? (s.isTr
+                                                  ? 'Video Seç (max 30 sn)'
+                                                  : 'Select Video (max 30s)')
+                                              : (s.isTr
+                                                  ? 'Videoyu Değiştir'
+                                                  : 'Change Video')),
                                       style: const TextStyle(
                                         fontSize: 13.5,
                                         fontWeight: FontWeight.w600,
@@ -835,8 +857,10 @@ class _FeedScreenState extends State<FeedScreen> {
                                     const SizedBox(width: 7),
                                     Text(
                                       selectedMusic == null
-                                          ? 'Müzik Ekle'
-                                          : 'Müziği Değiştir',
+                                          ? (s.isTr ? 'Müzik Ekle' : 'Add Music')
+                                          : (s.isTr
+                                              ? 'Müziği Değiştir'
+                                              : 'Change Music'),
                                       style: const TextStyle(
                                         fontSize: 13.5,
                                         fontWeight: FontWeight.w600,
@@ -889,9 +913,11 @@ class _FeedScreenState extends State<FeedScreen> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        const Text(
-                                          'Şifreli Video (MP4 · .enc)',
-                                          style: TextStyle(
+                                        Text(
+                                          s.isTr
+                                              ? 'Şifreli Video (MP4 · .enc)'
+                                              : 'Encrypted Video (MP4 · .enc)',
+                                          style: const TextStyle(
                                             fontSize: 14,
                                             fontWeight: FontWeight.w600,
                                           ),
@@ -1042,18 +1068,20 @@ class _FeedScreenState extends State<FeedScreen> {
                               ),
                             ),
                             const SizedBox(height: 6),
-                            const Row(
+                            Row(
                               children: [
-                                Icon(
+                                const Icon(
                                   CupertinoIcons.lock_shield_fill,
                                   size: 13,
                                   color: CupertinoColors.systemGreen,
                                 ),
-                                SizedBox(width: 5),
+                                const SizedBox(width: 5),
                                 Expanded(
                                   child: Text(
-                                    'EXIF ve konum verileri temizlendi · Şifreli 1 TB Drive depolama',
-                                    style: TextStyle(
+                                    s.isTr
+                                        ? 'EXIF ve konum verileri temizlendi · Şifreli 1 TB Drive depolama'
+                                        : 'EXIF & location metadata stripped · Encrypted Drive storage',
+                                    style: const TextStyle(
                                       fontSize: 11.5,
                                       color: CupertinoColors.systemGreen,
                                       fontWeight: FontWeight.w500,
@@ -1158,7 +1186,9 @@ class _FeedScreenState extends State<FeedScreen> {
                               Padding(
                                 padding: const EdgeInsets.only(top: 6),
                                 child: Text(
-                                  'Müzikli paylaşım için kısa bir yazı veya fotoğraf da ekleyin.',
+                                  s.isTr
+                                      ? 'Müzikli paylaşım için kısa bir yazı veya fotoğraf da ekleyin.'
+                                      : 'Add a short note or photo to share with music.',
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: CupertinoColors.secondaryLabel
@@ -1225,9 +1255,11 @@ class _FeedScreenState extends State<FeedScreen> {
     showCupertinoDialog<void>(
       context: context,
       builder: (ctx) => CupertinoAlertDialog(
-        title: const Text('Gönderiyi Sil'),
-        content: const Text(
-          'Bu gönderi ve üzerindeki tüm beğeniler/yorumlar kalıcı olarak silinecek.',
+        title: Text(s.isTr ? 'Gönderiyi Sil' : 'Delete Post'),
+        content: Text(
+          s.isTr
+              ? 'Bu gönderi ve üzerindeki tüm beğeniler/yorumlar kalıcı olarak silinecek.'
+              : 'This post and all its likes/comments will be permanently deleted.',
         ),
         actions: [
           CupertinoDialogAction(
@@ -1320,12 +1352,13 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   Widget _buildModSchoolPicker(BuildContext context, String? effectiveSchool) {
+    final s = AppStrings.of(context);
     return HigHoverSurface(
       onTap: () async {
         final picked = await showSchoolPickerSheet(
           context,
           selectedCode: effectiveSchool,
-          title: 'Okul Keşfeti (MOD)',
+          title: s.isTr ? 'Okul Keşfeti (MOD)' : 'School Discovery (MOD)',
         );
         if (picked != null && mounted) {
           unawaited(
@@ -1350,8 +1383,8 @@ class _FeedScreenState extends State<FeedScreen> {
           Expanded(
             child: Text(
               effectiveSchool != null
-                  ? '${SchoolsData.fullLabel(effectiveSchool)} (MOD görünümü)'
-                  : 'İncelemek için okul seç',
+                  ? '${SchoolsData.fullLabel(effectiveSchool)} ${s.isTr ? '(MOD görünümü)' : '(MOD view)'}'
+                  : (s.isTr ? 'İncelemek için okul seç' : 'Select school to inspect'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -1549,7 +1582,8 @@ class _FeedScreenState extends State<FeedScreen> {
                       isOwn: isOwn,
                       canDelete: canDelete,
                       isFollowingAuthor: isFollowingAuthor,
-                      relativeTime: _formatFeedRelativeTime(post.createdAt),
+                      relativeTime:
+                          _formatFeedRelativeTime(post.createdAt, isTr: s.isTr),
                       onToggleFollow: isOwn
                           ? null
                           : () async {
@@ -1904,14 +1938,16 @@ class _EncryptedFeedMediaTileState extends State<_EncryptedFeedMediaTile> {
           child: HigPointer(
             child: CupertinoButton(
               onPressed: _load,
-              child: const Column(
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(CupertinoIcons.arrow_clockwise, size: 22),
-                  SizedBox(height: 4),
+                  const Icon(CupertinoIcons.arrow_clockwise, size: 22),
+                  const SizedBox(height: 4),
                   Text(
-                    'Fotoğraf yüklenemedi · Tekrar dene',
-                    style: TextStyle(fontSize: 13),
+                    AppStrings.of(context).isTr
+                        ? 'Fotoğraf yüklenemedi · Tekrar dene'
+                        : 'Failed to load photo · Retry',
+                    style: const TextStyle(fontSize: 13),
                   ),
                 ],
               ),
@@ -2377,7 +2413,8 @@ class _FeedPostCard extends StatelessWidget {
                               Icon(visIcon, size: 10.5, color: visColor),
                               const SizedBox(width: 3),
                               Text(
-                                post.visibility.label,
+                                post.visibility
+                                    .localizedLabel(AppStrings.of(context).isTr),
                                 style: TextStyle(
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w600,
@@ -2435,7 +2472,9 @@ class _FeedPostCard extends StatelessWidget {
                       ? CupertinoColors.tertiarySystemFill.resolveFrom(context)
                       : CupertinoColors.systemBlue.withValues(alpha: 0.14),
                   child: Text(
-                    isFollowingAuthor ? 'Takiptesin' : 'Takip Et',
+                    isFollowingAuthor
+                        ? AppStrings.of(context).following
+                        : AppStrings.of(context).follow,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -2776,8 +2815,10 @@ class _PeopleAndCloseFriendsScreenState
   Widget build(BuildContext context) {
     final s = AppStrings.of(context);
     return CupertinoPageScaffold(
-      navigationBar: const CupertinoNavigationBar(
-        middle: Text('Kişiler ve Yakın Arkadaşlar'),
+      navigationBar: CupertinoNavigationBar(
+        middle: Text(
+          s.isTr ? 'Kişiler ve Yakın Arkadaşlar' : 'People & Close Friends',
+        ),
       ),
       child: SafeArea(
         child: Center(
@@ -2797,12 +2838,14 @@ class _PeopleAndCloseFriendsScreenState
                         _loadCurrentTab();
                       },
                       children: {
-                        0: const HigSegmentLabel('Kişi Bul'),
+                        0: HigSegmentLabel(
+                          s.isTr ? 'Kişi Bul' : 'Find People',
+                        ),
                         1: HigSegmentLabel(
-                          'Yakın (${widget.feedService.closeFriendIds.length})',
+                          '${s.isTr ? 'Yakın' : 'Close'} (${widget.feedService.closeFriendIds.length})',
                         ),
                         2: HigSegmentLabel(
-                          'Takipçi (${widget.feedService.followerIds.length})',
+                          '${s.isTr ? 'Takipçi' : 'Followers'} (${widget.feedService.followerIds.length})',
                         ),
                       },
                     ),
@@ -2813,7 +2856,9 @@ class _PeopleAndCloseFriendsScreenState
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                     child: CupertinoSearchTextField(
                       controller: _searchCtrl,
-                      placeholder: 'Kullanıcı adı veya #001 ile ara...',
+                      placeholder: s.isTr
+                          ? 'Kullanıcı adı veya #001 ile ara...'
+                          : 'Search username or #001...',
                       onChanged: (_) => _loadCurrentTab(),
                     ),
                   ),
@@ -2826,9 +2871,13 @@ class _PeopleAndCloseFriendsScreenState
                                 padding: const EdgeInsets.all(24),
                                 child: Text(
                                   _tab == 1
-                                      ? 'Yakın Arkadaşlarım listen henüz boş. Yıldız butonuna basarak kişi ekleyebilirsin.'
+                                      ? (s.isTr
+                                          ? 'Yakın Arkadaşlarım listen henüz boş. Yıldız butonuna basarak kişi ekleyebilirsin.'
+                                          : 'Your Close Friends list is empty. Tap the star icon to add people.')
                                       : (_tab == 2
-                                          ? 'Henüz seni takip eden kimse yok.'
+                                          ? (s.isTr
+                                              ? 'Henüz seni takip eden kimse yok.'
+                                              : 'No followers yet.')
                                           : s.noUsersFound),
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
@@ -3185,7 +3234,10 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
                 Row(
                   children: [
                     Text(
-                      _formatFeedRelativeTime(c.createdAt),
+                      _formatFeedRelativeTime(
+                        c.createdAt,
+                        isTr: AppStrings.of(ctx).isTr,
+                      ),
                       style: TextStyle(fontSize: 11.5, color: secondary),
                     ),
                     const SizedBox(width: 14),
@@ -3193,7 +3245,7 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
                       child: GestureDetector(
                         onTap: () => _startReply(c),
                         child: Text(
-                          'Yanıtla',
+                          AppStrings.of(ctx).reply,
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -3307,7 +3359,9 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
                       : roots.isEmpty
                           ? Center(
                               child: Text(
-                                'Henüz yorum yok. İlk yorumu sen yaz!',
+                                AppStrings.of(context).isTr
+                                    ? 'Henüz yorum yok. İlk yorumu sen yaz!'
+                                    : 'No comments yet. Be the first!',
                                 style: TextStyle(
                                   color: CupertinoColors.secondaryLabel
                                       .resolveFrom(context),
@@ -3364,8 +3418,12 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
                                                 const SizedBox(width: 8),
                                                 Text(
                                                   isExpanded
-                                                      ? 'Yanıtları gizle'
-                                                      : 'Yanıtları görüntüle (${replies.length})',
+                                                      ? (AppStrings.of(ctx).isTr
+                                                          ? 'Yanıtları gizle'
+                                                          : 'Hide replies')
+                                                      : (AppStrings.of(ctx).isTr
+                                                          ? 'Yanıtları görüntüle (${replies.length})'
+                                                          : 'View replies (${replies.length})'),
                                                   style: TextStyle(
                                                     fontSize: 12,
                                                     fontWeight: FontWeight.w600,
@@ -3423,7 +3481,9 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
                       children: [
                         Expanded(
                           child: Text(
-                            '@${_replyingTo!.author?.username ?? 'kullanici'} adlı kişiye yanıt veriyorsun',
+                            AppStrings.of(context).isTr
+                                ? '@${_replyingTo!.author?.username ?? 'kullanici'} adlı kişiye yanıt veriyorsun'
+                                : 'Replying to @${_replyingTo!.author?.username ?? 'user'}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -3466,8 +3526,12 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
                           controller: _commentCtrl,
                           focusNode: _commentFocus,
                           placeholder: _replyingTo != null
-                              ? 'Yanıt yaz...'
-                              : 'Yorum yaz...',
+                              ? (AppStrings.of(context).isTr
+                                  ? 'Yanıt yaz...'
+                                  : 'Write a reply...')
+                              : (AppStrings.of(context).isTr
+                                  ? 'Yorum yaz...'
+                                  : 'Write a comment...'),
                           minLines: 1,
                           maxLines: 4,
                         ),
@@ -3485,7 +3549,7 @@ class _PostCommentsModalState extends State<_PostCommentsModal> {
                               ? const CupertinoActivityIndicator(
                                   color: CupertinoColors.white,
                                 )
-                              : const Text('Gönder'),
+                              : Text(AppStrings.of(context).isTr ? 'Gönder' : 'Send'),
                         ),
                       ),
                     ],

@@ -225,9 +225,14 @@ class _MessageBubbleState extends State<MessageBubble>
           mimeType: payload.mimeType ?? 'application/octet-stream',
         );
         if (mounted) {
+          final isTr = AppStrings.of(context).isTr;
           setState(() => _savedInfo = ok
-              ? 'İndirme başlatıldı: $safeName'
-              : 'Tarayıcı indirmesi başlatılamadı.');
+              ? (isTr
+                  ? 'İndirme başlatıldı: $safeName'
+                  : 'Download started: $safeName')
+              : (isTr
+                  ? 'Tarayıcı indirmesi başlatılamadı.'
+                  : 'Could not start browser download.'));
         }
         return;
       }

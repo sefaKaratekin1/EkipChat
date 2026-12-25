@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/cupertino.dart';
 import 'package:video_player/video_player.dart';
 
+import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/feed_audio_controller.dart';
 import '../services/feed_service.dart';
@@ -221,17 +222,19 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
                       color: CupertinoColors.black.withValues(alpha: 0.28),
                       child: Center(
                         child: _loadingVideo
-                            ? const Column(
+                            ? Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  CupertinoActivityIndicator(
+                                  const CupertinoActivityIndicator(
                                     color: CupertinoColors.white,
                                     radius: 14,
                                   ),
-                                  SizedBox(height: 8),
+                                  const SizedBox(height: 8),
                                   Text(
-                                    'Şifreli video çözülüyor...',
-                                    style: TextStyle(
+                                    AppStrings.of(context).isTr
+                                        ? 'Şifreli video çözülüyor...'
+                                        : 'Decrypting video...',
+                                    style: const TextStyle(
                                       color: CupertinoColors.white,
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w600,
@@ -301,7 +304,10 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      _videoError ?? 'Video yüklenemedi.',
+                      _videoError ??
+                          (AppStrings.of(context).isTr
+                              ? 'Video yüklenemedi.'
+                              : 'Failed to load video.'),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(

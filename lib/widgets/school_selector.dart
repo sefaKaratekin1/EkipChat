@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 
 import '../data/schools_data.dart';
+import '../l10n/app_strings.dart';
 import 'hig_hover.dart';
 import 'hig_skeleton.dart';
 
@@ -9,13 +10,14 @@ import 'hig_skeleton.dart';
 Future<SchoolInfo?> showSchoolPickerSheet(
   BuildContext context, {
   String? selectedCode,
-  String title = 'Okul Seç',
+  String? title,
 }) {
+  final s = AppStrings.of(context);
   return showCupertinoModalPopup<SchoolInfo>(
     context: context,
     builder: (_) => _SchoolPickerSheet(
       selectedCode: selectedCode,
-      title: title,
+      title: title ?? (s.isTr ? 'Okul Seç' : 'Select School'),
     ),
   );
 }
@@ -45,6 +47,7 @@ class _SchoolPickerSheetState extends State<_SchoolPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     final filtered = SchoolsData.filter(
       city: _selectedCity,
       query: _searchCtrl.text,
@@ -56,7 +59,7 @@ class _SchoolPickerSheetState extends State<_SchoolPickerSheet> {
         leading: CupertinoButton(
           padding: EdgeInsets.zero,
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Kapat'),
+          child: Text(s.close),
         ),
       ),
       child: SafeArea(
@@ -69,7 +72,9 @@ class _SchoolPickerSheetState extends State<_SchoolPickerSheet> {
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                   child: CupertinoSearchTextField(
                     controller: _searchCtrl,
-                    placeholder: 'Okul, ilçe veya şehir ara...',
+                    placeholder: s.isTr
+                        ? 'Okul, ilçe veya şehir ara...'
+                        : 'Search school, district or city...',
                     onChanged: (_) => setState(() {}),
                   ),
                 ),
@@ -84,11 +89,11 @@ class _SchoolPickerSheetState extends State<_SchoolPickerSheet> {
                         HapticFeedback.selectionClick();
                         setState(() => _selectedCity = v);
                       },
-                      children: const {
-                        'Tümü': HigSegmentLabel('Tümü'),
-                        'Osmaniye': HigSegmentLabel('Osmaniye'),
-                        'Adana': HigSegmentLabel('Adana'),
-                        'Hatay': HigSegmentLabel('Hatay'),
+                      children: {
+                        'Tümü': HigSegmentLabel(s.isTr ? 'Tümü' : 'All'),
+                        'Osmaniye': const HigSegmentLabel('Osmaniye'),
+                        'Adana': const HigSegmentLabel('Adana'),
+                        'Hatay': const HigSegmentLabel('Hatay'),
                       },
                     ),
                   ),
@@ -97,7 +102,9 @@ class _SchoolPickerSheetState extends State<_SchoolPickerSheet> {
                   child: filtered.isEmpty
                       ? Center(
                           child: Text(
-                            'Aramaya uygun lise bulunamadı.',
+                            s.isTr
+                                ? 'Aramaya uygun lise bulunamadı.'
+                                : 'No matching schools found.',
                             style: TextStyle(
                               color: CupertinoColors.secondaryLabel
                                   .resolveFrom(context),
@@ -257,10 +264,12 @@ class SchoolQuickSelector extends StatelessWidget {
                           onChanged(picked.code);
                         }
                       },
-                child: const Text(
-                  'Okulum bunlardan\nbirisi değil',
+                child: Text(
+                  AppStrings.of(context).isTr
+                      ? 'Okulum bunlardan\nbirisi değil'
+                      : 'My school is\nnot listed',
                   textAlign: TextAlign.center,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
                     color: CupertinoColors.systemBlue,
@@ -302,7 +311,9 @@ class SchoolQuickSelector extends StatelessWidget {
         ] else if (selectedCode == null) ...[
           const SizedBox(height: 6),
           Text(
-            'Lütfen okulunuzu seçin (DBFL, TOBB veya listeden).',
+            AppStrings.of(context).isTr
+                ? 'Lütfen okulunuzu seçin (DBFL, TOBB veya listeden).'
+                : 'Please select your school (DBFL, TOBB, or from the list).',
             style: TextStyle(
               fontSize: 12,
               color: CupertinoColors.secondaryLabel.resolveFrom(context),
@@ -355,18 +366,19 @@ class _SchoolOnboardingScreenState extends State<SchoolOnboardingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     final school = SchoolsData.byCode(_selectedCode);
 
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
-        middle: const Text('Okulunu Seç'),
+        middle: Text(s.isTr ? 'Okulunu Seç' : 'Choose Your School'),
         automaticallyImplyLeading: false,
         trailing: CupertinoButton(
           padding: EdgeInsets.zero,
           onPressed: _saving ? null : widget.onSignOut,
-          child: const Text(
-            'Çıkış',
-            style: TextStyle(color: CupertinoColors.systemRed),
+          child: Text(
+            s.isTr ? 'Çıkış' : 'Sign Out',
+            style: const TextStyle(color: CupertinoColors.systemRed),
           ),
         ),
       ),
@@ -394,17 +406,19 @@ class _SchoolOnboardingScreenState extends State<SchoolOnboardingScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                const Text(
-                  'Hangi Lisedesin?',
+                Text(
+                  s.isTr ? 'Hangi Lisedesin?' : 'Which School Do You Attend?',
                   textAlign: TextAlign.center,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Akışta "Okulum" sekmesini görebilmek ve okuluna özel gönderi paylaşabilmek için bir kez okulunu seçmen gerekiyor. Yanlış seçersen moderatörler düzeltebilir.',
+                  s.isTr
+                      ? 'Akışta "Okulum" sekmesini görebilmek ve okuluna özel gönderi paylaşabilmek için bir kez okulunu seçmen gerekiyor. Yanlış seçersen moderatörler düzeltebilir.'
+                      : 'Select your school once to unlock the "My School" feed and post with classmates. Moderators can update it if needed.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 14,
@@ -420,7 +434,9 @@ class _SchoolOnboardingScreenState extends State<SchoolOnboardingScreen> {
                 if (school != null) ...[
                   const SizedBox(height: 12),
                   Text(
-                    'Seçili okul: ${school.name}',
+                    s.isTr
+                        ? 'Seçili okul: ${school.name}'
+                        : 'Selected school: ${school.name}',
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       fontSize: 13.5,
@@ -446,7 +462,11 @@ class _SchoolOnboardingScreenState extends State<SchoolOnboardingScreen> {
                       ? const CupertinoActivityIndicator(
                           color: CupertinoColors.white,
                         )
-                      : const Text('Okulumu Kaydet ve Devam Et'),
+                      : Text(
+                          s.isTr
+                              ? 'Okulumu Kaydet ve Devam Et'
+                              : 'Save School & Continue',
+                        ),
                 ),
               ],
             ),

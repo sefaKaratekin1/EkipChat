@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/feed_audio_controller.dart';
 import '../services/music_service.dart';
@@ -257,16 +258,17 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     final initial = widget.initialMusic;
     final hasQuery = _searchCtrl.text.trim().isNotEmpty;
 
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
-        middle: const Text('Müzik Seç'),
+        middle: Text(s.isTr ? 'Müzik Seç' : 'Choose Music'),
         leading: CupertinoButton(
           padding: EdgeInsets.zero,
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Vazgeç'),
+          child: Text(s.cancel),
         ),
       ),
       child: SafeArea(
@@ -280,7 +282,9 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                   child: CupertinoSearchTextField(
                     controller: _searchCtrl,
-                    placeholder: 'Şarkı veya sanatçı ara...',
+                    placeholder: s.isTr
+                        ? 'Şarkı veya sanatçı ara...'
+                        : 'Search songs or artists...',
                     onChanged: _onQueryChanged,
                     onSubmitted: _loadTracks,
                   ),
@@ -316,7 +320,9 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Seçili: ${initial.title}',
+                                  s.isTr
+                                      ? 'Seçili: ${initial.title}'
+                                      : 'Selected: ${initial.title}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -337,9 +343,9 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
                               ],
                             ),
                           ),
-                          const Text(
-                            'Kesiti Düzenle',
-                            style: TextStyle(
+                          Text(
+                            s.isTr ? 'Kesiti Düzenle' : 'Edit Clip',
+                            style: const TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w600,
                               color: CupertinoColors.systemBlue,
@@ -352,7 +358,9 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
                   child: Text(
-                    hasQuery ? 'ARAMA SONUÇLARI' : 'TÜRKİYE\'DE POPÜLER',
+                    hasQuery
+                        ? (s.isTr ? 'ARAMA SONUÇLARI' : 'SEARCH RESULTS')
+                        : (s.isTr ? 'TÜRKİYE\'DE POPÜLER' : 'POPULAR IN TURKEY'),
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
@@ -382,7 +390,7 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
                                     const SizedBox(height: 10),
                                     CupertinoButton.filled(
                                       onPressed: () => _loadTracks(_searchCtrl.text),
-                                      child: const Text('Tekrar Dene'),
+                                      child: Text(s.retry),
                                     ),
                                   ],
                                 ),
@@ -393,7 +401,9 @@ class _FeedMusicSearchSheetState extends State<_FeedMusicSearchSheet> {
                                   child: Padding(
                                     padding: const EdgeInsets.all(24),
                                     child: Text(
-                                      'Eşleşen şarkı bulunamadı.',
+                                      s.isTr
+                                          ? 'Eşleşen şarkı bulunamadı.'
+                                          : 'No matching songs found.',
                                       style: TextStyle(
                                         color: CupertinoColors.secondaryLabel
                                             .resolveFrom(context),
@@ -723,25 +733,26 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     final endMs = (_startMs + _clipDurationMs).clamp(0, _totalPreviewMs);
     final isDark = CupertinoTheme.of(context).brightness == Brightness.dark;
     final cardBg = CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context);
 
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
-        middle: const Text('Bölüm Seç'),
+        middle: Text(s.isTr ? 'Bölüm Seç' : 'Select Clip'),
         leading: CupertinoButton(
           padding: EdgeInsets.zero,
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Geri'),
+          child: Text(s.back),
         ),
         trailing: HigPointer(
           child: CupertinoButton(
             padding: EdgeInsets.zero,
             onPressed: _done,
-            child: const Text(
-              'Bitti',
-              style: TextStyle(fontWeight: FontWeight.w700),
+            child: Text(
+              s.done,
+              style: const TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
         ),
@@ -805,7 +816,7 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'SEÇİLİ KESİT',
+                      s.isTr ? 'SEÇİLİ KESİT' : 'SELECTED CLIP',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -822,7 +833,7 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
-                        '${_formatClipSeconds(_startMs)} – ${_formatClipSeconds(endMs)} (${(_clipDurationMs / 1000).round()} sn)',
+                        '${_formatClipSeconds(_startMs)} – ${_formatClipSeconds(endMs)} (${(_clipDurationMs / 1000).round()} ${s.isTr ? 'sn' : 's'})',
                         style: const TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
@@ -941,7 +952,9 @@ class _FeedMusicTrimmerSheetState extends State<_FeedMusicTrimmerSheet> {
                 const SizedBox(height: 8),
                 Center(
                   child: Text(
-                    'İstediğin bölümü seçmek için çubuğu sağa veya sola kaydır',
+                    s.isTr
+                        ? 'İstediğin bölümü seçmek için çubuğu sağa veya sola kaydır'
+                        : 'Drag the highlight window left or right to pick your clip',
                     style: TextStyle(
                       fontSize: 12,
                       color: CupertinoColors.secondaryLabel.resolveFrom(context),

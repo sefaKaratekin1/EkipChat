@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../data/schools_data.dart';
+import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/support_service.dart';
@@ -97,18 +98,21 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     if (!_isMod) {
       return CupertinoPageScaffold(
         navigationBar: CupertinoNavigationBar(
           automaticallyImplyLeading: !widget.embedded,
-          middle: const Text('Mod Ticket Paneli'),
+          middle: Text(s.modTicketPanelTitle),
         ),
-        child: const SafeArea(
+        child: SafeArea(
           child: Center(
             child: Padding(
-              padding: EdgeInsets.all(24),
+              padding: const EdgeInsets.all(24),
               child: Text(
-                'Bu panel yalnızca yetkili moderatörler (osman, afsin, sefa) içindir.',
+                s.isTr
+                    ? 'Bu panel yalnızca yetkili moderatörler (osman, afsin, sefa) içindir.'
+                    : 'This panel is restricted to authorized moderators (osman, afsin, sefa).',
                 textAlign: TextAlign.center,
               ),
             ),
@@ -120,12 +124,12 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
         automaticallyImplyLeading: !widget.embedded,
-        middle: const Row(
+        middle: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('Mod Ticket Paneli'),
-            SizedBox(width: 8),
-            ModBadge(fontSize: 10),
+            Text(s.modTicketPanelTitle),
+            const SizedBox(width: 8),
+            const ModBadge(fontSize: 10),
           ],
         ),
         trailing: Row(
@@ -179,23 +183,34 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
                         setState(() => _statusFilter = v == 'all' ? null : v);
                         _loadTickets();
                       },
-                      children: const {
+                      children: {
                         'all': Padding(
-                          padding: EdgeInsets.symmetric(vertical: 6),
-                          child: Text('Tümü', style: TextStyle(fontSize: 13)),
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            s.isTr ? 'Tümü' : 'All',
+                            style: const TextStyle(fontSize: 13),
+                          ),
                         ),
                         'open': Padding(
-                          padding: EdgeInsets.symmetric(vertical: 6),
-                          child: Text('Açık', style: TextStyle(fontSize: 13)),
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            s.isTr ? 'Açık' : 'Open',
+                            style: const TextStyle(fontSize: 13),
+                          ),
                         ),
                         'answered': Padding(
-                          padding: EdgeInsets.symmetric(vertical: 6),
-                          child:
-                              Text('Yanıtlandı', style: TextStyle(fontSize: 13)),
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            s.isTr ? 'Yanıtlandı' : 'Answered',
+                            style: const TextStyle(fontSize: 13),
+                          ),
                         ),
                         'closed': Padding(
-                          padding: EdgeInsets.symmetric(vertical: 6),
-                          child: Text('Kapalı', style: TextStyle(fontSize: 13)),
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            s.isTr ? 'Kapalı' : 'Closed',
+                            style: const TextStyle(fontSize: 13),
+                          ),
                         ),
                       },
                     ),
@@ -208,7 +223,7 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     children: [
                       _filterChip(
-                        label: 'Tüm Konular',
+                        label: s.isTr ? 'Tüm Konular' : 'All Topics',
                         selected: _categoryFilter == null,
                         onTap: () {
                           setState(() => _categoryFilter = null);
@@ -217,7 +232,7 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
                       ),
                       ...TicketCategory.values.map(
                         (cat) => _filterChip(
-                          label: cat.label,
+                          label: cat.localizedLabel(s.isTr),
                           selected: _categoryFilter == cat,
                           onTap: () {
                             setState(() => _categoryFilter = cat);
@@ -272,7 +287,7 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
                                           vertical: 10,
                                         ),
                                         onPressed: _loadTickets,
-                                        child: const Text('Tekrar Dene'),
+                                        child: Text(s.retry),
                                       ),
                                     ),
                                   ],
@@ -282,7 +297,9 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
                           : _tickets.isEmpty
                               ? Center(
                                   child: Text(
-                                    'Seçili filtrede ticket bulunamadı.',
+                                    s.isTr
+                                        ? 'Seçili filtrede ticket bulunamadı.'
+                                        : 'No tickets match the selected filter.',
                                     style: TextStyle(
                                       color: CupertinoColors.secondaryLabel
                                           .resolveFrom(context),
@@ -727,9 +744,11 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                                         .withValues(alpha: 0.16),
                                     onPressed:
                                         _busy ? null : () => _setStatus('open'),
-                                    child: const Text(
-                                      'Açık Yap',
-                                      style: TextStyle(
+                                    child: Text(
+                                      AppStrings.of(context).isTr
+                                          ? 'Açık Yap'
+                                          : 'Reopen',
+                                      style: const TextStyle(
                                         fontSize: 12,
                                         color: CupertinoColors.systemOrange,
                                       ),
@@ -749,9 +768,11 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                                     onPressed: _busy
                                         ? null
                                         : () => _setStatus('answered'),
-                                    child: const Text(
-                                      'Yanıtlandı',
-                                      style: TextStyle(
+                                    child: Text(
+                                      AppStrings.of(context).isTr
+                                          ? 'Yanıtlandı'
+                                          : 'Answered',
+                                      style: const TextStyle(
                                         fontSize: 12,
                                         color: CupertinoColors.systemGreen,
                                       ),
@@ -771,9 +792,9 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                                     onPressed: _busy
                                         ? null
                                         : () => _setStatus('closed'),
-                                    child: const Text(
-                                      'Kapat',
-                                      style: TextStyle(
+                                    child: Text(
+                                      AppStrings.of(context).close,
+                                      style: const TextStyle(
                                         fontSize: 12,
                                         color: CupertinoColors.systemGrey,
                                       ),
@@ -798,9 +819,11 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
-                                'Web Hesap Oluşturma Onayı',
-                                style: TextStyle(
+                              Text(
+                                AppStrings.of(context).isTr
+                                    ? 'Web Hesap Oluşturma Onayı'
+                                    : 'Web Account Approval',
+                                style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                   color: CupertinoColors.systemPurple,
                                 ),
@@ -808,8 +831,9 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                               const SizedBox(height: 8),
                               CupertinoTextField(
                                 controller: _inviteUserCtrl,
-                                placeholder:
-                                    'Kullanıcı adı (boşsa kullanıcı seçer)',
+                                placeholder: AppStrings.of(context).isTr
+                                    ? 'Kullanıcı adı (boşsa kullanıcı seçer)'
+                                    : 'Username (optional)',
                               ),
                               const SizedBox(height: 10),
                               SizedBox(
@@ -818,8 +842,10 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                                   enabled: !_busy,
                                   child: CupertinoButton.filled(
                                     onPressed: _busy ? null : _issueWebInvite,
-                                    child: const Text(
-                                      'Tek Kullanımlık Davet Kodu Üret',
+                                    child: Text(
+                                      AppStrings.of(context).isTr
+                                          ? 'Tek Kullanımlık Davet Kodu Üret'
+                                          : 'Generate Single-Use Invite Code',
                                     ),
                                   ),
                                 ),
@@ -843,9 +869,11 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
-                                'Tek Kullanımlık Şifre Sıfırlama Kodu',
-                                style: TextStyle(
+                              Text(
+                                AppStrings.of(context).isTr
+                                    ? 'Tek Kullanımlık Şifre Sıfırlama Kodu'
+                                    : 'Single-Use Password Reset Code',
+                                style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                   color: CupertinoColors.systemOrange,
                                 ),
@@ -853,7 +881,9 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                               const SizedBox(height: 8),
                               CupertinoTextField(
                                 controller: _inviteUserCtrl,
-                                placeholder: 'Hedef @kullanici_adi (zorunlu)',
+                                placeholder: AppStrings.of(context).isTr
+                                    ? 'Hedef @kullanici_adi (zorunlu)'
+                                    : 'Target @username (required)',
                                 autocorrect: false,
                               ),
                               const SizedBox(height: 10),
@@ -866,9 +896,11 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                                     onPressed: _busy
                                         ? null
                                         : _issuePasswordResetCode,
-                                    child: const Text(
-                                      'Hesaba Özel Şifre Sıfırlama Kodu Üret',
-                                      style: TextStyle(
+                                    child: Text(
+                                      AppStrings.of(context).isTr
+                                          ? 'Hesaba Özel Şifre Sıfırlama Kodu Üret'
+                                          : 'Generate Account Reset Code',
+                                      style: const TextStyle(
                                         color: CupertinoColors.white,
                                         fontWeight: FontWeight.w600,
                                       ),
@@ -961,7 +993,9 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                       Expanded(
                         child: CupertinoTextField(
                           controller: _replyCtrl,
-                          placeholder: 'MOD olarak yanıt yazın...',
+                          placeholder: AppStrings.of(context).isTr
+                              ? 'MOD olarak yanıt yazın...'
+                              : 'Reply as MOD...',
                           minLines: 1,
                           maxLines: 4,
                         ),
@@ -979,7 +1013,7 @@ class _ModTicketDetailScreenState extends State<_ModTicketDetailScreen> {
                               ? const CupertinoActivityIndicator(
                                   color: CupertinoColors.white,
                                 )
-                              : const Text('Yanıtla'),
+                              : Text(AppStrings.of(context).reply),
                         ),
                       ),
                     ],
@@ -1086,11 +1120,13 @@ class _ModUserSchoolSheetState extends State<_ModUserSchoolSheet> {
 
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
-        middle: const Text('Kullanıcı Okulları'),
+        middle: Text(
+          AppStrings.of(context).isTr ? 'Kullanıcı Okulları' : 'User Schools',
+        ),
         leading: CupertinoButton(
           padding: EdgeInsets.zero,
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Kapat'),
+          child: Text(AppStrings.of(context).close),
         ),
         trailing: CupertinoButton(
           padding: EdgeInsets.zero,
@@ -1108,7 +1144,9 @@ class _ModUserSchoolSheetState extends State<_ModUserSchoolSheet> {
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                   child: CupertinoSearchTextField(
                     controller: _searchCtrl,
-                    placeholder: 'Kullanıcı veya okul ara...',
+                    placeholder: AppStrings.of(context).isTr
+                        ? 'Kullanıcı veya okul ara...'
+                        : 'Search user or school...',
                     onChanged: (_) => setState(() {}),
                   ),
                 ),

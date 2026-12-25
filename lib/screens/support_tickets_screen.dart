@@ -293,10 +293,11 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
         automaticallyImplyLeading: !widget.embedded,
-        middle: const Text('Destek & Ticket Sistemi'),
+        middle: Text(s.supportTicketsTitle),
         trailing: HigPointer(
           enabled: !_loadingList,
           child: CupertinoButton(
@@ -324,9 +325,13 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
                           if (v == 1) _loadTickets();
                         }
                       },
-                      children: const {
-                        0: HigSegmentLabel('Yeni Ticket Aç'),
-                        1: HigSegmentLabel('Ticketlarım & Takip'),
+                      children: {
+                        0: HigSegmentLabel(
+                          s.isTr ? 'Yeni Ticket Aç' : 'New Ticket',
+                        ),
+                        1: HigSegmentLabel(
+                          s.isTr ? 'Ticketlarım & Takip' : 'My Tickets',
+                        ),
                       },
                     ),
                   ),
@@ -343,13 +348,14 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
   }
 
   Widget _buildCreateTab() {
+    final s = AppStrings.of(context);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
       children: [
         Padding(
           padding: const EdgeInsets.only(left: 4, bottom: 8),
           child: Text(
-            'KONU ÖN EKİ (PREFIX) SEÇİN',
+            s.isTr ? 'KONU ÖN EKİ (PREFIX) SEÇİN' : 'SELECT CATEGORY',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
@@ -393,7 +399,7 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
                 width: 0.8,
               ),
               child: Text(
-                cat.prefixBadge,
+                cat.localizedPrefixBadge(s.isTr),
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -410,44 +416,49 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
           margin: EdgeInsets.zero,
           footer: Text(
             switch (_category) {
-              TicketCategory.webAccount =>
-                'Moderatörler (osman, afsin, sefa) talebinizi onayladığında bilet üzerinden tek kullanımlık Web davet kodu paylaşacaktır.',
-              TicketCategory.passwordReset =>
-                'Moderatörler (osman, afsin, sefa) hesabınız için yalnızca o hesapta ve 1 kez kullanılabilen geçici şifre sıfırlama kodu verecektir.',
-              _ =>
-                'Tüm alanlar parametreli RPC ile korunur; sorununuzu detaylıca anlatabilirsiniz.',
+              TicketCategory.webAccount => s.isTr
+                  ? 'Moderatörler (osman, afsin, sefa) talebinizi onayladığında bilet üzerinden tek kullanımlık Web davet kodu paylaşacaktır.'
+                  : 'Once approved, moderators (osman, afsin, sefa) will share a single-use Web invite code in your ticket.',
+              TicketCategory.passwordReset => s.isTr
+                  ? 'Moderatörler (osman, afsin, sefa) hesabınız için yalnızca o hesapta ve 1 kez kullanılabilen geçici şifre sıfırlama kodu verecektir.'
+                  : 'Moderators (osman, afsin, sefa) will issue a single-use password reset code locked to your account.',
+              _ => s.isTr
+                  ? 'Tüm alanlar parametreli RPC ile korunur; sorununuzu detaylıca anlatabilirsiniz.'
+                  : 'All fields are protected via parameterized RPCs; describe your issue in detail.',
             },
           ),
           children: [
             if (!_isLoggedIn)
               CupertinoTextFormFieldRow(
                 controller: _contactCtrl,
-                prefix: const Text('Adınız'),
-                placeholder: 'Örn. Ahmet Yılmaz',
+                prefix: Text(s.isTr ? 'Adınız' : 'Your Name'),
+                placeholder: s.isTr ? 'Örn. Ahmet Yılmaz' : 'e.g. Alex Smith',
                 textAlign: TextAlign.end,
               ),
             if (_category == TicketCategory.webAccount ||
                 _category == TicketCategory.passwordReset)
               CupertinoTextFormFieldRow(
                 controller: _requestedUsernameCtrl,
-                prefix: const Text('Kullanıcı Adı'),
+                prefix: Text(s.isTr ? 'Kullanıcı Adı' : 'Username'),
                 placeholder: _category == TicketCategory.passwordReset
-                    ? 'Sıfırlanacak @kullanici_adi'
-                    : 'İstediğiniz @kullanici_adi',
+                    ? (s.isTr ? 'Sıfırlanacak @kullanici_adi' : 'Target @username')
+                    : (s.isTr ? 'İstediğiniz @kullanici_adi' : 'Desired @username'),
                 autocorrect: false,
                 textAlign: TextAlign.end,
               ),
             CupertinoTextFormFieldRow(
               controller: _subjectCtrl,
-              prefix: const Text('Başlık'),
-              placeholder: 'Kısa özet',
+              prefix: Text(s.isTr ? 'Başlık' : 'Subject'),
+              placeholder: s.isTr ? 'Kısa özet' : 'Short summary',
               textAlign: TextAlign.end,
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               child: CupertinoTextField.borderless(
                 controller: _descCtrl,
-                placeholder: 'Sorununuzu veya talebinizi ayrıntılı yazın...',
+                placeholder: s.isTr
+                    ? 'Sorununuzu veya talebinizi ayrıntılı yazın...'
+                    : 'Describe your issue or request in detail...',
                 minLines: 4,
                 maxLines: 8,
               ),
@@ -471,7 +482,9 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
             onPressed: _submitting ? null : _submitTicket,
             child: _submitting
                 ? const CupertinoActivityIndicator(color: CupertinoColors.white)
-                : Text('Ticket Gönder ${_category.prefixBadge}'),
+                : Text(
+                    '${s.isTr ? 'Ticket Gönder' : 'Submit Ticket'} ${_category.localizedPrefixBadge(s.isTr)}',
+                  ),
           ),
         ),
         if (!_isLoggedIn &&
@@ -482,10 +495,12 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
             child: CupertinoButton(
               padding: const EdgeInsets.symmetric(vertical: 8),
               onPressed: _openPasswordResetCodeSheet,
-              child: const Text(
-                'Moderatör tarafından verilen bir koda mı sahipsiniz?',
+              child: Text(
+                s.isTr
+                    ? 'Moderatör tarafından verilen bir koda mı sahipsiniz?'
+                    : 'Have a reset code from a moderator?',
                 textAlign: TextAlign.center,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
                 ),
@@ -513,7 +528,9 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => CupertinoPageScaffold(
           navigationBar: CupertinoNavigationBar(
-            middle: const Text('Kod ile Şifre Sıfırla'),
+            middle: Text(
+              s.isTr ? 'Kod ile Şifre Sıfırla' : 'Reset Password with Code',
+            ),
             leading: CupertinoButton(
               padding: EdgeInsets.zero,
               onPressed: busy ? null : () => Navigator.of(ctx).pop(),
@@ -529,34 +546,38 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
                   children: [
                     CupertinoListSection.insetGrouped(
                       margin: EdgeInsets.zero,
-                      footer: const Text(
-                        'Moderatör tarafından verilen kod yalnızca hedef kullanıcı adına bağlıdır ve tek kullanımlıktır. Şifre sıfırlandığında yeni E2EE anahtar kasanız oluşturulur.',
+                      footer: Text(
+                        s.isTr
+                            ? 'Moderatör tarafından verilen kod yalnızca hedef kullanıcı adına bağlıdır ve tek kullanımlıktır. Şifre sıfırlandığında yeni E2EE anahtar kasanız oluşturulur.'
+                            : 'This moderator-issued code is single-use and locked to your username. A new E2EE key vault is created after resetting.',
                       ),
                       children: [
                         CupertinoTextFormFieldRow(
                           controller: userCtrl,
-                          prefix: const Text('Kullanıcı Adı'),
-                          placeholder: '@kullanici_adi',
+                          prefix: Text(s.isTr ? 'Kullanıcı Adı' : 'Username'),
+                          placeholder: s.isTr ? '@kullanici_adi' : '@username',
                           autocorrect: false,
                           textAlign: TextAlign.end,
                           enabled: !busy,
                         ),
                         CupertinoTextFormFieldRow(
                           controller: codeCtrl,
-                          prefix: const Text('Mod Kodu'),
+                          prefix: Text(s.isTr ? 'Mod Kodu' : 'Mod Code'),
                           placeholder: 'RST-XXXXXXXX',
                           autocorrect: false,
                           textAlign: TextAlign.end,
                           enabled: !busy,
                         ),
                         CupertinoFormRow(
-                          prefix: const Text('Yeni Şifre'),
+                          prefix: Text(s.newPassword),
                           child: Row(
                             children: [
                               Expanded(
                                 child: CupertinoTextField.borderless(
                                   controller: newPassCtrl,
-                                  placeholder: 'En az 6 karakter',
+                                  placeholder: s.isTr
+                                      ? 'En az 6 karakter'
+                                      : 'At least 6 characters',
                                   obscureText: obscure,
                                   textAlign: TextAlign.end,
                                   enabled: !busy,
@@ -580,8 +601,10 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
                         ),
                         CupertinoTextFormFieldRow(
                           controller: confirmPassCtrl,
-                          prefix: const Text('Yeni Şifre (Tekrar)'),
-                          placeholder: 'Şifreyi tekrarlayın',
+                          prefix: Text(s.passwordConfirm),
+                          placeholder: s.isTr
+                              ? 'Şifreyi tekrarlayın'
+                              : 'Repeat password',
                           obscureText: obscure,
                           textAlign: TextAlign.end,
                           enabled: !busy,
@@ -606,8 +629,11 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
                             ? null
                             : () async {
                                 if (newPassCtrl.text != confirmPassCtrl.text) {
-                                  setModalState(() => modalError =
-                                      'Yeni şifreler birbiriyle eşleşmiyor.');
+                                  setModalState(
+                                    () => modalError = s.isTr
+                                        ? 'Yeni şifreler birbiriyle eşleşmiyor.'
+                                        : 'New passwords do not match.',
+                                  );
                                   return;
                                 }
                                 setModalState(() {
@@ -647,7 +673,11 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
                             ? const CupertinoActivityIndicator(
                                 color: CupertinoColors.white,
                               )
-                            : const Text('Şifreyi Güncelle ve Giriş Yap'),
+                            : Text(
+                                s.isTr
+                                    ? 'Şifreyi Güncelle ve Giriş Yap'
+                                    : 'Update Password & Sign In',
+                              ),
                       ),
                     ),
                   ],
@@ -661,6 +691,7 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
   }
 
   Widget _buildListTab() {
+    final s = AppStrings.of(context);
     final guestEntries = _savedGuestRefs
         .where((ref) => _guestTicketsByCode.containsKey(ref.ticketCode))
         .toList();
@@ -671,18 +702,20 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
         if (!_isLoggedIn) ...[
           CupertinoListSection.insetGrouped(
             margin: EdgeInsets.zero,
-            header: const Text('KOD İLE TICKET SORGULA'),
+            header: Text(
+              s.isTr ? 'KOD İLE TICKET SORGULA' : 'LOOK UP TICKET BY CODE',
+            ),
             children: [
               CupertinoTextFormFieldRow(
                 controller: _lookupCodeCtrl,
-                prefix: const Text('Ticket Kodu'),
-                placeholder: 'Örn. TKT-0001',
+                prefix: Text(s.isTr ? 'Ticket Kodu' : 'Ticket Code'),
+                placeholder: s.isTr ? 'Örn. TKT-0001' : 'e.g. TKT-0001',
                 textAlign: TextAlign.end,
               ),
               CupertinoTextFormFieldRow(
                 controller: _lookupAccessCtrl,
-                prefix: const Text('Erişim Kodu'),
-                placeholder: '12 haneli kod',
+                prefix: Text(s.isTr ? 'Erişim Kodu' : 'Access Code'),
+                placeholder: s.isTr ? '12 haneli kod' : '12-char code',
                 textAlign: TextAlign.end,
               ),
             ],
@@ -694,7 +727,7 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
               color: CupertinoColors.secondarySystemGroupedBackground
                   .resolveFrom(context),
               onPressed: _loadingList ? null : _lookupGuestTicket,
-              child: const Text('Ticket Sorgula'),
+              child: Text(s.isTr ? 'Ticket Sorgula' : 'Look Up Ticket'),
             ),
           ),
           const SizedBox(height: 18),
@@ -716,10 +749,16 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
             child: Center(child: CupertinoActivityIndicator()),
           )
         else if (_isLoggedIn && _myTickets.isEmpty)
-          _emptyTicketsBox('Henüz açılmış bir destek ticketınız yok.')
+          _emptyTicketsBox(
+            s.isTr
+                ? 'Henüz açılmış bir destek ticketınız yok.'
+                : 'You have not opened any support tickets yet.',
+          )
         else if (!_isLoggedIn && guestEntries.isEmpty)
           _emptyTicketsBox(
-            'Bu tarayıcıda kayıtlı misafir ticketı yok. Yukarıdan yeni ticket açabilir veya kod ile sorgulayabilirsiniz.',
+            s.isTr
+                ? 'Bu tarayıcıda kayıtlı misafir ticketı yok. Yukarıdan yeni ticket açabilir veya kod ile sorgulayabilirsiniz.'
+                : 'No guest tickets saved in this browser. Create a ticket or look one up above.',
           )
         else if (_isLoggedIn)
           ..._myTickets.map(
@@ -786,7 +825,8 @@ class _TicketSummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final statusColor = _statusColor();
-    final modBanner = ticket.modAnsweredBannerText;
+    final modBanner =
+        ticket.localizedModAnsweredBanner(AppStrings.of(context).isTr);
     final baseBg =
         CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context);
     return HigHoverSurface(
@@ -808,7 +848,8 @@ class _TicketSummaryCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
-                    ticket.category.prefixBadge,
+                    ticket.category
+                        .localizedPrefixBadge(AppStrings.of(context).isTr),
                     style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
@@ -834,7 +875,7 @@ class _TicketSummaryCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
-                    ticket.statusLabel,
+                    ticket.localizedStatusLabel(AppStrings.of(context).isTr),
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
@@ -897,7 +938,9 @@ class _TicketSummaryCard extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  '${ticket.messages.length} yanıt',
+                  AppStrings.of(context).isTr
+                      ? '${ticket.messages.length} yanıt'
+                      : '${ticket.messages.length} replies',
                   style: TextStyle(
                     fontSize: 12,
                     color: CupertinoColors.tertiaryLabel.resolveFrom(context),
@@ -1032,7 +1075,7 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${_ticket.category.prefixBadge} ${_ticket.subject}',
+                              '${_ticket.category.localizedPrefixBadge(AppStrings.of(context).isTr)} ${_ticket.subject}',
                               style: const TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w700,
@@ -1077,7 +1120,10 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                                     const SizedBox(width: 6),
                                     Flexible(
                                       child: Text(
-                                        _ticket.modAnsweredBannerText!,
+                                        _ticket.localizedModAnsweredBanner(
+                                              AppStrings.of(context).isTr,
+                                            ) ??
+                                            '',
                                         style: const TextStyle(
                                           fontSize: 13,
                                           fontWeight: FontWeight.w600,
@@ -1100,7 +1146,9 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                           child: Padding(
                             padding: const EdgeInsets.all(20),
                             child: Text(
-                              'Moderatör yanıtı bekleniyor...',
+                              AppStrings.of(context).isTr
+                                  ? 'Moderatör yanıtı bekleniyor...'
+                                  : 'Waiting for moderator reply...',
                               style: TextStyle(
                                 color: CupertinoColors.secondaryLabel
                                     .resolveFrom(context),
@@ -1172,7 +1220,9 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                                             ClipboardData(text: invite));
                                       },
                                       child: Text(
-                                        'Davet Kodunu Kopyala: $invite',
+                                        AppStrings.of(context).isTr
+                                            ? 'Davet Kodunu Kopyala: $invite'
+                                            : 'Copy Invite Code: $invite',
                                         style: const TextStyle(
                                           fontSize: 12.5,
                                           color: CupertinoColors.white,
@@ -1196,7 +1246,9 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                                             ClipboardData(text: resetCode));
                                       },
                                       child: Text(
-                                        'Sıfırlama Kodunu Kopyala: $resetCode',
+                                        AppStrings.of(context).isTr
+                                            ? 'Sıfırlama Kodunu Kopyala: $resetCode'
+                                            : 'Copy Reset Code: $resetCode',
                                         style: const TextStyle(
                                           fontSize: 12.5,
                                           color: CupertinoColors.white,
@@ -1240,7 +1292,9 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                         Expanded(
                           child: CupertinoTextField(
                             controller: _replyCtrl,
-                            placeholder: 'Yanıt yazın...',
+                            placeholder: AppStrings.of(context).isTr
+                                ? 'Yanıt yazın...'
+                                : 'Write a reply...',
                             maxLines: 4,
                             minLines: 1,
                           ),
@@ -1258,7 +1312,7 @@ class _TicketDetailScreenState extends State<_TicketDetailScreen> {
                                 ? const CupertinoActivityIndicator(
                                     color: CupertinoColors.white,
                                   )
-                                : const Text('Gönder'),
+                                : Text(AppStrings.of(context).isTr ? 'Gönder' : 'Send'),
                           ),
                         ),
                       ],

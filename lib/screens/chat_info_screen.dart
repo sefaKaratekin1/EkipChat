@@ -173,7 +173,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                   if (mounted) _showBlockError(e.toString());
                 }
               },
-              child: const Text('Fotoğrafı Kaldır'),
+              child: Text(s.removePhoto),
             ),
         ],
         cancelButton: CupertinoActionSheetAction(
@@ -316,9 +316,9 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                                   }
                                 }
                               },
-                        child: const Text(
-                          'Fotoğrafı Değiştir',
-                          style: TextStyle(fontSize: 15),
+                        child: Text(
+                          s.changePhoto,
+                          style: const TextStyle(fontSize: 15),
                         ),
                       ),
                       if (avatarUrl != null && avatarUrl!.isNotEmpty)
@@ -335,9 +335,9 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                                     clearAvatar = true;
                                   });
                                 },
-                          child: const Text(
-                            'Kaldır',
-                            style: TextStyle(
+                          child: Text(
+                            s.remove,
+                            style: const TextStyle(
                               fontSize: 15,
                               color: CupertinoColors.systemRed,
                             ),
@@ -524,8 +524,8 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
             },
             child: Text(
               widget.chatService.isBlockedByMe(profile.id)
-                  ? 'Engeli Kaldır'
-                  : 'Kişiyi Engelle',
+                  ? s.unblockUser
+                  : s.blockUser,
             ),
           ),
           if (conv.isGroup &&
@@ -540,7 +540,9 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                   profile,
                 );
               },
-              child: const Text('Susturmayı / Banı Kaldır'),
+              child: Text(
+                s.isTr ? 'Susturmayı / Banı Kaldır' : 'Lift Mute / Ban',
+              ),
             ),
           if (conv.isGroup && amIAdmin && !member.isAdmin)
             CupertinoActionSheetAction(
@@ -573,6 +575,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
   }
 
   Future<void> _toggleBlockUser(UserProfile user) async {
+    final s = AppStrings.of(context);
     final isBlocked = widget.chatService.isBlockedByMe(user.id);
     if (isBlocked) {
       try {
@@ -580,7 +583,10 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
       } catch (e) {
         if (!mounted) return;
         _showBlockError(
-          ChatService.formatBlockError(e, fallback: 'Engel kaldırılamadı.'),
+          ChatService.formatBlockError(
+            e,
+            fallback: s.isTr ? 'Engel kaldırılamadı.' : 'Could not unblock user.',
+          ),
         );
       }
       return;
@@ -589,9 +595,15 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
     final confirmed = await showCupertinoDialog<bool>(
       context: context,
       builder: (ctx) => CupertinoAlertDialog(
-        title: Text('${user.displayName} Engellensin mi?'),
-        content: const Text(
-          'Engellediğiniz kişi size doğrudan mesaj gönderemez, tepki bırakamaz ve sizi arayamaz.',
+        title: Text(
+          s.isTr
+              ? '${user.displayName} Engellensin mi?'
+              : 'Block ${user.displayName}?',
+        ),
+        content: Text(
+          s.isTr
+              ? 'Engellediğiniz kişi size doğrudan mesaj gönderemez, tepki bırakamaz ve sizi arayamaz.'
+              : 'A blocked user cannot send you direct messages, react, or call you.',
         ),
         actions: [
           CupertinoDialogAction(
@@ -601,7 +613,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
           CupertinoDialogAction(
             isDestructiveAction: true,
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Engelle'),
+            child: Text(s.isTr ? 'Engelle' : 'Block'),
           ),
         ],
       ),
@@ -613,21 +625,25 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
     } catch (e) {
       if (!mounted) return;
       _showBlockError(
-        ChatService.formatBlockError(e, fallback: 'Kullanıcı engellenemedi.'),
+        ChatService.formatBlockError(
+          e,
+          fallback: s.isTr ? 'Kullanıcı engellenemedi.' : 'Could not block user.',
+        ),
       );
     }
   }
 
   void _showBlockError(String message) {
+    final s = AppStrings.of(context);
     showCupertinoDialog<void>(
       context: context,
       builder: (ctx) => CupertinoAlertDialog(
-        title: const Text('Hata'),
+        title: Text(s.errorTitle),
         content: Text(message),
         actions: [
           CupertinoDialogAction(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Tamam'),
+            child: Text(s.ok),
           ),
         ],
       ),
@@ -678,8 +694,12 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
         title: Text(s.muteNotifications),
         message: Text(
           conv.isGroup
-              ? 'Sessize alınsa bile @etiketlendiğiniz mesajlarda bildirim almaya devam edersiniz.'
-              : 'Bu sohbetten gelecek bildirimleri geçici veya süresiz olarak kapatın.',
+              ? (s.isTr
+                  ? 'Sessize alınsa bile @etiketlendiğiniz mesajlarda bildirim almaya devam edersiniz.'
+                  : 'Even when muted, you will still be notified when @mentioned.')
+              : (s.isTr
+                  ? 'Bu sohbetten gelecek bildirimleri geçici veya süresiz olarak kapatın.'
+                  : 'Temporarily or permanently silence notifications from this chat.'),
         ),
         actions: [
           if (isMuted)
@@ -729,12 +749,13 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
   }
 
   String _muteStatusLabel(ConversationItem conv, String myId) {
+    final s = AppStrings.of(context);
     final until = conv.myMutedUntil(myId);
     if (until == null || !until.isAfter(DateTime.now())) {
-      return 'Açık';
+      return s.isTr ? 'Açık' : 'On';
     }
     if (until.year >= 2090) {
-      return 'Süresiz Sessiz';
+      return s.isTr ? 'Süresiz Sessiz' : 'Muted Forever';
     }
     return DateFormat('dd.MM HH:mm').format(until.toLocal());
   }
@@ -969,10 +990,14 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                   title: Text(
                     conv.amIMuted(myId)
                         ? s.notificationsMuted
-                        : 'Bildirimler',
+                        : (s.isTr ? 'Bildirimler' : 'Notifications'),
                   ),
                   subtitle: conv.isGroup && conv.amIMuted(myId)
-                      ? const Text('@etiketlemeler yine de bildirim gönderir')
+                      ? Text(
+                          s.isTr
+                              ? '@etiketlemeler yine de bildirim gönderir'
+                              : '@mentions still send notifications',
+                        )
                       : null,
                   additionalInfo: Text(_muteStatusLabel(conv, myId)),
                   trailing: const CupertinoListTileChevron(),
@@ -983,7 +1008,11 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
             if (!conv.isGroup && peer != null)
               CupertinoListSection.insetGrouped(
                 footer: widget.chatService.hasBlockedMe(peer.id)
-                    ? const Text('Bu kişi sizi engelledi.')
+                    ? Text(
+                        s.isTr
+                            ? 'Bu kişi sizi engelledi.'
+                            : 'This user has blocked you.',
+                      )
                     : null,
                 children: [
                   HigListTile(
@@ -1006,8 +1035,8 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                     ),
                     title: Text(
                       widget.chatService.isBlockedByMe(peer.id)
-                          ? 'Engeli Kaldır'
-                          : 'Kişiyi Engelle',
+                          ? s.unblockUser
+                          : s.blockUser,
                       style: TextStyle(
                         color: widget.chatService.isBlockedByMe(peer.id)
                             ? CupertinoColors.systemBlue
@@ -1028,8 +1057,10 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                         color: CupertinoColors.systemBlue,
                       ),
                       title: Text(s.groupSettings),
-                      subtitle: const Text(
-                        'Grup ismi, açıklama, avatar ve üye ekleme izinleri',
+                      subtitle: Text(
+                        s.isTr
+                            ? 'Grup ismi, açıklama, avatar ve üye ekleme izinleri'
+                            : 'Group name, description, avatar and member permissions',
                       ),
                       trailing: const CupertinoListTileChevron(),
                       onTap: () {
@@ -1046,11 +1077,17 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                   ],
                 ),
               CupertinoListSection.insetGrouped(
-                header: const Text('MODERASYON VE FİLTRELER'),
+                header: Text(
+                  s.isTr ? 'MODERASYON VE FİLTRELER' : 'MODERATION & FILTERS',
+                ),
                 footer: Text(
                   amIAdmin
-                      ? 'Küfür filtresi açıkken küfürler ### ile gizlenir ve ihlallerde artan susturma/ban uygulanır.'
-                      : 'Küfür filtresi yalnızca grup yöneticisi tarafından açılıp kapatılabilir.',
+                      ? (s.isTr
+                          ? 'Küfür filtresi açıkken küfürler ### ile gizlenir ve ihlallerde artan susturma/ban uygulanır.'
+                          : 'When enabled, profanity is masked with ### and repeated violations trigger escalating mutes/bans.')
+                      : (s.isTr
+                          ? 'Küfür filtresi yalnızca grup yöneticisi tarafından açılıp kapatılabilir.'
+                          : 'Only group admins can toggle the profanity filter.'),
                 ),
                 children: [
                   CupertinoListTile(
@@ -1058,7 +1095,9 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                       CupertinoIcons.shield_lefthalf_fill,
                       color: CupertinoColors.systemIndigo,
                     ),
-                    title: const Text('Küfür Filtresi'),
+                    title: Text(
+                      s.isTr ? 'Küfür Filtresi' : 'Profanity Filter',
+                    ),
                     trailing: amIAdmin
                         ? (_togglingFilter
                             ? const CupertinoActivityIndicator()
@@ -1077,7 +1116,9 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                                 },
                               ))
                         : Text(
-                            conv.profanityFilterEnabled ? 'Açık' : 'Kapalı',
+                            conv.profanityFilterEnabled
+                                ? (s.isTr ? 'Açık' : 'On')
+                                : (s.isTr ? 'Kapalı' : 'Off'),
                             style: TextStyle(
                               color: CupertinoColors.secondaryLabel
                                   .resolveFrom(context),
@@ -1313,7 +1354,11 @@ class _GroupSettingsScreenState extends State<_GroupSettingsScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  currentAllowEveryone ? 'Herkes' : 'Sadece Yöneticiler',
+                  currentAllowEveryone
+                      ? (AppStrings.of(context).isTr ? 'Herkes' : 'Everyone')
+                      : (AppStrings.of(context).isTr
+                          ? 'Sadece Yöneticiler'
+                          : 'Admins Only'),
                   style: TextStyle(
                     fontSize: 12.5,
                     color: CupertinoColors.secondaryLabel.resolveFrom(context),
@@ -1333,14 +1378,20 @@ class _GroupSettingsScreenState extends State<_GroupSettingsScreen> {
                 HapticFeedback.selectionClick();
                 _setSetting(settingKey, val);
               },
-              children: const {
+              children: {
                 false: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 8),
-                  child: Text('Yöneticiler', style: TextStyle(fontSize: 12)),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    AppStrings.of(context).isTr ? 'Yöneticiler' : 'Admins',
+                    style: const TextStyle(fontSize: 12),
+                  ),
                 ),
                 true: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 8),
-                  child: Text('Herkes', style: TextStyle(fontSize: 12)),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    AppStrings.of(context).isTr ? 'Herkes' : 'Everyone',
+                    style: const TextStyle(fontSize: 12),
+                  ),
                 ),
               },
             ),
@@ -1364,42 +1415,56 @@ class _GroupSettingsScreenState extends State<_GroupSettingsScreen> {
             : ListView(
                 children: [
                   CupertinoListSection.insetGrouped(
-                    header: const Text('GRUP DÜZENLEME İZİNLERİ'),
-                    footer: const Text(
-                      'Bu ayarları yalnızca grup yöneticileri görebilir ve değiştirebilir. Yapılan değişiklikler sohbete sistem mesajı olarak bildirilir.',
+                    header: Text(
+                      s.isTr
+                          ? 'GRUP DÜZENLEME İZİNLERİ'
+                          : 'GROUP EDIT PERMISSIONS',
+                    ),
+                    footer: Text(
+                      s.isTr
+                          ? 'Bu ayarları yalnızca grup yöneticileri görebilir ve değiştirebilir. Yapılan değişiklikler sohbete sistem mesajı olarak bildirilir.'
+                          : 'Only group admins can view and change these settings. Changes are announced in the chat.',
                     ),
                     children: [
                       _buildPermissionRow(
                         settingKey: 'name',
                         icon: CupertinoIcons.textformat,
                         iconColor: CupertinoColors.systemBlue,
-                        title: 'Grup İsmini Değiştirme',
+                        title: s.isTr
+                            ? 'Grup İsmini Değiştirme'
+                            : 'Edit Group Name',
                         currentAllowEveryone: conv.allowMemberNameEdit,
                       ),
                       _buildPermissionRow(
                         settingKey: 'description',
                         icon: CupertinoIcons.text_alignleft,
                         iconColor: CupertinoColors.systemTeal,
-                        title: 'Grup Açıklamasını Değiştirme',
+                        title: s.isTr
+                            ? 'Grup Açıklamasını Değiştirme'
+                            : 'Edit Group Description',
                         currentAllowEveryone: conv.allowMemberDescEdit,
                       ),
                       _buildPermissionRow(
                         settingKey: 'avatar',
                         icon: CupertinoIcons.photo_fill,
                         iconColor: CupertinoColors.systemPurple,
-                        title: 'Grup Avatarını Değiştirme',
+                        title: s.isTr
+                            ? 'Grup Avatarını Değiştirme'
+                            : 'Edit Group Avatar',
                         currentAllowEveryone: conv.allowMemberAvatarEdit,
                       ),
                     ],
                   ),
                   CupertinoListSection.insetGrouped(
-                    header: const Text('ÜYE YÖNETİMİ'),
+                    header: Text(
+                      s.isTr ? 'ÜYE YÖNETİMİ' : 'MEMBER MANAGEMENT',
+                    ),
                     children: [
                       _buildPermissionRow(
                         settingKey: 'add_users',
                         icon: CupertinoIcons.person_badge_plus_fill,
                         iconColor: CupertinoColors.systemGreen,
-                        title: 'Kullanıcı Ekleme',
+                        title: s.isTr ? 'Kullanıcı Ekleme' : 'Add Members',
                         currentAllowEveryone: conv.allowMemberAddUsers,
                       ),
                     ],

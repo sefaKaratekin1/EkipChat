@@ -191,10 +191,12 @@ class _EkipChatAppState extends State<EkipChatApp> with WidgetsBindingObserver {
                     color: CupertinoColors.systemRed,
                   ),
                   const SizedBox(height: 12),
-                  const Text(
-                    'Bağlantı Başlatılamadı',
+                  Text(
+                    widget.appState.locale.languageCode == 'tr'
+                        ? 'Bağlantı Başlatılamadı'
+                        : 'Connection Failed',
                     textAlign: TextAlign.center,
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w600,
                     ),

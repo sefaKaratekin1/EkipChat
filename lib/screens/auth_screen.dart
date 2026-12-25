@@ -7,6 +7,7 @@ import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/web_bridge.dart';
+import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/school_selector.dart';
 import 'setup_server_screen.dart';
@@ -33,7 +34,7 @@ class _AuthScreenState extends State<AuthScreen> {
   final _confirmController = TextEditingController();
   bool _obscurePassword = true;
   String _selectedSchoolCode = SchoolsData.dbflCode;
-  String? _errorText;
+  FriendlyError? _errorObj;
 
   @override
   void dispose() {
@@ -46,13 +47,19 @@ class _AuthScreenState extends State<AuthScreen> {
   Future<void> _submit() async {
     final s = AppStrings.of(context);
     FocusScope.of(context).unfocus();
-    setState(() => _errorText = null);
+    setState(() => _errorObj = null);
 
     final username = _usernameController.text;
     final password = _passwordController.text;
 
     if (!kIsWeb && _mode == 1 && password != _confirmController.text) {
-      setState(() => _errorText = 'Şifreler birbiriyle eşleşmiyor.');
+      setState(
+        () => _errorObj = FriendlyError(
+          message: s.isTr
+              ? 'Şifreler birbiriyle eşleşmiyor.'
+              : 'Passwords do not match.',
+        ),
+      );
       return;
     }
 
@@ -76,9 +83,9 @@ class _AuthScreenState extends State<AuthScreen> {
       await HapticFeedback.mediumImpact();
       widget.onAuthenticated();
     } on AuthExceptionFriendly catch (e) {
-      setState(() => _errorText = e.message);
+      setState(() => _errorObj = FriendlyError.from(e, isTr: s.isTr));
     } catch (e) {
-      setState(() => _errorText = e.toString());
+      setState(() => _errorObj = FriendlyError.from(e, isTr: s.isTr));
     }
   }
 
@@ -113,7 +120,9 @@ class _AuthScreenState extends State<AuthScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => CupertinoPageScaffold(
           navigationBar: CupertinoNavigationBar(
-            middle: const Text('Web Davet Kodu ile Kayıt'),
+            middle: Text(
+              s.isTr ? 'Web Davet Kodu ile Kayıt' : 'Sign Up with Invite Code',
+            ),
             leading: CupertinoButton(
               padding: EdgeInsets.zero,
               onPressed: busy ? null : () => Navigator.of(ctx).pop(),
@@ -129,35 +138,39 @@ class _AuthScreenState extends State<AuthScreen> {
                   children: [
                     CupertinoListSection.insetGrouped(
                       margin: EdgeInsets.zero,
-                      footer: const Text(
-                        'Moderatörden (osman, afsin, sefa) aldığınız tek kullanımlık davet kodunu girin ve kendi E2EE şifrenizi belirleyin.',
+                      footer: Text(
+                        s.isTr
+                            ? 'Moderatörden (osman, afsin, sefa) aldığınız tek kullanımlık davet kodunu girin ve kendi E2EE şifrenizi belirleyin.'
+                            : 'Enter the single-use invite code from a moderator (osman, afsin, sefa) and set your E2EE password.',
                       ),
                       children: [
                         CupertinoTextFormFieldRow(
                           controller: codeCtrl,
-                          prefix: const Text('Davet Kodu'),
+                          prefix: Text(s.isTr ? 'Davet Kodu' : 'Invite Code'),
                           placeholder: 'EKIP-XXXXXXXX',
                           autocorrect: false,
                           textAlign: TextAlign.end,
                         ),
                         CupertinoTextFormFieldRow(
                           controller: userCtrl,
-                          prefix: const Text('Kullanıcı Adı'),
-                          placeholder: 'ornek_kullanici',
+                          prefix: Text(s.isTr ? 'Kullanıcı Adı' : 'Username'),
+                          placeholder: s.isTr ? 'ornek_kullanici' : 'example_user',
                           autocorrect: false,
                           textAlign: TextAlign.end,
                         ),
                         CupertinoTextFormFieldRow(
                           controller: passCtrl,
                           prefix: Text(s.password),
-                          placeholder: 'En az 6 karakter',
+                          placeholder: s.isTr
+                              ? 'En az 6 karakter'
+                              : 'At least 6 characters',
                           obscureText: true,
                           textAlign: TextAlign.end,
                         ),
                         CupertinoTextFormFieldRow(
                           controller: confirmCtrl,
                           prefix: Text(s.passwordConfirm),
-                          placeholder: 'Tekrar şifre',
+                          placeholder: s.isTr ? 'Tekrar şifre' : 'Confirm password',
                           obscureText: true,
                           textAlign: TextAlign.end,
                         ),
@@ -175,7 +188,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     ],
                     const SizedBox(height: 16),
                     Text(
-                      'OKUL SEÇİMİ',
+                      s.isTr ? 'OKUL SEÇİMİ' : 'SCHOOL',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -195,8 +208,11 @@ class _AuthScreenState extends State<AuthScreen> {
                           ? null
                           : () async {
                               if (passCtrl.text != confirmCtrl.text) {
-                                setModalState(() =>
-                                    modalError = 'Şifreler birbiriyle eşleşmiyor.');
+                                setModalState(
+                                  () => modalError = s.isTr
+                                      ? 'Şifreler birbiriyle eşleşmiyor.'
+                                      : 'Passwords do not match.',
+                                );
                                 return;
                               }
                               setModalState(() {
@@ -216,11 +232,19 @@ class _AuthScreenState extends State<AuthScreen> {
                                 if (mounted) widget.onAuthenticated();
                               } on AuthExceptionFriendly catch (e) {
                                 if (ctx.mounted) {
-                                  setModalState(() => modalError = e.message);
+                                  setModalState(
+                                    () => modalError =
+                                        FriendlyError.from(e, isTr: s.isTr)
+                                            .message,
+                                  );
                                 }
                               } catch (e) {
                                 if (ctx.mounted) {
-                                  setModalState(() => modalError = e.toString());
+                                  setModalState(
+                                    () => modalError =
+                                        FriendlyError.from(e, isTr: s.isTr)
+                                            .message,
+                                  );
                                 }
                               } finally {
                                 if (ctx.mounted) {
@@ -232,7 +256,11 @@ class _AuthScreenState extends State<AuthScreen> {
                           ? const CupertinoActivityIndicator(
                               color: CupertinoColors.white,
                             )
-                          : const Text('Hesabı Oluştur ve Giriş Yap'),
+                          : Text(
+                              s.isTr
+                                  ? 'Hesabı Oluştur ve Giriş Yap'
+                                  : 'Create Account & Sign In',
+                            ),
                     ),
                   ],
                 ),
@@ -327,7 +355,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         if (v != null) {
                           setState(() {
                             _mode = v;
-                            _errorText = null;
+                            _errorObj = null;
                           });
                         }
                       },
@@ -350,10 +378,12 @@ class _AuthScreenState extends State<AuthScreen> {
                   color: CupertinoColors.systemBlue.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Text(
-                  'EkipChat Web sürümünde doğrudan kayıt kapalıdır. Hesabınız yoksa aşağıdan Web Hesap Oluşturma ticketı açabilirsiniz.',
+                child: Text(
+                  s.isTr
+                      ? 'EkipChat Web sürümünde doğrudan kayıt kapalıdır. Hesabınız yoksa aşağıdan Web Hesap Oluşturma ticketı açabilirsiniz.'
+                      : 'Direct sign-up is disabled on EkipChat Web. If you need an account, open a Web Account Request ticket below.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 13),
+                  style: const TextStyle(fontSize: 13),
                 ),
               ),
               const SizedBox(height: 16),
@@ -427,7 +457,7 @@ class _AuthScreenState extends State<AuthScreen> {
             if (showSignUpTab && _mode == 1) ...[
               const SizedBox(height: 16),
               Text(
-                'OKULUN',
+                s.isTr ? 'OKULUN' : 'YOUR SCHOOL',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -442,7 +472,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     setState(() => _selectedSchoolCode = code),
               ),
             ],
-            if (_errorText != null) ...[
+            if (_errorObj != null) ...[
               const SizedBox(height: 14),
               Container(
                 padding: const EdgeInsets.all(12),
@@ -450,8 +480,8 @@ class _AuthScreenState extends State<AuthScreen> {
                   color: CupertinoColors.systemRed.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Text(
-                  _errorText!,
+                child: FriendlyErrorText(
+                  error: _errorObj!,
                   style: const TextStyle(
                     color: CupertinoColors.systemRed,
                     fontSize: 14,
@@ -509,11 +539,15 @@ class _AuthScreenState extends State<AuthScreen> {
                       ? TicketCategory.webAccount
                       : TicketCategory.connection,
                 ),
-                child: const Text(
+                child: Text(
                   kIsWeb
-                      ? 'Web Hesabı Talep Et / Destek Ticket'
-                      : 'Destek & Ticket Aç',
-                  style: TextStyle(
+                      ? (s.isTr
+                          ? 'Web Hesabı Talep Et / Destek Ticket'
+                          : 'Request Web Account / Support Ticket')
+                      : (s.isTr
+                          ? 'Destek & Ticket Aç'
+                          : 'Open Support Ticket'),
+                  style: const TextStyle(
                     color: CupertinoColors.systemBlue,
                     fontWeight: FontWeight.w600,
                   ),
@@ -525,9 +559,14 @@ class _AuthScreenState extends State<AuthScreen> {
               CupertinoButton(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 onPressed: _openInviteSignUpSheet,
-                child: const Text(
-                  'Mod Davet Kodun Var mı? Hesap Oluştur',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                child: Text(
+                  s.isTr
+                      ? 'Mod Davet Kodun Var mı? Hesap Oluştur'
+                      : 'Have a Mod Invite Code? Create Account',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
               if (isWebIosSafari() && !isWebStandalonePwa())
@@ -538,10 +577,12 @@ class _AuthScreenState extends State<AuthScreen> {
                     color: CupertinoColors.systemIndigo.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Text(
-                    'iOS Safari ipucu: Tam ekran ve bildirimler için Paylaş → Ana Ekrana Ekle seçeneğini kullanın.',
+                  child: Text(
+                    s.isTr
+                        ? 'iOS Safari ipucu: Tam ekran ve bildirimler için Paylaş → Ana Ekrana Ekle seçeneğini kullanın.'
+                        : 'iOS Safari tip: Use Share → Add to Home Screen for full screen and notifications.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12),
+                    style: const TextStyle(fontSize: 12),
                   ),
                 ),
             ],

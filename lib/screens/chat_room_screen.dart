@@ -1489,7 +1489,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Devam eden arama (${ongoing.participantIds.length} kişi)',
+                            s.isTr
+                                ? 'Devam eden arama (${ongoing.participantIds.length} kişi)'
+                                : 'Ongoing call (${ongoing.participantIds.length} people)',
                             style: const TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
@@ -1509,9 +1511,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                             HapticFeedback.mediumImpact();
                             widget.callService.joinExistingCall(ongoing);
                           },
-                          child: const Text(
-                            'Katıl',
-                            style: TextStyle(
+                          child: Text(
+                            s.isTr ? 'Katıl' : 'Join',
+                            style: const TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
                               color: CupertinoColors.white,
@@ -1557,17 +1559,21 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                               color: CupertinoColors.systemRed,
                             ),
                             const SizedBox(height: 14),
-                            const Text(
-                              'Geçici Olarak Banlandınız',
+                            Text(
+                              s.isTr
+                                  ? 'Geçici Olarak Banlandınız'
+                                  : 'Temporarily Banned',
                               textAlign: TextAlign.center,
-                              style: TextStyle(
+                              style: const TextStyle(
                                 fontSize: 20,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'Grup küfür filtresini ${myMod?.violationCount ?? 0} kez ihlal ettiğiniz için bu gruba erişiminiz geçici olarak kısıtlandı.',
+                              s.isTr
+                                  ? 'Grup küfür filtresini ${myMod?.violationCount ?? 0} kez ihlal ettiğiniz için bu gruba erişiminiz geçici olarak kısıtlandı.'
+                                  : 'Access to this group is temporarily restricted after ${myMod?.violationCount ?? 0} profanity filter violations.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 15,
@@ -1587,7 +1593,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                                 borderRadius: BorderRadius.circular(14),
                               ),
                               child: Text(
-                                'Kalan süre: ${_formatRemaining(myMod?.remainingBan ?? Duration.zero)}',
+                                s.isTr
+                                    ? 'Kalan süre: ${_formatRemaining(myMod?.remainingBan ?? Duration.zero)}'
+                                    : 'Time left: ${_formatRemaining(myMod?.remainingBan ?? Duration.zero)}',
                                 style: const TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w600,
@@ -1952,7 +1960,9 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                             const SizedBox(width: 8),
                             Flexible(
                               child: Text(
-                                'Susturuldunuz · Kalan süre: ${_formatRemaining(myMod?.remainingMute ?? Duration.zero)}',
+                                s.isTr
+                                    ? 'Susturuldunuz · Kalan süre: ${_formatRemaining(myMod?.remainingMute ?? Duration.zero)}'
+                                    : 'Muted · Time left: ${_formatRemaining(myMod?.remainingMute ?? Duration.zero)}',
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
                                   fontSize: 14,
