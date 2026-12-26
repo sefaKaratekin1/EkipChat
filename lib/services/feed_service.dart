@@ -86,6 +86,31 @@ class FeedService extends ChangeNotifier {
     return null;
   }
 
+  static String formatRepostNotification(String actorName) {
+    final cleanName =
+        actorName.trim().isNotEmpty ? actorName.trim() : 'Bir kullanıcı';
+    return '$cleanName postunuzu yeniden paylaştı';
+  }
+
+  static String formatMentionNotification(String actorName) {
+    final cleanName =
+        actorName.trim().isNotEmpty ? actorName.trim() : 'Bir kullanıcı';
+    return '$cleanName Akışta sizden bahsetti';
+  }
+
+  static String formatModRemovalNotification({
+    required String mediaType,
+    required String modName,
+  }) {
+    final cleanMod = modName.trim().isNotEmpty ? modName.trim() : 'Moderatör';
+    final noun = switch (mediaType.trim().toLowerCase()) {
+      'video' => 'Videonuz',
+      'image' => 'Fotoğrafınız',
+      _ => 'Gönderiniz',
+    };
+    return '$noun uygulama içi standartlara uymadığı için akıştan şikayetler üzerine $cleanMod tarafından kaldırıldı';
+  }
+
   List<FeedPost> get posts => _posts;
   Set<String> get followingIds => _followingIds;
   Set<String> get followerIds => _followerIds;
@@ -215,6 +240,7 @@ class FeedService extends ChangeNotifier {
     await refreshSocialGraph();
     await refreshFeed();
     _startSocialRealtimeListeners();
+    unawaited(_checkUnreadUserNotifications());
   }
 
   void _startSocialRealtimeListeners() {
@@ -249,7 +275,61 @@ class FeedService extends ChangeNotifier {
         callback: (payload) =>
             unawaited(_onRealtimeFeedCommentLike(payload.newRecord)),
       )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.insert,
+        schema: 'public',
+        table: 'user_notifications',
+        filter: PostgresChangeFilter(
+          type: PostgresChangeFilterType.eq,
+          column: 'recipient_id',
+          value: myId,
+        ),
+        callback: (payload) =>
+            unawaited(_onRealtimeUserNotification(payload.newRecord)),
+      )
       ..subscribe();
+  }
+
+  Future<void> _checkUnreadUserNotifications() async {
+    final myId = _myId;
+    if (myId == null) return;
+    try {
+      final rows = await _client
+          .from('user_notifications')
+          .select('id, recipient_id, body, notif_type')
+          .eq('recipient_id', myId)
+          .isFilter('read_at', null)
+          .order('created_at', ascending: false)
+          .limit(10);
+      for (final raw in rows) {
+        final map = Map<String, dynamic>.from(raw as Map);
+        await _onRealtimeUserNotification(map);
+      }
+    } catch (_) {
+      // Table may not exist yet before migration 032 is applied.
+    }
+  }
+
+  Future<void> _onRealtimeUserNotification(Map<String, dynamic> record) async {
+    final myId = _myId;
+    if (myId == null || record.isEmpty) return;
+    final id = (record['id'] as String? ?? '').trim();
+    final recipientId = (record['recipient_id'] as String? ?? '').trim();
+    final body = (record['body'] as String? ?? '').trim();
+    if (id.isEmpty || recipientId != myId || body.isEmpty) return;
+
+    _emitSocialNotification(
+      key: 'unotif:$id',
+      body: body,
+      tag: 'user_notif:$id',
+    );
+    try {
+      await _client
+          .from('user_notifications')
+          .update({'read_at': DateTime.now().toUtc().toIso8601String()})
+          .eq('id', id)
+          .eq('recipient_id', myId);
+    } catch (_) {}
   }
 
   Future<String> _resolveActorDisplayName(String userId) async {
@@ -331,28 +411,35 @@ class FeedService extends ChangeNotifier {
         rawMentions.any((e) => e.toString().trim() == myId);
     final quotedPostId = (record['quoted_post_id'] as String? ?? '').trim();
 
+    var notifiedSpecific = false;
+    String? cachedActorName;
+    Future<String> getActorName() async =>
+        cachedActorName ??= await _resolveActorDisplayName(authorId);
+
     if (isMentioned) {
-      final actorName = await _resolveActorDisplayName(authorId);
+      final actorName = await getActorName();
       _emitSocialNotification(
         key: 'mention:$postId',
-        body: '$actorName seni bir gönderide etiketledi',
+        body: formatMentionNotification(actorName),
         tag: 'feed_mention:$postId',
       );
-      return;
+      notifiedSpecific = true;
     }
 
     if (quotedPostId.isNotEmpty) {
       final quotedAuthorId = await _resolvePostAuthorId(quotedPostId);
       if (quotedAuthorId == myId) {
-        final actorName = await _resolveActorDisplayName(authorId);
+        final actorName = await getActorName();
         _emitSocialNotification(
           key: 'quote:$postId',
-          body: '$actorName gönderine yanıt olarak yeni bir gönderi paylaştı',
-          tag: 'feed_quote:$postId',
+          body: formatRepostNotification(actorName),
+          tag: 'feed_repost:$postId',
         );
-        return;
+        notifiedSpecific = true;
       }
     }
+
+    if (notifiedSpecific) return;
 
     final isFollowingAuthor = _followingIds.contains(authorId);
     if (visibility != 'close_friends' &&

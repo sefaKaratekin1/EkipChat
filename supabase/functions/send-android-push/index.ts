@@ -764,12 +764,89 @@ Deno.serve(async (req) => {
     return jsonResponse(res);
   }
 
+  if (payload.table === "user_notifications") {
+    const notifId = String(record.id ?? "").trim();
+    const recipientId = String(record.recipient_id ?? "").trim();
+    const body = String(record.body ?? "").trim();
+    const title = String(record.title ?? "EkipChat").trim() || "EkipChat";
+    const notifType = String(record.notif_type ?? "user_notification").trim();
+    const postId = String(record.post_id ?? "").trim();
+    if (!notifId || !recipientId || !body) {
+      return jsonResponse({ ignored: true });
+    }
+    const sa = JSON.parse(FIREBASE_SA_RAW) as ServiceAccount;
+    const res = await sendSocialPush(sa, [recipientId], {
+      type: notifType,
+      title,
+      body,
+      postId: postId || undefined,
+      tag: `user_notif:${notifId}`,
+    });
+    return jsonResponse(res);
+  }
+
   if (payload.table === "feed_posts") {
     const postId = String(record.id ?? "").trim();
     const authorId = String(record.author_id ?? "").trim();
     const visibility = String(record.visibility ?? "public").trim();
     if (!postId || !authorId) return jsonResponse({ ignored: true });
 
+    const actorName = await resolveDisplayName(authorId);
+    const blockedSet = await resolveBlockedCounterparts(authorId);
+    const sa = JSON.parse(FIREBASE_SA_RAW) as ServiceAccount;
+    const alreadyNotified = new Set<string>();
+    let totalSent = 0;
+    let totalFailed = 0;
+    let totalPruned = 0;
+
+    // 1. Mentions inside the post ("xxx Akışta sizden bahsetti")
+    const mentionIds = Array.isArray(record.mentioned_user_ids)
+      ? record.mentioned_user_ids
+          .map((id) => String(id).trim())
+          .filter((id) => Boolean(id) && id !== authorId && !blockedSet.has(id))
+      : [];
+    if (mentionIds.length > 0) {
+      const mRes = await sendSocialPush(sa, mentionIds, {
+        type: "feed_mention",
+        title: "EkipChat",
+        body: `${actorName} Akışta sizden bahsetti`,
+        postId,
+        tag: `feed_mention:${postId}`,
+      });
+      totalSent += mRes.sent;
+      totalFailed += mRes.failed;
+      totalPruned += mRes.pruned;
+      for (const uid of mentionIds) alreadyNotified.add(uid);
+    }
+
+    // 2. Quoted / reposted post ("xxx postunuzu yeniden paylaştı")
+    const quotedPostId = String(record.quoted_post_id ?? "").trim();
+    if (quotedPostId) {
+      const quotedRows = await supabaseRest<Array<{ author_id: string }>>(
+        `feed_posts?select=author_id&id=eq.${encodeURIComponent(quotedPostId)}&limit=1`,
+      );
+      const quotedAuthorId = String(quotedRows[0]?.author_id ?? "").trim();
+      if (
+        quotedAuthorId &&
+        quotedAuthorId !== authorId &&
+        !blockedSet.has(quotedAuthorId) &&
+        !alreadyNotified.has(quotedAuthorId)
+      ) {
+        const qRes = await sendSocialPush(sa, [quotedAuthorId], {
+          type: "feed_repost",
+          title: "EkipChat",
+          body: `${actorName} postunuzu yeniden paylaştı`,
+          postId,
+          tag: `feed_repost:${postId}`,
+        });
+        totalSent += qRes.sent;
+        totalFailed += qRes.failed;
+        totalPruned += qRes.pruned;
+        alreadyNotified.add(quotedAuthorId);
+      }
+    }
+
+    // 3. Followers / Close Friends new-post notification
     const encAuthor = encodeURIComponent(authorId);
     let rawRecipients: string[] = [];
     let notifType = "";
@@ -790,25 +867,38 @@ Deno.serve(async (req) => {
       notifType = "feed_post";
       bodySuffix = "yeni bir gönderi paylaştı";
     } else {
-      return jsonResponse({ ignored: true });
+      return jsonResponse({
+        sent: totalSent,
+        failed: totalFailed,
+        pruned: totalPruned,
+      });
     }
 
-    const blockedSet = await resolveBlockedCounterparts(authorId);
     const recipientIds = rawRecipients.filter(
-      (id) => Boolean(id) && id !== authorId && !blockedSet.has(id),
+      (id) =>
+        Boolean(id) &&
+        id !== authorId &&
+        !blockedSet.has(id) &&
+        !alreadyNotified.has(id),
     );
-    if (recipientIds.length === 0) return jsonResponse({ sent: 0 });
+    if (recipientIds.length > 0) {
+      const res = await sendSocialPush(sa, recipientIds, {
+        type: notifType,
+        title: "EkipChat",
+        body: `${actorName} ${bodySuffix}`,
+        postId,
+        tag: `feed_post:${postId}`,
+      });
+      totalSent += res.sent;
+      totalFailed += res.failed;
+      totalPruned += res.pruned;
+    }
 
-    const actorName = await resolveDisplayName(authorId);
-    const sa = JSON.parse(FIREBASE_SA_RAW) as ServiceAccount;
-    const res = await sendSocialPush(sa, recipientIds, {
-      type: notifType,
-      title: "EkipChat",
-      body: `${actorName} ${bodySuffix}`,
-      postId,
-      tag: `feed_post:${postId}`,
+    return jsonResponse({
+      sent: totalSent,
+      failed: totalFailed,
+      pruned: totalPruned,
     });
-    return jsonResponse(res);
   }
 
   if (payload.table === "feed_likes") {

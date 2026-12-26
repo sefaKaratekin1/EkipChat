@@ -513,5 +513,43 @@ void main() {
       expect(stats.followerCount, equals(34));
       expect(stats.followingCount, equals(18));
     });
+
+    test('formats repost, feed mention, and moderator removal notifications', () {
+      expect(
+        FeedService.formatRepostNotification('Sefa'),
+        equals('Sefa postunuzu yeniden paylaştı'),
+      );
+      expect(
+        FeedService.formatMentionNotification('Osman'),
+        equals('Osman Akışta sizden bahsetti'),
+      );
+      expect(
+        FeedService.formatModRemovalNotification(
+          mediaType: 'video',
+          modName: 'Afsin',
+        ),
+        equals(
+          'Videonuz uygulama içi standartlara uymadığı için akıştan şikayetler üzerine Afsin tarafından kaldırıldı',
+        ),
+      );
+      expect(
+        FeedService.formatModRemovalNotification(
+          mediaType: 'image',
+          modName: 'Sefa',
+        ),
+        equals(
+          'Fotoğrafınız uygulama içi standartlara uymadığı için akıştan şikayetler üzerine Sefa tarafından kaldırıldı',
+        ),
+      );
+      expect(
+        FeedService.formatModRemovalNotification(
+          mediaType: 'text',
+          modName: 'Osman',
+        ),
+        equals(
+          'Gönderiniz uygulama içi standartlara uymadığı için akıştan şikayetler üzerine Osman tarafından kaldırıldı',
+        ),
+      );
+    });
   });
 }
