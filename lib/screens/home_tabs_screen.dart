@@ -12,6 +12,7 @@ import '../services/feed_service.dart';
 import '../services/notification_service.dart';
 import '../services/push_service.dart';
 import '../services/support_service.dart';
+import '../widgets/ekipchat_logo.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/school_selector.dart';
 import 'call_screen.dart';
@@ -687,19 +688,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
             child: Column(
               children: [
                 const SizedBox(height: 14),
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: CupertinoColors.systemBlue,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    CupertinoIcons.lock_shield_fill,
-                    color: CupertinoColors.white,
-                    size: 22,
-                  ),
-                ),
+                const EkipChatLogo(size: 42, borderRadius: 12),
                 const SizedBox(height: 22),
                 _railItem(
                   context,

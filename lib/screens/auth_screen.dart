@@ -7,6 +7,7 @@ import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/web_bridge.dart';
+import '../widgets/ekipchat_logo.dart';
 import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/school_selector.dart';
@@ -304,27 +305,8 @@ class _AuthScreenState extends State<AuthScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
               children: [
             const SizedBox(height: 12),
-            Center(
-              child: Container(
-                width: 76,
-                height: 76,
-                decoration: BoxDecoration(
-                  color: CupertinoColors.systemBlue,
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: CupertinoColors.systemBlue.withValues(alpha: 0.28),
-                      blurRadius: 18,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  CupertinoIcons.lock_shield_fill,
-                  color: CupertinoColors.white,
-                  size: 40,
-                ),
-              ),
+            const Center(
+              child: EkipChatLogo(size: 76, borderRadius: 20, showShadow: true),
             ),
             const SizedBox(height: 16),
             Text(

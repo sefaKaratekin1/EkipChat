@@ -1,4 +1,5 @@
 import 'package:ekip_chat/services/link_history_service.dart';
+import 'package:ekip_chat/widgets/ekipchat_logo.dart';
 import 'package:ekip_chat/widgets/linkified_text.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -320,6 +321,19 @@ void main() {
         LinkHistoryService.instance.isVisited('https://example.com'),
         isFalse,
       );
+    });
+
+    testWidgets('EkipChatLogo renders Nested eC CustomPaint mark cleanly',
+        (tester) async {
+      await tester.pumpWidget(
+        const CupertinoApp(
+          home: CupertinoPageScaffold(
+            child: Center(child: EkipChatLogo(size: 64)),
+          ),
+        ),
+      );
+      expect(find.byType(EkipChatLogo), findsOneWidget);
+      expect(find.byType(CustomPaint), findsWidgets);
     });
   });
 }

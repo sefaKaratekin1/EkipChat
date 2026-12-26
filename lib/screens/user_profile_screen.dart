@@ -304,7 +304,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
       ),
       child: SafeArea(
         child: LayoutBuilder(
-          builder: (context, constraints) {
+          builder: (_, constraints) {
             final sidePad =
                 ((constraints.maxWidth - 680) / 2).clamp(0.0, double.infinity);
 
@@ -1092,7 +1092,7 @@ class _ProfilePostDetailScreenState extends State<ProfilePostDetailScreen> {
       ),
       child: SafeArea(
         child: LayoutBuilder(
-          builder: (context, constraints) {
+          builder: (_, constraints) {
             final sidePad =
                 ((constraints.maxWidth - 620) / 2).clamp(0.0, double.infinity);
             return ListView(
