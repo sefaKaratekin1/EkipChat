@@ -975,6 +975,14 @@ class _ProfilePostDetailScreenState extends State<ProfilePostDetailScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _toggleFollow() async {
+    try {
+      await widget.feedService.toggleFollow(_post.authorId);
+    } catch (e) {
+      if (mounted) showFriendlyErrorDialog(context, e);
+    }
+  }
+
   Future<void> _toggleLike() async {
     final prev = _post;
     final nextLiked = !prev.likedByMe;
@@ -1117,16 +1125,8 @@ class _ProfilePostDetailScreenState extends State<ProfilePostDetailScreen> {
                   onAuthorTap: _post.author != null
                       ? () => _openProfile(_post.author!)
                       : null,
-                  onToggleFollow: isOwn
-                      ? null
-                      : () async {
-                          try {
-                            await widget.feedService
-                                .toggleFollow(_post.authorId);
-                          } catch (e) {
-                            if (mounted) showFriendlyErrorDialog(context, e);
-                          }
-                        },
+                  onToggleFollow:
+                      isOwn ? null : () => unawaited(_toggleFollow()),
                   onToggleLike: () => unawaited(_toggleLike()),
                   onOpenComments: () => unawaited(_openComments()),
                   onQuotePost: widget.onQuotePost != null
