@@ -4,55 +4,42 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:intl/intl.dart';
 
 import '../data/schools_data.dart';
 import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
+import '../services/call_service.dart';
+import '../services/chat_service.dart';
 import '../services/feed_audio_controller.dart';
 import '../services/feed_service.dart';
 import '../services/image_metadata_stripper.dart';
+import '../services/link_history_service.dart';
 import '../services/video_helper.dart';
 import '../widgets/feed_music_picker.dart';
-import '../widgets/feed_video_player.dart';
+import '../widgets/feed_post_card.dart';
 import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/hig_skeleton.dart';
-import '../widgets/linkified_text.dart';
 import '../widgets/member_tag_badge.dart';
 import '../widgets/school_selector.dart';
-
-String _formatFeedRelativeTime(DateTime dt, {bool isTr = true}) {
-  final local = dt.toLocal();
-  final diff = DateTime.now().difference(local);
-  if (diff.inSeconds < 45) return isTr ? 'az önce' : 'just now';
-  if (diff.inMinutes < 60) {
-    return isTr ? '${diff.inMinutes} dk' : '${diff.inMinutes}m';
-  }
-  if (diff.inHours < 24) {
-    return isTr ? '${diff.inHours} sa' : '${diff.inHours}h';
-  }
-  if (diff.inDays < 7) return isTr ? '${diff.inDays} g' : '${diff.inDays}d';
-  return DateFormat('dd.MM.yyyy').format(local);
-}
-
-String _formatClipSeconds(int ms) {
-  final secs = (ms / 1000).round().clamp(0, 59);
-  return '0:${secs.toString().padLeft(2, '0')}';
-}
+import 'user_profile_screen.dart';
 
 class FeedScreen extends StatefulWidget {
   final AuthService authService;
   final FeedService feedService;
   final FeedAudioController feedAudioController;
+  final ChatService? chatService;
+  final CallService? callService;
 
   const FeedScreen({
     super.key,
     required this.authService,
     required this.feedService,
     required this.feedAudioController,
+    this.chatService,
+    this.callService,
   });
 
   @override
@@ -245,7 +232,91 @@ class _FeedScreenState extends State<FeedScreen> {
     }
   }
 
-  void _openCreatePostSheet() {
+  void _handleHashtagTap(String tag) {
+    HapticFeedback.selectionClick();
+    unawaited(widget.feedService.refreshFeed(hashtag: tag));
+    if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _openUserProfile(UserProfile profile) {
+    unawaited(
+      _runWithSuspendedFeedAudio(
+        () => Navigator.of(context, rootNavigator: true).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => UserProfileScreen(
+              initialProfile: profile,
+              authService: widget.authService,
+              feedService: widget.feedService,
+              feedAudioController: widget.feedAudioController,
+              chatService: widget.chatService,
+              callService: widget.callService,
+              onCreatePost: () => _openCreatePostSheet(),
+              onQuotePost: (qp) => _openCreatePostSheet(quotedPost: qp),
+              onHashtagSelected: _handleHashtagTap,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openUserProfileByUsername(String username) async {
+    try {
+      final profile = await widget.feedService.findProfileByUsername(username);
+      if (!mounted) return;
+      if (profile == null) {
+        final s = AppStrings.of(context);
+        _showError(
+          s.isTr ? '@$username bulunamadı.' : '@$username was not found.',
+        );
+        return;
+      }
+      _openUserProfile(profile);
+    } catch (e) {
+      if (mounted) _showError(e);
+    }
+  }
+
+  void _openPostDetail(FeedPost post) {
+    unawaited(
+      _runWithSuspendedFeedAudio(
+        () => Navigator.of(context, rootNavigator: true).push<void>(
+          CupertinoPageRoute(
+            builder: (_) => ProfilePostDetailScreen(
+              initialPost: post,
+              authService: widget.authService,
+              feedService: widget.feedService,
+              feedAudioController: widget.feedAudioController,
+              chatService: widget.chatService,
+              callService: widget.callService,
+              onQuotePost: (qp) => _openCreatePostSheet(quotedPost: qp),
+              onHashtagSelected: _handleHashtagTap,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openReportPostSheet(FeedPost post) {
+    unawaited(
+      _runWithSuspendedFeedAudio(
+        () => showReportFeedPostSheet(
+          context,
+          post: post,
+          feedService: widget.feedService,
+        ),
+      ),
+    );
+  }
+
+  void _openCreatePostSheet({FeedPost? quotedPost}) {
     final s = AppStrings.of(context);
     final bodyCtrl = TextEditingController();
     final mySchoolCode = widget.authService.currentProfile?.schoolCode;
@@ -261,6 +332,23 @@ class _FeedScreenState extends State<FeedScreen> {
     PreparedFeedVideo? selectedVideo;
     PostMusic? selectedMusic;
     String? errMsg;
+    List<UserProfile> mentionSuggestions = [];
+    int activeMentionStart = -1;
+    Timer? mentionDebounce;
+    var mentionSeq = 0;
+
+    ({int start, String query})? detectActiveMention() {
+      final sel = bodyCtrl.selection;
+      final cursor = sel.isValid ? sel.baseOffset : bodyCtrl.text.length;
+      if (cursor <= 0 || cursor > bodyCtrl.text.length) return null;
+      final before = bodyCtrl.text.substring(0, cursor);
+      final match =
+          RegExp(r'(?:^|[\s(,.:;!?/\[\]{"])(@[a-zA-Z0-9_.]{0,20})$')
+              .firstMatch(before);
+      if (match == null) return null;
+      final token = match.group(1)!;
+      return (start: before.length - token.length, query: token.substring(1));
+    }
 
     unawaited(
       _runWithSuspendedFeedAudio(
@@ -274,7 +362,66 @@ class _FeedScreenState extends State<FeedScreen> {
                   !processingVideo &&
                   (count > 0 ||
                       selectedPhotos.isNotEmpty ||
-                      selectedVideo != null);
+                      selectedVideo != null ||
+                      quotedPost != null);
+              final detectedTags =
+                  LinkTextParser.extractHashtags(bodyCtrl.text);
+              final detectedMentions =
+                  LinkTextParser.extractMentionUsernames(bodyCtrl.text);
+
+              void onBodyChanged() {
+                setModalState(() {});
+                final detected = detectActiveMention();
+                mentionDebounce?.cancel();
+                if (detected == null) {
+                  if (mentionSuggestions.isNotEmpty ||
+                      activeMentionStart != -1) {
+                    setModalState(() {
+                      mentionSuggestions = [];
+                      activeMentionStart = -1;
+                    });
+                  }
+                  return;
+                }
+                activeMentionStart = detected.start;
+                final seq = ++mentionSeq;
+                mentionDebounce = Timer(const Duration(milliseconds: 180), () async {
+                  try {
+                    final found =
+                        await widget.feedService.searchPeople(detected.query);
+                    if (!ctx.mounted || seq != mentionSeq) return;
+                    setModalState(() {
+                      mentionSuggestions = found.take(5).toList();
+                    });
+                  } catch (_) {}
+                });
+              }
+
+              void applyMentionSuggestion(UserProfile user) {
+                final sel = bodyCtrl.selection;
+                final cursor =
+                    sel.isValid ? sel.baseOffset : bodyCtrl.text.length;
+                final start = activeMentionStart;
+                if (start < 0 || start > cursor || cursor > bodyCtrl.text.length) {
+                  return;
+                }
+                final insertText = '@${user.username} ';
+                final newText = bodyCtrl.text.replaceRange(
+                  start,
+                  cursor,
+                  insertText,
+                );
+                bodyCtrl.value = TextEditingValue(
+                  text: newText,
+                  selection: TextSelection.collapsed(
+                    offset: start + insertText.length,
+                  ),
+                );
+                setModalState(() {
+                  mentionSuggestions = [];
+                  activeMentionStart = -1;
+                });
+              }
 
               Future<void> pickVideo() async {
                 if (posting || pickingPhoto || processingVideo) return;
@@ -319,8 +466,9 @@ class _FeedScreenState extends State<FeedScreen> {
                 if (posting || pickingPhoto || processingVideo) return;
                 if (selectedVideo != null) {
                   setModalState(
-                    () => errMsg =
-                        'Fotoğraf eklemek için önce seçili videoyu kaldırın.',
+                    () => errMsg = s.isTr
+                        ? 'Fotoğraf eklemek için önce seçili videoyu kaldırın.'
+                        : 'Remove the selected video before adding photos.',
                   );
                   return;
                 }
@@ -328,8 +476,9 @@ class _FeedScreenState extends State<FeedScreen> {
                     FeedService.maxFeedPhotosPerPost - selectedPhotos.length;
                 if (remaining <= 0) {
                   setModalState(
-                    () => errMsg =
-                        'En fazla ${FeedService.maxFeedPhotosPerPost} fotoğraf ekleyebilirsiniz.',
+                    () => errMsg = s.isTr
+                        ? 'En fazla ${FeedService.maxFeedPhotosPerPost} fotoğraf ekleyebilirsiniz.'
+                        : 'You can add up to ${FeedService.maxFeedPhotosPerPost} photos.',
                   );
                   return;
                 }
@@ -376,10 +525,14 @@ class _FeedScreenState extends State<FeedScreen> {
 
                   if (!ctx.mounted) return;
                   final limitNote = pickedFiles.length > remaining
-                      ? 'En fazla ${FeedService.maxFeedPhotosPerPost} fotoğraf eklenebilir (ilk $remaining seçildi).'
+                      ? (s.isTr
+                          ? 'En fazla ${FeedService.maxFeedPhotosPerPost} fotoğraf eklenebilir (ilk $remaining seçildi).'
+                          : 'Max ${FeedService.maxFeedPhotosPerPost} photos allowed (first $remaining selected).')
                       : null;
                   final sizeNote = skippedOversize > 0
-                      ? '8 MB sınırını aşan $skippedOversize fotoğraf atlandı.'
+                      ? (s.isTr
+                          ? '8 MB sınırını aşan $skippedOversize fotoğraf atlandı.'
+                          : 'Skipped $skippedOversize photo(s) over 8 MB.')
                       : null;
 
                   setModalState(() {
@@ -401,8 +554,9 @@ class _FeedScreenState extends State<FeedScreen> {
                 if (posting || pickingPhoto) return;
                 if (selectedPhotos.length >= FeedService.maxFeedPhotosPerPost) {
                   setModalState(
-                    () => errMsg =
-                        'En fazla ${FeedService.maxFeedPhotosPerPost} fotoğraf ekleyebilirsiniz.',
+                    () => errMsg = s.isTr
+                        ? 'En fazla ${FeedService.maxFeedPhotosPerPost} fotoğraf ekleyebilirsiniz.'
+                        : 'You can add up to ${FeedService.maxFeedPhotosPerPost} photos.',
                   );
                   return;
                 }
@@ -427,7 +581,9 @@ class _FeedScreenState extends State<FeedScreen> {
                   if (clean.length > FeedService.maxFeedPhotoBytes) {
                     setModalState(() {
                       pickingPhoto = false;
-                      errMsg = 'Fotoğraf 8 MB sınırını aşıyor.';
+                      errMsg = s.isTr
+                          ? 'Fotoğraf 8 MB sınırını aşıyor.'
+                          : 'Photo exceeds the 8 MB limit.';
                     });
                     return;
                   }
@@ -458,7 +614,11 @@ class _FeedScreenState extends State<FeedScreen> {
 
               return CupertinoPageScaffold(
                 navigationBar: CupertinoNavigationBar(
-                  middle: Text(s.newPost),
+                  middle: Text(
+                    quotedPost != null
+                        ? (s.isTr ? 'Gönderiye Yanıtla' : 'Quote Post')
+                        : s.newPost,
+                  ),
                   leading: CupertinoButton(
                     padding: EdgeInsets.zero,
                     onPressed: posting ? null : () => Navigator.of(ctx).pop(),
@@ -483,6 +643,7 @@ class _FeedScreenState extends State<FeedScreen> {
                                   images: List<Uint8List>.from(selectedPhotos),
                                   video: selectedVideo,
                                   music: selectedMusic,
+                                  quotedPost: quotedPost,
                                 );
                                 if (!ctx.mounted) return;
                                 Navigator.of(ctx).pop();
@@ -512,7 +673,7 @@ class _FeedScreenState extends State<FeedScreen> {
                         padding: const EdgeInsets.all(16),
                         children: [
                           Text(
-                            'KAPSAM',
+                            s.isTr ? 'KAPSAM' : 'SCOPE',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -661,16 +822,111 @@ class _FeedScreenState extends State<FeedScreen> {
                             ),
                             child: CupertinoTextField.borderless(
                               controller: bodyCtrl,
-                              placeholder: s.isTr
-                                  ? 'Aklından ne geçiyor?'
-                                  : 'What\'s on your mind?',
+                              placeholder: quotedPost != null
+                                  ? (s.isTr
+                                      ? 'Bu gönderiye yanıt olarak bir şey yaz... (@etiket #hashtag)'
+                                      : 'Add your thoughts to this post... (@mention #hashtag)')
+                                  : (s.isTr
+                                      ? 'Aklından ne geçiyor? (@etiket #hashtag)'
+                                      : 'What\'s on your mind? (@mention #hashtag)'),
                               minLines: 4,
                               maxLines: 12,
                               maxLength: 2000,
                               autofocus: true,
-                              onChanged: (_) => setModalState(() {}),
+                              onChanged: (_) => onBodyChanged(),
                             ),
                           ),
+                          if (mentionSuggestions.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              decoration: BoxDecoration(
+                                color: CupertinoColors
+                                    .secondarySystemGroupedBackground
+                                    .resolveFrom(ctx),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: CupertinoColors.separator
+                                      .resolveFrom(ctx),
+                                  width: 0.6,
+                                ),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: mentionSuggestions.map((u) {
+                                  return HigListTile(
+                                    onTap: () => applyMentionSuggestion(u),
+                                    leading: HigAvatar(
+                                      initials: u.initials,
+                                      colorHex: u.avatarColor,
+                                      avatarUrl: u.avatarUrl,
+                                      size: 30,
+                                    ),
+                                    title: Text(
+                                      u.displayName,
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      '@${u.username}',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                          ],
+                          if (detectedTags.isNotEmpty ||
+                              detectedMentions.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final m in detectedMentions)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: CupertinoColors.systemBlue
+                                          .withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      '@$m',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: CupertinoColors.systemBlue,
+                                      ),
+                                    ),
+                                  ),
+                                for (final t in detectedTags)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: CupertinoColors.systemBlue
+                                          .withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      '#$t',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: CupertinoColors.systemBlue,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
                           const SizedBox(height: 6),
                           Align(
                             alignment: Alignment.centerRight,
@@ -686,6 +942,14 @@ class _FeedScreenState extends State<FeedScreen> {
                               ),
                             ),
                           ),
+                          if (quotedPost != null) ...[
+                            const SizedBox(height: 10),
+                            QuotedPostPreviewBox(
+                              quotedPost: quotedPost,
+                              feedService: widget.feedService,
+                              compact: true,
+                            ),
+                          ],
                           const SizedBox(height: 10),
                           Wrap(
                             spacing: 10,
@@ -979,19 +1243,19 @@ class _FeedScreenState extends State<FeedScreen> {
                                             .resolveFrom(ctx),
                                         width: 0.8,
                                       ),
-                                      child: const Column(
+                                      child: Column(
                                         mainAxisAlignment:
                                             MainAxisAlignment.center,
                                         children: [
-                                          Icon(
+                                          const Icon(
                                             CupertinoIcons.plus_circle_fill,
                                             size: 26,
                                             color: CupertinoColors.systemBlue,
                                           ),
-                                          SizedBox(height: 4),
+                                          const SizedBox(height: 4),
                                           Text(
-                                            'Ekle',
-                                            style: TextStyle(
+                                            s.isTr ? 'Ekle' : 'Add',
+                                            style: const TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.w600,
                                             ),
@@ -1149,7 +1413,7 @@ class _FeedScreenState extends State<FeedScreen> {
                                           ),
                                         ),
                                         Text(
-                                          '${selectedMusic!.artist} · ${_formatClipSeconds(selectedMusic!.startMs)}–${_formatClipSeconds(selectedMusic!.endMs)}',
+                                          '${selectedMusic!.artist} · ${formatFeedClipSeconds(selectedMusic!.startMs)}–${formatFeedClipSeconds(selectedMusic!.endMs)}',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
@@ -1215,7 +1479,10 @@ class _FeedScreenState extends State<FeedScreen> {
               );
             },
           ),
-        ),
+        ).whenComplete(() {
+          mentionDebounce?.cancel();
+          bodyCtrl.dispose();
+        }),
       ),
     );
   }
@@ -1228,6 +1495,11 @@ class _FeedScreenState extends State<FeedScreen> {
             builder: (_) => _PeopleAndCloseFriendsScreen(
               authService: widget.authService,
               feedService: widget.feedService,
+              feedAudioController: widget.feedAudioController,
+              chatService: widget.chatService,
+              callService: widget.callService,
+              onQuotePost: (qp) => _openCreatePostSheet(quotedPost: qp),
+              onHashtagSelected: _handleHashtagTap,
             ),
           ),
         ),
@@ -1240,10 +1512,16 @@ class _FeedScreenState extends State<FeedScreen> {
       _runWithSuspendedFeedAudio(
         () => showCupertinoModalPopup<void>(
           context: context,
-          builder: (_) => _PostCommentsModal(
+          builder: (_) => FeedCommentsModal(
             post: post,
             authService: widget.authService,
             feedService: widget.feedService,
+            onAuthorTap: (u) => _openUserProfile(u),
+            onMentionTap: (u) => unawaited(_openUserProfileByUsername(u)),
+            onHashtagTap: (tag) {
+              Navigator.of(context).pop();
+              _handleHashtagTap(tag);
+            },
           ),
         ),
       ),
@@ -1283,6 +1561,71 @@ class _FeedScreenState extends State<FeedScreen> {
     );
   }
 
+  Widget _buildHashtagBanner(BuildContext context, String tag) {
+    final s = AppStrings.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: CupertinoColors.systemBlue.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: CupertinoColors.systemBlue.withValues(alpha: 0.35),
+          width: 0.6,
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            CupertinoIcons.number,
+            size: 16,
+            color: CupertinoColors.systemBlue,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              '#$tag',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: CupertinoColors.systemBlue,
+              ),
+            ),
+          ),
+          HigPointer(
+            child: CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              minimumSize: const Size(24, 24),
+              onPressed: () =>
+                  unawaited(widget.feedService.refreshFeed(clearHashtag: true)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    s.isTr ? 'Temizle' : 'Clear',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: CupertinoColors.systemBlue,
+                    ),
+                  ),
+                  const SizedBox(width: 3),
+                  const Icon(
+                    CupertinoIcons.xmark_circle_fill,
+                    size: 15,
+                    color: CupertinoColors.systemBlue,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildActionButtons() {
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -1303,7 +1646,7 @@ class _FeedScreenState extends State<FeedScreen> {
           child: CupertinoButton(
             padding: const EdgeInsets.only(left: 4),
             minimumSize: const Size(34, 34),
-            onPressed: _openCreatePostSheet,
+            onPressed: () => _openCreatePostSheet(),
             child: const Icon(
               CupertinoIcons.add,
               size: 28,
@@ -1384,7 +1727,9 @@ class _FeedScreenState extends State<FeedScreen> {
             child: Text(
               effectiveSchool != null
                   ? '${SchoolsData.fullLabel(effectiveSchool)} ${s.isTr ? '(MOD görünümü)' : '(MOD view)'}'
-                  : (s.isTr ? 'İncelemek için okul seç' : 'Select school to inspect'),
+                  : (s.isTr
+                      ? 'İncelemek için okul seç'
+                      : 'Select school to inspect'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -1492,6 +1837,7 @@ class _FeedScreenState extends State<FeedScreen> {
     final posts = widget.feedService.posts;
     final activeFilter = widget.feedService.activeFilter;
     final activeScope = widget.feedService.activeScope;
+    final activeHashtag = widget.feedService.activeHashtag;
     final effectiveSchool = widget.feedService.effectiveSchoolCode;
     final isMod = me?.isModerator == true;
     final bottomPad = MediaQuery.paddingOf(context).bottom;
@@ -1501,6 +1847,18 @@ class _FeedScreenState extends State<FeedScreen> {
       double contentRight = 0,
     }) {
       return [
+        if (activeHashtag != null)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                contentLeft + 16,
+                4,
+                contentRight + 16,
+                0,
+              ),
+              child: _buildHashtagBanner(context, activeHashtag),
+            ),
+          ),
         if (widget.feedService.error != null)
           SliverToBoxAdapter(
             child: Padding(
@@ -1545,12 +1903,16 @@ class _FeedScreenState extends State<FeedScreen> {
                   Icon(
                     CupertinoIcons.sparkles,
                     size: 52,
-                    color:
-                        CupertinoColors.tertiaryLabel.resolveFrom(context),
+                    color: CupertinoColors.tertiaryLabel.resolveFrom(context),
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    s.isTr ? 'Akış Henüz Boş' : 'No Posts Yet',
+                    activeHashtag != null
+                        ? (s.isTr
+                            ? '#$activeHashtag için gönderi bulunamadı'
+                            : 'No posts found for #$activeHashtag')
+                        : (s.isTr ? 'Akış Henüz Boş' : 'No Posts Yet'),
+                    textAlign: TextAlign.center,
                     style: const TextStyle(
                       fontSize: 19,
                       fontWeight: FontWeight.w600,
@@ -1595,15 +1957,19 @@ class _FeedScreenState extends State<FeedScreen> {
 
                   return Container(
                     key: post.hasMusic ? _musicKeyFor(post.id) : null,
-                    child: _FeedPostCard(
+                    child: FeedPostCard(
                       post: post,
                       feedService: widget.feedService,
                       audioController: widget.feedAudioController,
                       isOwn: isOwn,
                       canDelete: canDelete,
                       isFollowingAuthor: isFollowingAuthor,
+                      isReported: widget.feedService.hasReportedPost(post.id),
                       relativeTime:
-                          _formatFeedRelativeTime(post.createdAt, isTr: s.isTr),
+                          formatFeedRelativeTime(post.createdAt, isTr: s.isTr),
+                      onAuthorTap: post.author != null
+                          ? () => _openUserProfile(post.author!)
+                          : null,
                       onToggleFollow: isOwn
                           ? null
                           : () async {
@@ -1622,9 +1988,20 @@ class _FeedScreenState extends State<FeedScreen> {
                         }
                       },
                       onOpenComments: () => _openCommentsSheet(post),
+                      onQuotePost: () => _openCreatePostSheet(quotedPost: post),
+                      onOpenQuotedPost: post.quotedPost != null
+                          ? () => _openPostDetail(post.quotedPost!)
+                          : null,
+                      onQuotedAuthorTap: _openUserProfile,
+                      onReportPost: isOwn
+                          ? null
+                          : () => _openReportPostSheet(post),
                       onDelete: canDelete
                           ? () => _confirmDeletePost(post)
                           : null,
+                      onMentionTap: (u) =>
+                          unawaited(_openUserProfileByUsername(u)),
+                      onHashtagTap: _handleHashtagTap,
                     ),
                   );
                 },
@@ -1857,930 +2234,23 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 }
 
-class _EncryptedFeedMediaTile extends StatefulWidget {
-  final FeedPost post;
-  final FeedMediaItem item;
-  final FeedService feedService;
-  final VoidCallback? onTap;
-
-  const _EncryptedFeedMediaTile({
-    super.key,
-    required this.post,
-    required this.item,
-    required this.feedService,
-    this.onTap,
-  });
-
-  @override
-  State<_EncryptedFeedMediaTile> createState() =>
-      _EncryptedFeedMediaTileState();
-}
-
-class _EncryptedFeedMediaTileState extends State<_EncryptedFeedMediaTile> {
-  Uint8List? _bytes;
-  bool _loading = true;
-  bool _failed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void didUpdateWidget(covariant _EncryptedFeedMediaTile oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.post.id != widget.post.id ||
-        oldWidget.item.driveFileId != widget.item.driveFileId) {
-      _load();
-    }
-  }
-
-  Future<void> _load() async {
-    final cached = widget.feedService.getCachedPostMedia(
-      widget.post.id,
-      widget.item.driveFileId,
-    );
-    if (cached != null) {
-      if (mounted) {
-        setState(() {
-          _bytes = cached;
-          _loading = false;
-          _failed = false;
-        });
-      }
-      return;
-    }
-
-    if (mounted) {
-      setState(() {
-        _loading = true;
-        _failed = false;
-      });
-    }
-
-    try {
-      final clear = await widget.feedService.loadPostMediaItem(
-        widget.post,
-        widget.item,
-      );
-      if (mounted) {
-        setState(() {
-          _bytes = clear;
-          _loading = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _failed = true;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_loading) {
-      return const HigSkeletonBox(
-        width: double.infinity,
-        height: 320,
-        borderRadius: 12,
-      );
-    }
-
-    if (_failed || _bytes == null) {
-      return Container(
-        width: double.infinity,
-        height: 320,
-        decoration: BoxDecoration(
-          color: CupertinoColors.tertiarySystemFill.resolveFrom(context),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Center(
-          child: HigPointer(
-            child: CupertinoButton(
-              onPressed: _load,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(CupertinoIcons.arrow_clockwise, size: 22),
-                  const SizedBox(height: 4),
-                  Text(
-                    AppStrings.of(context).isTr
-                        ? 'Fotoğraf yüklenemedi · Tekrar dene'
-                        : 'Failed to load photo · Retry',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return HigPointer(
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Image.memory(
-          _bytes!,
-          width: double.infinity,
-          height: 340,
-          fit: BoxFit.cover,
-        ),
-      ),
-    );
-  }
-}
-
-class _FullScreenCarouselViewer extends StatefulWidget {
-  final FeedPost post;
-  final FeedService feedService;
-  final int initialIndex;
-
-  const _FullScreenCarouselViewer({
-    required this.post,
-    required this.feedService,
-    required this.initialIndex,
-  });
-
-  @override
-  State<_FullScreenCarouselViewer> createState() =>
-      _FullScreenCarouselViewerState();
-}
-
-class _FullScreenCarouselViewerState extends State<_FullScreenCarouselViewer> {
-  late final PageController _controller;
-  late int _page;
-
-  @override
-  void initState() {
-    super.initState();
-    _page = widget.initialIndex;
-    _controller = PageController(initialPage: widget.initialIndex);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final items = widget.post.mediaItems;
-    return CupertinoPageScaffold(
-      backgroundColor: CupertinoColors.black,
-      navigationBar: CupertinoNavigationBar(
-        backgroundColor: CupertinoColors.black,
-        middle: items.length > 1
-            ? Text(
-                '${_page + 1} / ${items.length}',
-                style: const TextStyle(color: CupertinoColors.white),
-              )
-            : null,
-        leading: CupertinoButton(
-          padding: EdgeInsets.zero,
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Icon(
-            CupertinoIcons.xmark,
-            color: CupertinoColors.white,
-          ),
-        ),
-      ),
-      child: SafeArea(
-        child: PageView.builder(
-          controller: _controller,
-          itemCount: items.length,
-          onPageChanged: (idx) => setState(() => _page = idx),
-          itemBuilder: (ctx, i) {
-            final item = items[i];
-            final cached = widget.feedService.getCachedPostMedia(
-              widget.post.id,
-              item.driveFileId,
-            );
-            return FutureBuilder<Uint8List>(
-              future: cached != null
-                  ? Future.value(cached)
-                  : widget.feedService.loadPostMediaItem(widget.post, item),
-              builder: (_, snap) {
-                if (!snap.hasData) {
-                  return const Center(
-                    child: CupertinoActivityIndicator(
-                      color: CupertinoColors.white,
-                    ),
-                  );
-                }
-                return Center(
-                  child: InteractiveViewer(
-                    minScale: 0.8,
-                    maxScale: 4.0,
-                    child: Image.memory(snap.data!, fit: BoxFit.contain),
-                  ),
-                );
-              },
-            );
-          },
-        ),
-      ),
-    );
-  }
-}
-
-class _FeedMediaCarousel extends StatefulWidget {
-  final FeedPost post;
-  final FeedService feedService;
-  final FeedAudioController audioController;
-
-  const _FeedMediaCarousel({
-    required this.post,
-    required this.feedService,
-    required this.audioController,
-  });
-
-  @override
-  State<_FeedMediaCarousel> createState() => _FeedMediaCarouselState();
-}
-
-class _FeedMediaCarouselState extends State<_FeedMediaCarousel> {
-  final PageController _pageController = PageController();
-  int _page = 0;
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
-  }
-
-  void _jumpTo(int target) {
-    if (target < 0 || target >= widget.post.mediaItems.length) return;
-    _pageController.animateToPage(
-      target,
-      duration: const Duration(milliseconds: 240),
-      curve: Curves.easeOutCubic,
-    );
-  }
-
-  void _openGallery(int startIndex) {
-    showCupertinoModalPopup<void>(
-      context: context,
-      builder: (_) => _FullScreenCarouselViewer(
-        post: widget.post,
-        feedService: widget.feedService,
-        initialIndex: startIndex,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final items = widget.post.mediaItems;
-    final hasMultiple = items.length > 1;
-    final isDark = CupertinoTheme.of(context).brightness == Brightness.dark;
-    final isPlaying = widget.audioController.isPostPlaying(widget.post.id);
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: SizedBox(
-            height: 340,
-            width: double.infinity,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                PageView.builder(
-                  controller: _pageController,
-                  itemCount: items.length,
-                  onPageChanged: (idx) => setState(() => _page = idx),
-                  itemBuilder: (_, idx) {
-                    final item = items[idx];
-                    return _EncryptedFeedMediaTile(
-                      key: ValueKey('${widget.post.id}:${item.driveFileId}'),
-                      post: widget.post,
-                      item: item,
-                      feedService: widget.feedService,
-                      onTap: () => _openGallery(idx),
-                    );
-                  },
-                ),
-                if (hasMultiple)
-                  Positioned(
-                    top: 10,
-                    right: 10,
-                    child: IgnorePointer(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0x9E000000),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          '${_page + 1}/${items.length}',
-                          style: const TextStyle(
-                            color: CupertinoColors.white,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                if (hasMultiple && _page > 0)
-                  Positioned(
-                    left: 8,
-                    top: 0,
-                    bottom: 0,
-                    child: Center(
-                      child: HigPointer(
-                        child: GestureDetector(
-                          onTap: () => _jumpTo(_page - 1),
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: const BoxDecoration(
-                              color: Color(0x78000000),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              CupertinoIcons.chevron_left,
-                              color: CupertinoColors.white,
-                              size: 17,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                if (hasMultiple && _page < items.length - 1)
-                  Positioned(
-                    right: 8,
-                    top: 0,
-                    bottom: 0,
-                    child: Center(
-                      child: HigPointer(
-                        child: GestureDetector(
-                          onTap: () => _jumpTo(_page + 1),
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: const BoxDecoration(
-                              color: Color(0x78000000),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              CupertinoIcons.chevron_right,
-                              color: CupertinoColors.white,
-                              size: 17,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                if (widget.post.hasMusic)
-                  Positioned(
-                    right: 10,
-                    bottom: 10,
-                    child: HigPointer(
-                      child: GestureDetector(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          unawaited(
-                            widget.audioController.toggleMuteForPost(
-                              widget.post,
-                            ),
-                          );
-                        },
-                        child: Container(
-                          width: 34,
-                          height: 34,
-                          decoration: const BoxDecoration(
-                            color: Color(0xA6000000),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            isPlaying
-                                ? CupertinoIcons.speaker_2_fill
-                                : CupertinoIcons.speaker_slash_fill,
-                            color: CupertinoColors.white,
-                            size: 17,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        if (hasMultiple) ...[
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(items.length, (i) {
-              final active = i == _page;
-              final activeColor =
-                  isDark ? CupertinoColors.white : CupertinoColors.systemBlue;
-              final inactiveColor = isDark
-                  ? const Color(0x4DFFFFFF)
-                  : const Color(0x4D8E8E93);
-              return AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                margin: const EdgeInsets.symmetric(horizontal: 3),
-                width: active ? 7.5 : 5.5,
-                height: active ? 7.5 : 5.5,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: active ? activeColor : inactiveColor,
-                ),
-              );
-            }),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _FeedPostCard extends StatelessWidget {
-  final FeedPost post;
-  final FeedService feedService;
-  final FeedAudioController audioController;
-  final bool isOwn;
-  final bool canDelete;
-  final bool isFollowingAuthor;
-  final String relativeTime;
-  final VoidCallback? onToggleFollow;
-  final VoidCallback onToggleLike;
-  final VoidCallback onOpenComments;
-  final VoidCallback? onDelete;
-
-  const _FeedPostCard({
-    required this.post,
-    required this.feedService,
-    required this.audioController,
-    required this.isOwn,
-    required this.canDelete,
-    required this.isFollowingAuthor,
-    required this.relativeTime,
-    this.onToggleFollow,
-    required this.onToggleLike,
-    required this.onOpenComments,
-    this.onDelete,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final author = post.author;
-    final displayName = author?.displayName ?? 'EkipChat Kullanıcısı';
-    final username = author?.username ?? '';
-    final visColor = switch (post.visibility) {
-      PostVisibility.closeFriends => CupertinoColors.systemGreen,
-      PostVisibility.followers => CupertinoColors.systemIndigo,
-      PostVisibility.public => CupertinoColors.secondaryLabel.resolveFrom(context),
-    };
-    final visIcon = switch (post.visibility) {
-      PostVisibility.closeFriends => CupertinoIcons.star_fill,
-      PostVisibility.followers => CupertinoIcons.person_2_fill,
-      PostVisibility.public => CupertinoIcons.globe,
-    };
-    final music = post.music;
-    final isPlaying = audioController.isPostPlaying(post.id);
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color:
-            CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: CupertinoColors.separator.resolveFrom(context),
-          width: 0.5,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              HigAvatar(
-                initials: author?.initials ?? '?',
-                colorHex: author?.avatarColor ?? '#007AFF',
-                avatarUrl: author?.avatarUrl,
-                size: 40,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            displayName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        if (author?.memberTag != null) ...[
-                          const SizedBox(width: 5),
-                          MemberTagBadge(tag: author!.memberTag!, fontSize: 10),
-                        ],
-                        if (author?.isModerator == true) ...[
-                          const SizedBox(width: 5),
-                          const ModBadge(fontSize: 9.5),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '@$username · $relativeTime',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: CupertinoColors.secondaryLabel
-                                  .resolveFrom(context),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: visColor.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(visIcon, size: 10.5, color: visColor),
-                              const SizedBox(width: 3),
-                              Text(
-                                post.visibility
-                                    .localizedLabel(AppStrings.of(context).isTr),
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: visColor,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (post.isSchoolOnly) ...[
-                          const SizedBox(width: 5),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: CupertinoColors.systemOrange
-                                  .withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  CupertinoIcons.building_2_fill,
-                                  size: 10,
-                                  color: CupertinoColors.systemOrange,
-                                ),
-                                const SizedBox(width: 3),
-                                Text(
-                                  SchoolsData.shortLabel(post.schoolCode),
-                                  style: const TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: CupertinoColors.systemOrange,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              if (onToggleFollow != null)
-                HigHoverSurface(
-                  onTap: onToggleFollow,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  borderRadius: BorderRadius.circular(14),
-                  baseColor: isFollowingAuthor
-                      ? CupertinoColors.tertiarySystemFill.resolveFrom(context)
-                      : CupertinoColors.systemBlue.withValues(alpha: 0.14),
-                  child: Text(
-                    isFollowingAuthor
-                        ? AppStrings.of(context).following
-                        : AppStrings.of(context).follow,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: isFollowingAuthor
-                          ? CupertinoColors.secondaryLabel.resolveFrom(context)
-                          : CupertinoColors.systemBlue,
-                    ),
-                  ),
-                ),
-              if (canDelete && onDelete != null) ...[
-                const SizedBox(width: 4),
-                HigPointer(
-                  child: CupertinoButton(
-                    padding: const EdgeInsets.all(4),
-                    minimumSize: const Size(28, 28),
-                    onPressed: onDelete,
-                    child: Icon(
-                      CupertinoIcons.trash,
-                      size: 17,
-                      color:
-                          CupertinoColors.secondaryLabel.resolveFrom(context),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          if (music != null && post.hasImage) ...[
-            const SizedBox(height: 8),
-            HigHoverSurface(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                unawaited(audioController.toggleMuteForPost(post));
-              },
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              borderRadius: BorderRadius.circular(10),
-              baseColor: isPlaying
-                  ? CupertinoColors.systemPink.withValues(alpha: 0.14)
-                  : CupertinoColors.tertiarySystemFill.resolveFrom(context),
-              child: Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(5),
-                    child: music.artworkUrl.isNotEmpty
-                        ? Image.network(
-                            music.artworkUrl,
-                            width: 22,
-                            height: 22,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Icon(
-                              CupertinoIcons.music_note_2,
-                              size: 15,
-                              color: CupertinoColors.systemPink,
-                            ),
-                          )
-                        : const Icon(
-                            CupertinoIcons.music_note_2,
-                            size: 15,
-                            color: CupertinoColors.systemPink,
-                          ),
-                  ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      '${music.artist} · ${music.title}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: isPlaying
-                            ? CupertinoColors.systemPink
-                            : CupertinoColors.label.resolveFrom(context),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Icon(
-                    isPlaying
-                        ? CupertinoIcons.speaker_2_fill
-                        : CupertinoIcons.speaker_slash_fill,
-                    size: 14,
-                    color: isPlaying
-                        ? CupertinoColors.systemPink
-                        : CupertinoColors.secondaryLabel.resolveFrom(context),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (post.isVideo) ...[
-            const SizedBox(height: 10),
-            EncryptedFeedVideoCard(
-              post: post,
-              feedService: feedService,
-              audioController: audioController,
-            ),
-          ] else if (post.hasImage) ...[
-            const SizedBox(height: 10),
-            _FeedMediaCarousel(
-              post: post,
-              feedService: feedService,
-              audioController: audioController,
-            ),
-          ] else if (music != null) ...[
-            const SizedBox(height: 10),
-            HigHoverSurface(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                unawaited(audioController.toggleMuteForPost(post));
-              },
-              padding: const EdgeInsets.all(10),
-              borderRadius: BorderRadius.circular(12),
-              baseColor: isPlaying
-                  ? CupertinoColors.systemPink.withValues(alpha: 0.14)
-                  : CupertinoColors.tertiarySystemFill.resolveFrom(context),
-              border: Border.all(
-                color: isPlaying
-                    ? CupertinoColors.systemPink.withValues(alpha: 0.45)
-                    : CupertinoColors.separator.resolveFrom(context),
-                width: 0.6,
-              ),
-              child: Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      color: CupertinoColors.systemPink.withValues(alpha: 0.16),
-                      child: music.artworkUrl.isNotEmpty
-                          ? Image.network(
-                              music.artworkUrl,
-                              width: 44,
-                              height: 44,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => const Icon(
-                                CupertinoIcons.music_note_2,
-                                color: CupertinoColors.systemPink,
-                              ),
-                            )
-                          : const Icon(
-                              CupertinoIcons.music_note_2,
-                              color: CupertinoColors.systemPink,
-                            ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          music.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          '${music.artist} · ${_formatClipSeconds(music.startMs)}–${_formatClipSeconds(music.endMs)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: CupertinoColors.secondaryLabel
-                                .resolveFrom(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: isPlaying
-                          ? CupertinoColors.systemPink
-                          : CupertinoColors.systemGrey.withValues(alpha: 0.25),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      isPlaying
-                          ? CupertinoIcons.speaker_2_fill
-                          : CupertinoIcons.speaker_slash_fill,
-                      size: 17,
-                      color: CupertinoColors.white,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (post.body.trim().isNotEmpty) ...[
-            const SizedBox(height: 10),
-            LinkifiedText(
-              text: post.body,
-              style: const TextStyle(fontSize: 15.5, height: 1.38),
-            ),
-          ],
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              HigHoverSurface(
-                onTap: onToggleLike,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                borderRadius: BorderRadius.circular(12),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      post.likedByMe
-                          ? CupertinoIcons.heart_fill
-                          : CupertinoIcons.heart,
-                      size: 18,
-                      color: post.likedByMe
-                          ? CupertinoColors.systemRed
-                          : CupertinoColors.secondaryLabel.resolveFrom(context),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      '${post.likeCount}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                        color: post.likedByMe
-                            ? CupertinoColors.systemRed
-                            : CupertinoColors.secondaryLabel
-                                .resolveFrom(context),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              HigHoverSurface(
-                onTap: onOpenComments,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                borderRadius: BorderRadius.circular(12),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      CupertinoIcons.chat_bubble,
-                      size: 17,
-                      color: CupertinoColors.secondaryLabel
-                          .resolveFrom(context),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      '${post.commentCount}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                        color: CupertinoColors.secondaryLabel
-                            .resolveFrom(context),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _PeopleAndCloseFriendsScreen extends StatefulWidget {
   final AuthService authService;
   final FeedService feedService;
+  final FeedAudioController feedAudioController;
+  final ChatService? chatService;
+  final CallService? callService;
+  final ValueChanged<FeedPost>? onQuotePost;
+  final ValueChanged<String>? onHashtagSelected;
 
   const _PeopleAndCloseFriendsScreen({
     required this.authService,
     required this.feedService,
+    required this.feedAudioController,
+    this.chatService,
+    this.callService,
+    this.onQuotePost,
+    this.onHashtagSelected,
   });
 
   @override
@@ -2921,6 +2391,24 @@ class _PeopleAndCloseFriendsScreenState
                                     widget.feedService.isCloseFriend(u.id);
 
                                 return HigListTile(
+                                  onTap: () {
+                                    Navigator.of(ctx).push(
+                                      CupertinoPageRoute<void>(
+                                        builder: (_) => UserProfileScreen(
+                                          initialProfile: u,
+                                          authService: widget.authService,
+                                          feedService: widget.feedService,
+                                          feedAudioController:
+                                              widget.feedAudioController,
+                                          chatService: widget.chatService,
+                                          callService: widget.callService,
+                                          onQuotePost: widget.onQuotePost,
+                                          onHashtagSelected:
+                                              widget.onHashtagSelected,
+                                        ),
+                                      ),
+                                    );
+                                  },
                                   leading: HigAvatar(
                                     initials: u.initials,
                                     colorHex: u.avatarColor,
@@ -3001,583 +2489,6 @@ class _PeopleAndCloseFriendsScreenState
                                 );
                               },
                             ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PostCommentsModal extends StatefulWidget {
-  final FeedPost post;
-  final AuthService authService;
-  final FeedService feedService;
-
-  const _PostCommentsModal({
-    required this.post,
-    required this.authService,
-    required this.feedService,
-  });
-
-  @override
-  State<_PostCommentsModal> createState() => _PostCommentsModalState();
-}
-
-class _PostCommentsModalState extends State<_PostCommentsModal> {
-  final _commentCtrl = TextEditingController();
-  final _commentFocus = FocusNode();
-  List<FeedComment> _comments = [];
-  final Set<String> _expandedParents = {};
-  FeedComment? _replyingTo;
-  bool _loading = true;
-  bool _sending = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _commentFocus.dispose();
-    _commentCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final list = await widget.feedService.loadComments(widget.post.id);
-      if (mounted) setState(() => _comments = list);
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  void _startReply(FeedComment comment) {
-    setState(() => _replyingTo = comment);
-    _commentFocus.requestFocus();
-  }
-
-  Future<void> _toggleCommentLike(FeedComment comment) async {
-    final idx = _comments.indexWhere((c) => c.id == comment.id);
-    if (idx == -1) return;
-
-    final nextLiked = !comment.likedByMe;
-    final nextCount = nextLiked
-        ? comment.likeCount + 1
-        : (comment.likeCount > 0 ? comment.likeCount - 1 : 0);
-
-    setState(() {
-      final updated = List<FeedComment>.from(_comments);
-      updated[idx] =
-          comment.copyWith(likedByMe: nextLiked, likeCount: nextCount);
-      _comments = updated;
-    });
-
-    try {
-      await widget.feedService.toggleCommentLike(comment);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          final revertIdx = _comments.indexWhere((c) => c.id == comment.id);
-          if (revertIdx != -1) {
-            final reverted = List<FeedComment>.from(_comments);
-            reverted[revertIdx] = comment;
-            _comments = reverted;
-          }
-          _error = e.toString();
-        });
-      }
-    }
-  }
-
-  Future<void> _send() async {
-    final text = _commentCtrl.text.trim();
-    if (text.isEmpty || _sending) return;
-    final replyTarget = _replyingTo;
-    final rootParentId = replyTarget == null
-        ? null
-        : (replyTarget.parentCommentId ?? replyTarget.id);
-
-    var finalBody = text;
-    if (replyTarget != null) {
-      final targetUsername = replyTarget.author?.username.trim() ?? '';
-      if (targetUsername.isNotEmpty &&
-          !finalBody
-              .toLowerCase()
-              .startsWith('@${targetUsername.toLowerCase()}')) {
-        finalBody = '@$targetUsername $finalBody';
-      }
-    }
-
-    if (finalBody.length > 600) {
-      setState(() => _error = 'Yorum en fazla 600 karakter olabilir.');
-      return;
-    }
-
-    setState(() {
-      _sending = true;
-      _error = null;
-    });
-    try {
-      final created = await widget.feedService.addComment(
-        postId: widget.post.id,
-        body: finalBody,
-        parentCommentId: rootParentId,
-      );
-      _commentCtrl.clear();
-      if (mounted) {
-        setState(() {
-          _comments = [..._comments, created];
-          _replyingTo = null;
-          if (rootParentId != null) {
-            _expandedParents.add(rootParentId);
-          }
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _sending = false);
-    }
-  }
-
-  Future<void> _deleteComment(FeedComment c, int replyCount) async {
-    try {
-      await widget.feedService.deleteComment(
-        postId: widget.post.id,
-        commentId: c.id,
-        decrementBy: 1 + replyCount,
-      );
-      if (mounted) {
-        setState(() {
-          _comments = _comments
-              .where((x) => x.id != c.id && x.parentCommentId != c.id)
-              .toList();
-          if (_replyingTo?.id == c.id) {
-            _replyingTo = null;
-          }
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _error = e.toString());
-      }
-    }
-  }
-
-  Widget _buildRichCommentBody(BuildContext ctx, String body) {
-    final baseColor = CupertinoColors.label.resolveFrom(ctx);
-    return LinkifiedText(
-      text: body,
-      style: TextStyle(fontSize: 14, color: baseColor),
-      highlightLeadingMentionOnly: true,
-      mentionStyle: const TextStyle(
-        color: CupertinoColors.systemBlue,
-        fontWeight: FontWeight.w600,
-      ),
-    );
-  }
-
-  Widget _buildCommentTile(
-    BuildContext ctx,
-    FeedComment c, {
-    required UserProfile? me,
-    required bool isReply,
-    required int childReplyCount,
-  }) {
-    final author = c.author;
-    final canDel = c.authorId == me?.id || me?.isModerator == true;
-    final secondary = CupertinoColors.secondaryLabel.resolveFrom(ctx);
-
-    return Container(
-      margin: EdgeInsets.only(left: isReply ? 42 : 0, bottom: 8),
-      padding: EdgeInsets.symmetric(
-        horizontal: isReply ? 10 : 12,
-        vertical: isReply ? 9 : 11,
-      ),
-      decoration: BoxDecoration(
-        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(ctx),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          HigAvatar(
-            initials: author?.initials ?? '?',
-            colorHex: author?.avatarColor ?? '#007AFF',
-            avatarUrl: author?.avatarUrl,
-            size: isReply ? 26 : 34,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        author?.displayName ?? 'Kullanıcı',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: isReply ? 12.5 : 13.5,
-                        ),
-                      ),
-                    ),
-                    if (author?.memberTag != null)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 5),
-                        child: MemberTagBadge(
-                          tag: author!.memberTag!,
-                          fontSize: 9.5,
-                        ),
-                      ),
-                    if (author?.isModerator == true)
-                      const Padding(
-                        padding: EdgeInsets.only(left: 5),
-                        child: ModBadge(fontSize: 9),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                _buildRichCommentBody(ctx, c.body),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Text(
-                      _formatFeedRelativeTime(
-                        c.createdAt,
-                        isTr: AppStrings.of(ctx).isTr,
-                      ),
-                      style: TextStyle(fontSize: 11.5, color: secondary),
-                    ),
-                    const SizedBox(width: 14),
-                    HigPointer(
-                      child: GestureDetector(
-                        onTap: () => _startReply(c),
-                        child: Text(
-                          AppStrings.of(ctx).reply,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: secondary,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (canDel) ...[
-                      const SizedBox(width: 12),
-                      HigPointer(
-                        child: GestureDetector(
-                          onTap: () => _deleteComment(c, childReplyCount),
-                          child: Icon(
-                            CupertinoIcons.trash,
-                            size: 14.5,
-                            color: secondary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 6),
-          HigPointer(
-            child: GestureDetector(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                unawaited(_toggleCommentLike(c));
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      c.likedByMe
-                          ? CupertinoIcons.heart_fill
-                          : CupertinoIcons.heart,
-                      size: 16,
-                      color: c.likedByMe ? CupertinoColors.systemRed : secondary,
-                    ),
-                    if (c.likeCount > 0) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        '${c.likeCount}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                          color: c.likedByMe
-                              ? CupertinoColors.systemRed
-                              : secondary,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = AppStrings.of(context);
-    final me = widget.authService.currentProfile;
-    final parentIds = _comments
-        .where((c) => c.parentCommentId == null)
-        .map((c) => c.id)
-        .toSet();
-    final roots = _comments
-        .where(
-          (c) =>
-              c.parentCommentId == null ||
-              !parentIds.contains(c.parentCommentId),
-        )
-        .toList();
-    final repliesByParent = <String, List<FeedComment>>{};
-    for (final c in _comments) {
-      final pid = c.parentCommentId;
-      if (pid != null && parentIds.contains(pid)) {
-        repliesByParent.putIfAbsent(pid, () => []).add(c);
-      }
-    }
-
-    return CupertinoPageScaffold(
-      navigationBar: CupertinoNavigationBar(
-        middle: Text(s.comments),
-        leading: CupertinoButton(
-          padding: EdgeInsets.zero,
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(s.close),
-        ),
-      ),
-      child: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 620),
-            child: Column(
-              children: [
-                Expanded(
-                  child: _loading
-                      ? const HigCommentsSkeletonList()
-                      : roots.isEmpty
-                          ? Center(
-                              child: Text(
-                                AppStrings.of(context).isTr
-                                    ? 'Henüz yorum yok. İlk yorumu sen yaz!'
-                                    : 'No comments yet. Be the first!',
-                                style: TextStyle(
-                                  color: CupertinoColors.secondaryLabel
-                                      .resolveFrom(context),
-                                ),
-                              ),
-                            )
-                          : ListView.builder(
-                              padding: const EdgeInsets.all(14),
-                              itemCount: roots.length,
-                              itemBuilder: (ctx, i) {
-                                final root = roots[i];
-                                final replies =
-                                    repliesByParent[root.id] ?? const [];
-                                final isExpanded =
-                                    _expandedParents.contains(root.id);
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _buildCommentTile(
-                                      ctx,
-                                      root,
-                                      me: me,
-                                      isReply: false,
-                                      childReplyCount: replies.length,
-                                    ),
-                                    if (replies.isNotEmpty) ...[
-                                      Padding(
-                                        padding: const EdgeInsets.only(
-                                          left: 48,
-                                          bottom: 8,
-                                        ),
-                                        child: HigPointer(
-                                          child: GestureDetector(
-                                            onTap: () {
-                                              setState(() {
-                                                if (isExpanded) {
-                                                  _expandedParents
-                                                      .remove(root.id);
-                                                } else {
-                                                  _expandedParents.add(root.id);
-                                                }
-                                              });
-                                            },
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Container(
-                                                  width: 22,
-                                                  height: 1,
-                                                  color: CupertinoColors
-                                                      .separator
-                                                      .resolveFrom(ctx),
-                                                ),
-                                                const SizedBox(width: 8),
-                                                Text(
-                                                  isExpanded
-                                                      ? (AppStrings.of(ctx).isTr
-                                                          ? 'Yanıtları gizle'
-                                                          : 'Hide replies')
-                                                      : (AppStrings.of(ctx).isTr
-                                                          ? 'Yanıtları görüntüle (${replies.length})'
-                                                          : 'View replies (${replies.length})'),
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w600,
-                                                    color: CupertinoColors
-                                                        .secondaryLabel
-                                                        .resolveFrom(ctx),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      if (isExpanded)
-                                        for (final reply in replies)
-                                          _buildCommentTile(
-                                            ctx,
-                                            reply,
-                                            me: me,
-                                            isReply: true,
-                                            childReplyCount: 0,
-                                          ),
-                                    ],
-                                  ],
-                                );
-                              },
-                            ),
-                ),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Text(
-                      _error!,
-                      style: const TextStyle(
-                        color: CupertinoColors.systemRed,
-                        fontSize: 12.5,
-                      ),
-                    ),
-                  ),
-                if (_replyingTo != null)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: CupertinoColors.secondarySystemGroupedBackground
-                          .resolveFrom(context),
-                      border: Border(
-                        top: BorderSide(
-                          color: CupertinoColors.separator.resolveFrom(context),
-                          width: 0.5,
-                        ),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            AppStrings.of(context).isTr
-                                ? '@${_replyingTo!.author?.username ?? 'kullanici'} adlı kişiye yanıt veriyorsun'
-                                : 'Replying to @${_replyingTo!.author?.username ?? 'user'}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: CupertinoColors.secondaryLabel
-                                  .resolveFrom(context),
-                            ),
-                          ),
-                        ),
-                        HigPointer(
-                          child: GestureDetector(
-                            onTap: () => setState(() => _replyingTo = null),
-                            child: Icon(
-                              CupertinoIcons.xmark_circle_fill,
-                              size: 18,
-                              color: CupertinoColors.secondaryLabel
-                                  .resolveFrom(context),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      top: BorderSide(
-                        color: CupertinoColors.separator.resolveFrom(context),
-                        width: 0.5,
-                      ),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: CupertinoTextField(
-                          controller: _commentCtrl,
-                          focusNode: _commentFocus,
-                          placeholder: _replyingTo != null
-                              ? (AppStrings.of(context).isTr
-                                  ? 'Yanıt yaz...'
-                                  : 'Write a reply...')
-                              : (AppStrings.of(context).isTr
-                                  ? 'Yorum yaz...'
-                                  : 'Write a comment...'),
-                          minLines: 1,
-                          maxLines: 4,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      HigPointer(
-                        enabled: !_sending,
-                        child: CupertinoButton.filled(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          onPressed: _sending ? null : _send,
-                          child: _sending
-                              ? const CupertinoActivityIndicator(
-                                  color: CupertinoColors.white,
-                                )
-                              : Text(AppStrings.of(context).isTr ? 'Gönder' : 'Send'),
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
               ],
             ),

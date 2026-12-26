@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-enum LinkSegmentType { plain, link, mention }
+enum LinkSegmentType { plain, link, mention, hashtag }
 
 class LinkTextSegment {
   final LinkSegmentType type;
@@ -176,6 +176,50 @@ class LinkTextParser {
   static final RegExp _mentionBoundaryRegex = RegExp(r'''[\s(,.:;!?/\[\]{"']''');
   static final RegExp _mentionRegex = RegExp(r'@[a-zA-Z0-9_.]{3,24}');
   static final RegExp _leadingMentionRegex = RegExp(r'^@[a-zA-Z0-9_.-]+');
+  static final RegExp _hashtagRegex =
+      RegExp(r'#[a-zA-Z0-9_çğıöşüÇĞİÖŞÜâîûÂÎÛ]{1,40}');
+
+  /// Lowercases a hashtag with Turkish İ/I folding and strips any leading '#'.
+  static String normalizeHashtag(String raw) {
+    var clean = raw.trim();
+    if (clean.startsWith('#')) clean = clean.substring(1);
+    return clean.replaceAll('İ', 'i').replaceAll('I', 'i').toLowerCase();
+  }
+
+  /// Extracts unique normalized hashtags from [text], ignoring URL fragments.
+  static List<String> extractHashtags(String text, {int maxCount = 20}) {
+    if (text.isEmpty || !text.contains('#')) return const <String>[];
+    final segments = parse(text, highlightHashtags: true);
+    final seen = <String>{};
+    final out = <String>[];
+    for (final seg in segments) {
+      if (seg.type != LinkSegmentType.hashtag) continue;
+      final tag = normalizeHashtag(seg.text);
+      if (tag.isNotEmpty && seen.add(tag)) {
+        out.add(tag);
+        if (out.length >= maxCount) break;
+      }
+    }
+    return out;
+  }
+
+  /// Extracts unique lowercase @mentioned usernames from [text], ignoring URLs.
+  static List<String> extractMentionUsernames(String text, {int maxCount = 20}) {
+    if (text.isEmpty || !text.contains('@')) return const <String>[];
+    final segments = parse(text, highlightMentions: true);
+    final seen = <String>{};
+    final out = <String>[];
+    for (final seg in segments) {
+      if (seg.type != LinkSegmentType.mention) continue;
+      final raw = seg.text.startsWith('@') ? seg.text.substring(1) : seg.text;
+      final username = raw.trim().toLowerCase();
+      if (username.length >= 3 && seen.add(username)) {
+        out.add(username);
+        if (out.length >= maxCount) break;
+      }
+    }
+    return out;
+  }
 
   static const Set<String> _trailingPunctuation = <String>{
     '.',
@@ -231,6 +275,7 @@ class LinkTextParser {
     String text, {
     bool highlightMentions = false,
     bool highlightLeadingMentionOnly = false,
+    bool highlightHashtags = false,
   }) {
     if (text.isEmpty) return const <LinkTextSegment>[];
 
@@ -274,7 +319,8 @@ class LinkTextParser {
 
     if (urlSpans.isEmpty &&
         !highlightMentions &&
-        !highlightLeadingMentionOnly) {
+        !highlightLeadingMentionOnly &&
+        !highlightHashtags) {
       return <LinkTextSegment>[
         LinkTextSegment(type: LinkSegmentType.plain, text: text),
       ];
@@ -282,6 +328,91 @@ class LinkTextParser {
 
     final segments = <LinkTextSegment>[];
     var cursor = 0;
+
+    void appendMentionsAndHashtags(
+      String slice,
+      int sliceStart, {
+      required bool scanMentions,
+      required bool scanHashtags,
+    }) {
+      if (slice.isEmpty) return;
+      if (!scanMentions && !scanHashtags) {
+        segments.add(
+          LinkTextSegment(type: LinkSegmentType.plain, text: slice),
+        );
+        return;
+      }
+
+      final tokenSpans = <({int start, int end, LinkSegmentType type, String text})>[];
+
+      if (scanMentions) {
+        for (final m in _mentionRegex.allMatches(slice)) {
+          final absoluteStart = sliceStart + m.start;
+          if (absoluteStart > 0) {
+            final prev = text[absoluteStart - 1];
+            if (!_mentionBoundaryRegex.hasMatch(prev)) continue;
+          }
+          tokenSpans.add((
+            start: m.start,
+            end: m.end,
+            type: LinkSegmentType.mention,
+            text: m.group(0)!,
+          ));
+        }
+      }
+
+      if (scanHashtags) {
+        for (final m in _hashtagRegex.allMatches(slice)) {
+          final absoluteStart = sliceStart + m.start;
+          if (absoluteStart > 0) {
+            final prev = text[absoluteStart - 1];
+            if (!_mentionBoundaryRegex.hasMatch(prev)) continue;
+          }
+          tokenSpans.add((
+            start: m.start,
+            end: m.end,
+            type: LinkSegmentType.hashtag,
+            text: m.group(0)!,
+          ));
+        }
+      }
+
+      if (tokenSpans.isEmpty) {
+        segments.add(
+          LinkTextSegment(type: LinkSegmentType.plain, text: slice),
+        );
+        return;
+      }
+
+      tokenSpans.sort((a, b) => a.start.compareTo(b.start));
+      var localCursor = 0;
+      for (final tok in tokenSpans) {
+        if (tok.start < localCursor) continue;
+        if (tok.start > localCursor) {
+          segments.add(
+            LinkTextSegment(
+              type: LinkSegmentType.plain,
+              text: slice.substring(localCursor, tok.start),
+            ),
+          );
+        }
+        segments.add(
+          LinkTextSegment(
+            type: tok.type,
+            text: tok.text,
+          ),
+        );
+        localCursor = tok.end;
+      }
+      if (localCursor < slice.length) {
+        segments.add(
+          LinkTextSegment(
+            type: LinkSegmentType.plain,
+            text: slice.substring(localCursor),
+          ),
+        );
+      }
+    }
 
     void appendPlainSlice(String slice, int sliceStart) {
       if (slice.isEmpty) return;
@@ -298,57 +429,31 @@ class LinkTextParser {
             );
             final rest = slice.substring(leadMatch.end);
             if (rest.isNotEmpty) {
-              segments.add(
-                LinkTextSegment(type: LinkSegmentType.plain, text: rest),
+              appendMentionsAndHashtags(
+                rest,
+                sliceStart + leadMatch.end,
+                scanMentions: false,
+                scanHashtags: highlightHashtags,
               );
             }
             return;
           }
         }
-        segments.add(
-          LinkTextSegment(type: LinkSegmentType.plain, text: slice),
+        appendMentionsAndHashtags(
+          slice,
+          sliceStart,
+          scanMentions: false,
+          scanHashtags: highlightHashtags,
         );
         return;
       }
 
-      if (!highlightMentions) {
-        segments.add(
-          LinkTextSegment(type: LinkSegmentType.plain, text: slice),
-        );
-        return;
-      }
-
-      var localCursor = 0;
-      for (final m in _mentionRegex.allMatches(slice)) {
-        final absoluteStart = sliceStart + m.start;
-        if (absoluteStart > 0) {
-          final prev = text[absoluteStart - 1];
-          if (!_mentionBoundaryRegex.hasMatch(prev)) continue;
-        }
-        if (m.start > localCursor) {
-          segments.add(
-            LinkTextSegment(
-              type: LinkSegmentType.plain,
-              text: slice.substring(localCursor, m.start),
-            ),
-          );
-        }
-        segments.add(
-          LinkTextSegment(
-            type: LinkSegmentType.mention,
-            text: m.group(0)!,
-          ),
-        );
-        localCursor = m.end;
-      }
-      if (localCursor < slice.length) {
-        segments.add(
-          LinkTextSegment(
-            type: LinkSegmentType.plain,
-            text: slice.substring(localCursor),
-          ),
-        );
-      }
+      appendMentionsAndHashtags(
+        slice,
+        sliceStart,
+        scanMentions: highlightMentions,
+        scanHashtags: highlightHashtags,
+      );
     }
 
     for (final span in urlSpans) {

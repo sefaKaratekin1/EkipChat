@@ -1076,6 +1076,12 @@ class FeedPost {
   final int? mediaDurationMs;
   final List<FeedMediaItem> mediaItems;
   final PostMusic? music;
+  final String? quotedPostId;
+  final FeedPost? quotedPost;
+  final List<String> hashtags;
+  final List<String> mentionedUserIds;
+  final String moderationStatus;
+  final int reportCount;
   final int encryptionVersion;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -1102,6 +1108,12 @@ class FeedPost {
     this.mediaDurationMs,
     this.mediaItems = const [],
     this.music,
+    this.quotedPostId,
+    this.quotedPost,
+    this.hashtags = const [],
+    this.mentionedUserIds = const [],
+    this.moderationStatus = 'active',
+    this.reportCount = 0,
     this.encryptionVersion = 0,
     required this.createdAt,
     required this.updatedAt,
@@ -1171,6 +1183,23 @@ class FeedPost {
 
     final rawSchoolScope = (map['school_scope'] as String? ?? 'all').trim();
     final rawSchoolCode = (map['school_code'] as String?)?.trim().toLowerCase();
+    final rawQuotedId = (map['quoted_post_id'] as String?)?.trim();
+    final rawHashtags = map['hashtags'];
+    final parsedHashtags = rawHashtags is List
+        ? rawHashtags
+            .map((e) => e.toString().trim().toLowerCase())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : const <String>[];
+    final rawMentionedIds = map['mentioned_user_ids'];
+    final parsedMentionedIds = rawMentionedIds is List
+        ? rawMentionedIds
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : const <String>[];
+    final rawModStatus = (map['moderation_status'] as String? ?? 'active').trim();
+    final rawQuotedMap = map['quoted_post'];
     return FeedPost(
       id: map['id'] as String? ?? '',
       authorId: map['author_id'] as String? ?? '',
@@ -1185,12 +1214,24 @@ class FeedPost {
       mediaKey: mediaKey,
       mediaNonce: mediaNonce,
       mediaMime: mediaMime,
-      thumbDriveFileId: map['thumb_drive_file_id'] as String?,
-      thumbMediaKey: map['thumb_media_key'] as String?,
-      thumbMediaNonce: map['thumb_media_nonce'] as String?,
+      thumbDriveFileId: thumbDriveFileId,
+      thumbMediaKey: thumbMediaKey,
+      thumbMediaNonce: thumbMediaNonce,
       mediaDurationMs: (map['media_duration_ms'] as num?)?.toInt(),
       mediaItems: parsedItems,
       music: PostMusic.fromPostMap(map),
+      quotedPostId:
+          (rawQuotedId != null && rawQuotedId.isNotEmpty) ? rawQuotedId : null,
+      quotedPost: rawQuotedMap is Map
+          ? FeedPost.fromMap(
+              Map<String, dynamic>.from(rawQuotedMap),
+              myUserId: myUserId,
+            )
+          : null,
+      hashtags: parsedHashtags,
+      mentionedUserIds: parsedMentionedIds,
+      moderationStatus: rawModStatus.isNotEmpty ? rawModStatus : 'active',
+      reportCount: (map['report_count'] as num?)?.toInt() ?? 0,
       encryptionVersion: (map['encryption_version'] as num?)?.toInt() ?? 0,
       createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
           DateTime.now(),
@@ -1208,6 +1249,12 @@ class FeedPost {
   FeedPost copyWith({
     PostVisibility? visibility,
     String? body,
+    FeedPost? quotedPost,
+    bool clearQuotedPost = false,
+    List<String>? hashtags,
+    List<String>? mentionedUserIds,
+    String? moderationStatus,
+    int? reportCount,
     int? likeCount,
     int? commentCount,
     bool? likedByMe,
@@ -1231,6 +1278,12 @@ class FeedPost {
       mediaDurationMs: mediaDurationMs,
       mediaItems: mediaItems,
       music: music,
+      quotedPostId: quotedPostId,
+      quotedPost: clearQuotedPost ? null : (quotedPost ?? this.quotedPost),
+      hashtags: hashtags ?? this.hashtags,
+      mentionedUserIds: mentionedUserIds ?? this.mentionedUserIds,
+      moderationStatus: moderationStatus ?? this.moderationStatus,
+      reportCount: reportCount ?? this.reportCount,
       encryptionVersion: encryptionVersion,
       createdAt: createdAt,
       updatedAt: updatedAt,
@@ -1240,6 +1293,10 @@ class FeedPost {
       likedByMe: likedByMe ?? this.likedByMe,
     );
   }
+
+  bool get isUnderReview => moderationStatus == 'under_review';
+
+  bool get isQuotePost => quotedPostId != null && quotedPostId!.isNotEmpty;
 
   bool get isVideo => mediaType == 'video';
 
@@ -1343,4 +1400,126 @@ class FeedComment {
       likedByMe: likedByMe ?? this.likedByMe,
     );
   }
+}
+
+enum FeedReportReason {
+  spam('spam', 'Spam / İstenmeyen'),
+  harassment('harassment', 'Taciz / Zorbalık'),
+  inappropriate('inappropriate', 'Uygunsuz İçerik'),
+  misinformation('misinformation', 'Yanıltıcı Bilgi'),
+  other('other', 'Diğer');
+
+  final String dbValue;
+  final String label;
+
+  const FeedReportReason(this.dbValue, this.label);
+
+  String localizedLabel(bool isTr) {
+    if (isTr) return label;
+    return switch (this) {
+      FeedReportReason.spam => 'Spam / Unwanted',
+      FeedReportReason.harassment => 'Harassment / Bullying',
+      FeedReportReason.inappropriate => 'Inappropriate Content',
+      FeedReportReason.misinformation => 'Misinformation',
+      FeedReportReason.other => 'Other',
+    };
+  }
+
+  static FeedReportReason fromDb(String? raw) {
+    final normalized = (raw ?? '').trim().toLowerCase();
+    for (final r in FeedReportReason.values) {
+      if (r.dbValue == normalized) return r;
+    }
+    return FeedReportReason.other;
+  }
+}
+
+class FeedPostReport {
+  final String id;
+  final String postId;
+  final String reporterId;
+  final FeedReportReason reason;
+  final String details;
+  final String status;
+  final DateTime createdAt;
+  final UserProfile? reporter;
+
+  const FeedPostReport({
+    required this.id,
+    required this.postId,
+    required this.reporterId,
+    required this.reason,
+    this.details = '',
+    this.status = 'open',
+    required this.createdAt,
+    this.reporter,
+  });
+
+  factory FeedPostReport.fromMap(Map<String, dynamic> map) {
+    final rawReporter = map['profiles'];
+    return FeedPostReport(
+      id: map['id'] as String? ?? '',
+      postId: map['post_id'] as String? ?? '',
+      reporterId: map['reporter_id'] as String? ?? '',
+      reason: FeedReportReason.fromDb(map['reason'] as String?),
+      details: (map['details'] as String? ?? '').trim(),
+      status: (map['status'] as String? ?? 'open').trim(),
+      createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
+          DateTime.now(),
+      reporter: rawReporter is Map
+          ? UserProfile.fromMap(Map<String, dynamic>.from(rawReporter))
+          : null,
+    );
+  }
+}
+
+class FeedReportResult {
+  final int reportCount;
+  final bool movedToReview;
+  final String moderationStatus;
+
+  const FeedReportResult({
+    required this.reportCount,
+    required this.movedToReview,
+    required this.moderationStatus,
+  });
+
+  factory FeedReportResult.fromMap(Map<String, dynamic> map) {
+    return FeedReportResult(
+      reportCount: (map['report_count'] as num?)?.toInt() ?? 0,
+      movedToReview: map['moved_to_review'] as bool? ?? false,
+      moderationStatus:
+          (map['moderation_status'] as String? ?? 'active').trim(),
+    );
+  }
+}
+
+class ProfileSocialStats {
+  final int postCount;
+  final int followerCount;
+  final int followingCount;
+
+  const ProfileSocialStats({
+    this.postCount = 0,
+    this.followerCount = 0,
+    this.followingCount = 0,
+  });
+
+  factory ProfileSocialStats.fromMap(Map<String, dynamic> map) {
+    return ProfileSocialStats(
+      postCount: (map['post_count'] as num?)?.toInt() ?? 0,
+      followerCount: (map['follower_count'] as num?)?.toInt() ?? 0,
+      followingCount: (map['following_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class ModReviewPostItem {
+  final FeedPost post;
+  final List<FeedPostReport> reports;
+
+  const ModReviewPostItem({
+    required this.post,
+    this.reports = const [],
+  });
 }

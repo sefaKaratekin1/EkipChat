@@ -7,7 +7,11 @@ import '../data/schools_data.dart';
 import '../l10n/app_strings.dart';
 import '../models/models.dart';
 import '../services/auth_service.dart';
+import '../services/feed_audio_controller.dart';
+import '../services/feed_service.dart';
 import '../services/support_service.dart';
+import '../widgets/feed_post_card.dart';
+import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/linkified_text.dart';
 import '../widgets/member_tag_badge.dart';
@@ -15,12 +19,16 @@ import '../widgets/school_selector.dart';
 
 class ModTicketsScreen extends StatefulWidget {
   final AuthService authService;
+  final FeedService? feedService;
+  final FeedAudioController? feedAudioController;
   final bool embedded;
   final VoidCallback? onTicketsChanged;
 
   const ModTicketsScreen({
     super.key,
     required this.authService,
+    this.feedService,
+    this.feedAudioController,
     this.embedded = false,
     this.onTicketsChanged,
   });
@@ -30,21 +38,121 @@ class ModTicketsScreen extends StatefulWidget {
 }
 
 class _ModTicketsScreenState extends State<ModTicketsScreen> {
+  int _section = 0; // 0 = Ticketler, 1 = İnceleme Kutusu
   String? _statusFilter; // null = Tümü, 'open', 'answered', 'closed'
   TicketCategory? _categoryFilter;
   bool _loading = false;
+  bool _reviewLoading = false;
   String? _error;
+  String? _reviewError;
   int _loadSeq = 0;
   List<SupportTicket> _tickets = [];
+  List<ModReviewPostItem> _reviewPosts = [];
+  FeedAudioController? _fallbackAudioController;
 
   bool get _isMod => widget.authService.currentProfile?.isModerator == true;
+  bool get _hasReviewQueue => widget.feedService != null;
 
   @override
   void initState() {
     super.initState();
     if (_isMod) {
       _loadTickets();
+      if (_hasReviewQueue) {
+        _loadReviewPosts();
+      }
     }
+  }
+
+  @override
+  void dispose() {
+    _fallbackAudioController?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadReviewPosts() async {
+    final feed = widget.feedService;
+    if (feed == null || !_isMod) return;
+    if (mounted) {
+      setState(() {
+        _reviewLoading = true;
+        _reviewError = null;
+      });
+    }
+    try {
+      final items = await feed.loadReviewQueuePosts();
+      if (mounted) {
+        setState(() => _reviewPosts = items);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _reviewError = _formatTicketLoadError(e));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _reviewLoading = false);
+      }
+    }
+  }
+
+  Future<void> _approveReviewPost(ModReviewPostItem item) async {
+    final feed = widget.feedService;
+    if (feed == null) return;
+    try {
+      await feed.modApprovePost(item.post.id);
+      if (mounted) {
+        setState(() {
+          _reviewPosts =
+              _reviewPosts.where((x) => x.post.id != item.post.id).toList();
+        });
+        widget.onTicketsChanged?.call();
+      }
+    } catch (e) {
+      if (mounted) showFriendlyErrorDialog(context, e);
+    }
+  }
+
+  void _confirmDeleteReviewPost(ModReviewPostItem item) {
+    final feed = widget.feedService;
+    if (feed == null) return;
+    final s = AppStrings.of(context);
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (ctx) => CupertinoAlertDialog(
+        title: Text(s.isTr ? 'Gönderiyi Sil' : 'Delete Post'),
+        content: Text(
+          s.isTr
+              ? 'Bu şikayet edilen gönderi kalıcı olarak silinecek.'
+              : 'This reported post will be permanently deleted.',
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              try {
+                await feed.modDeleteReportedPost(item.post);
+                if (mounted) {
+                  setState(() {
+                    _reviewPosts = _reviewPosts
+                        .where((x) => x.post.id != item.post.id)
+                        .toList();
+                  });
+                  widget.onTicketsChanged?.call();
+                }
+              } catch (e) {
+                if (mounted) showFriendlyErrorDialog(context, e);
+              }
+            },
+            child: Text(s.delete),
+          ),
+        ],
+      ),
+    );
   }
 
   String _formatTicketLoadError(Object e) {
@@ -151,13 +259,16 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
               ),
             ),
             HigPointer(
-              enabled: !_loading,
+              enabled: !(_loading || _reviewLoading),
               child: CupertinoButton(
                 padding: EdgeInsets.zero,
-                onPressed: _loading
+                onPressed: (_loading || _reviewLoading)
                     ? null
                     : () {
                         _loadTickets();
+                        if (_hasReviewQueue) {
+                          _loadReviewPosts();
+                        }
                         widget.onTicketsChanged?.call();
                       },
                 child: const Icon(CupertinoIcons.refresh),
@@ -172,6 +283,45 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
             constraints: const BoxConstraints(maxWidth: 820),
             child: Column(
               children: [
+                if (_hasReviewQueue)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: CupertinoSlidingSegmentedControl<int>(
+                        groupValue: _section,
+                        onValueChanged: (v) {
+                          if (v == null || v == _section) return;
+                          HapticFeedback.selectionClick();
+                          setState(() => _section = v);
+                          if (v == 1) _loadReviewPosts();
+                        },
+                        children: {
+                          0: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Text(
+                              s.isTr
+                                  ? 'Ticketler (${_tickets.length})'
+                                  : 'Tickets (${_tickets.length})',
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                          1: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Text(
+                              s.isTr
+                                  ? 'İnceleme Kutusu (${_reviewPosts.length})'
+                                  : 'Review Queue (${_reviewPosts.length})',
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                        },
+                      ),
+                    ),
+                  ),
+                if (_hasReviewQueue && _section == 1)
+                  Expanded(child: _buildReviewQueueBody(context, s))
+                else ...[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
                   child: SizedBox(
@@ -318,11 +468,261 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
                               },
                             ),
                 ),
+                ],
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildReviewQueueBody(BuildContext context, AppStrings s) {
+    if (_reviewLoading && _reviewPosts.isEmpty) {
+      return const Center(child: CupertinoActivityIndicator());
+    }
+    if (_reviewError != null && _reviewPosts.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                CupertinoIcons.wifi_exclamationmark,
+                size: 40,
+                color: CupertinoColors.systemRed,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _reviewError!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: CupertinoColors.systemRed,
+                  fontSize: 14,
+                ),
+              ),
+              const SizedBox(height: 14),
+              HigPointer(
+                child: CupertinoButton.filled(
+                  onPressed: _loadReviewPosts,
+                  child: Text(s.retry),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_reviewPosts.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                CupertinoIcons.checkmark_shield_fill,
+                size: 48,
+                color: CupertinoColors.systemGreen,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                s.isTr
+                    ? 'İnceleme kutusu temiz!'
+                    : 'Review queue is clear!',
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                s.isTr
+                    ? '3’ten fazla şikayet alan gönderiler burada listelenir.'
+                    : 'Posts with more than 3 reports appear here.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final feed = widget.feedService!;
+    final audio = widget.feedAudioController ??
+        (_fallbackAudioController ??= FeedAudioController());
+    final baseBg =
+        CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context);
+    final secondary = CupertinoColors.secondaryLabel.resolveFrom(context);
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+      itemCount: _reviewPosts.length,
+      itemBuilder: (ctx, i) {
+        final item = _reviewPosts[i];
+        final post = item.post;
+        return Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: baseBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: CupertinoColors.systemOrange.withValues(alpha: 0.45),
+              width: 0.8,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: CupertinoColors.systemRed.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(7),
+                    ),
+                    child: Text(
+                      s.isTr
+                          ? '${item.reports.length} Şikayet · İncelemede'
+                          : '${item.reports.length} Reports · Under Review',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: CupertinoColors.systemRed,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    DateFormat('dd.MM HH:mm').format(post.updatedAt.toLocal()),
+                    style: TextStyle(fontSize: 12, color: secondary),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              FeedPostCard(
+                post: post,
+                feedService: feed,
+                audioController: audio,
+                isOwn: false,
+                canDelete: false,
+                isFollowingAuthor: false,
+                showReviewBadge: false,
+                showActions: false,
+                relativeTime:
+                    formatFeedRelativeTime(post.createdAt, isTr: s.isTr),
+                onToggleLike: () {},
+                onOpenComments: () {},
+              ),
+              if (item.reports.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  s.isTr ? 'ŞİKAYET DETAYLARI' : 'REPORT DETAILS',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: secondary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: CupertinoColors.tertiarySystemFill.resolveFrom(ctx),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: item.reports.map((rep) {
+                      final reporterTag = rep.reporter != null
+                          ? '@${rep.reporter!.username}'
+                          : (s.isTr ? 'Kullanıcı' : 'User');
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '$reporterTag · ${rep.reason.localizedLabel(s.isTr)}',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (rep.details.isNotEmpty)
+                              Text(
+                                rep.details,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: secondary,
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: HigHoverSurface(
+                      onTap: () => _approveReviewPost(item),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      borderRadius: BorderRadius.circular(10),
+                      baseColor: CupertinoColors.systemGreen,
+                      child: Center(
+                        child: Text(
+                          s.isTr
+                              ? 'Onayla ve Geri Yayınla'
+                              : 'Approve & Restore',
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: CupertinoColors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: HigHoverSurface(
+                      onTap: () => _confirmDeleteReviewPost(item),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      borderRadius: BorderRadius.circular(10),
+                      baseColor: CupertinoColors.systemRed,
+                      child: Center(
+                        child: Text(
+                          s.isTr ? 'Gönderiyi Sil' : 'Delete Post',
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: CupertinoColors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

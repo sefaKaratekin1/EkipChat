@@ -159,6 +159,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     if (widget.authService.currentProfile?.isModerator != true) return;
     try {
       final open = await SupportService.modListTickets(status: 'open');
+      final reviewCount = await FeedService.modCountReviewPosts();
       final openIds = open.map((t) => t.id).toSet();
       final newTickets =
           open.where((t) => !_knownOpenTicketIds.contains(t.id)).toList();
@@ -168,7 +169,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
         ..addAll(openIds);
 
       if (mounted) {
-        setState(() => _openModTicketCount = open.length);
+        setState(() => _openModTicketCount = open.length + reviewCount);
       }
 
       if (!_modTicketsPrimed) {
@@ -579,6 +580,8 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
           authService: widget.authService,
           feedService: _feedService,
           feedAudioController: _feedAudioController,
+          chatService: _chatService,
+          callService: _callService,
         );
       case 1:
         content = Row(
@@ -657,6 +660,8 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
       case 4:
         content = ModTicketsScreen(
           authService: widget.authService,
+          feedService: _feedService,
+          feedAudioController: _feedAudioController,
           embedded: true,
           onTicketsChanged: _checkOpenModTickets,
         );
@@ -664,6 +669,10 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
         content = SettingsScreen(
           appState: widget.appState,
           authService: widget.authService,
+          feedService: _feedService,
+          feedAudioController: _feedAudioController,
+          chatService: _chatService,
+          callService: _callService,
           onSignedOut: widget.onSignedOut,
         );
     }
@@ -937,6 +946,8 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                   authService: widget.authService,
                   feedService: _feedService,
                   feedAudioController: _feedAudioController,
+                  chatService: _chatService,
+                  callService: _callService,
                 );
               case 1:
                 return ChatsListScreen(
@@ -954,6 +965,10 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                 return SettingsScreen(
                   appState: widget.appState,
                   authService: widget.authService,
+                  feedService: _feedService,
+                  feedAudioController: _feedAudioController,
+                  chatService: _chatService,
+                  callService: _callService,
                   onSignedOut: widget.onSignedOut,
                 );
             }

@@ -421,4 +421,88 @@ void main() {
       expect(post.mediaDurationMs, equals(18500));
     });
   });
+
+  group('v1.0.40 quotes, reports, review queue, mentions, hashtags & profile stats', () {
+    test('parses quoted_post_id, hashtags, mentioned_user_ids, and moderation fields', () {
+      final post = FeedPost.fromMap({
+        'id': 'p-quote',
+        'author_id': 'u-2',
+        'visibility': 'public',
+        'body': '@sefa harika fikir #ekipchat #okul',
+        'quoted_post_id': 'p-orig',
+        'hashtags': ['ekipchat', 'okul'],
+        'mentioned_user_ids': ['u-1'],
+        'moderation_status': 'under_review',
+        'report_count': 4,
+        'created_at': '2026-12-26T12:00:00Z',
+        'updated_at': '2026-12-26T12:05:00Z',
+      });
+
+      expect(post.isQuotePost, isTrue);
+      expect(post.quotedPostId, equals('p-orig'));
+      expect(post.hashtags, equals(['ekipchat', 'okul']));
+      expect(post.mentionedUserIds, equals(['u-1']));
+      expect(post.isUnderReview, isTrue);
+      expect(post.reportCount, equals(4));
+
+      final approved = post.copyWith(
+        moderationStatus: 'approved',
+        reportCount: 0,
+      );
+      expect(approved.isUnderReview, isFalse);
+      expect(approved.reportCount, equals(0));
+    });
+
+    test('parses FeedReportReason, FeedPostReport, FeedReportResult, and ProfileSocialStats', () {
+      expect(FeedReportReason.fromDb('spam'), equals(FeedReportReason.spam));
+      expect(
+        FeedReportReason.fromDb('harassment'),
+        equals(FeedReportReason.harassment),
+      );
+      expect(
+        FeedReportReason.fromDb('unknown_reason'),
+        equals(FeedReportReason.other),
+      );
+      expect(
+        FeedReportReason.inappropriate.localizedLabel(false),
+        equals('Inappropriate Content'),
+      );
+
+      final report = FeedPostReport.fromMap({
+        'id': 'rep-1',
+        'post_id': 'p-1',
+        'reporter_id': 'u-3',
+        'reason': 'spam',
+        'details': 'Tekrarlayan gönderi',
+        'status': 'open',
+        'created_at': '2026-12-26T12:10:00Z',
+        'profiles': {
+          'id': 'u-3',
+          'username': 'osman',
+          'display_name': 'Osman',
+        },
+      });
+      expect(report.reason, equals(FeedReportReason.spam));
+      expect(report.details, equals('Tekrarlayan gönderi'));
+      expect(report.reporter?.username, equals('osman'));
+
+      final result = FeedReportResult.fromMap({
+        'report_count': 4,
+        'moved_to_review': true,
+        'moderation_status': 'under_review',
+      });
+      expect(result.reportCount, equals(4));
+      expect(result.movedToReview, isTrue);
+      expect(result.moderationStatus, equals('under_review'));
+
+      final stats = ProfileSocialStats.fromMap({
+        'post_count': 12,
+        'follower_count': 34,
+        'following_count': 18,
+      });
+      expect(stats.postCount, equals(12));
+      expect(stats.followerCount, equals(34));
+      expect(stats.followingCount, equals(18));
+    });
+  });
 }

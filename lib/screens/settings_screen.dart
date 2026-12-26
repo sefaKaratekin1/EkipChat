@@ -7,7 +7,11 @@ import '../config/app_config.dart';
 import '../l10n/app_strings.dart';
 import '../services/app_state.dart';
 import '../services/auth_service.dart';
+import '../services/call_service.dart';
+import '../services/chat_service.dart';
 import '../services/crypto_service.dart';
+import '../services/feed_audio_controller.dart';
+import '../services/feed_service.dart';
 import '../services/notification_service.dart';
 import '../services/push_service.dart';
 import '../services/web_bridge.dart';
@@ -19,16 +23,25 @@ import '../widgets/member_tag_badge.dart';
 import 'mod_tickets_screen.dart';
 import 'setup_server_screen.dart';
 import 'support_tickets_screen.dart';
+import 'user_profile_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final AppState appState;
   final AuthService authService;
+  final FeedService? feedService;
+  final FeedAudioController? feedAudioController;
+  final ChatService? chatService;
+  final CallService? callService;
   final VoidCallback onSignedOut;
 
   const SettingsScreen({
     super.key,
     required this.appState,
     required this.authService,
+    this.feedService,
+    this.feedAudioController,
+    this.chatService,
+    this.callService,
     required this.onSignedOut,
   });
 
@@ -676,7 +689,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               : '@${profile.username}',
                         ),
                         trailing: const CupertinoListTileChevron(),
-                        onTap: _openEditProfile,
+                        onTap: () {
+                          final feed = widget.feedService;
+                          final audio = widget.feedAudioController;
+                          if (feed != null && audio != null) {
+                            Navigator.of(context, rootNavigator: true).push(
+                              CupertinoPageRoute<void>(
+                                builder: (_) => UserProfileScreen(
+                                  initialProfile: profile,
+                                  authService: widget.authService,
+                                  feedService: feed,
+                                  feedAudioController: audio,
+                                  chatService: widget.chatService,
+                                  callService: widget.callService,
+                                  onEditProfile: _openEditProfile,
+                                ),
+                              ),
+                            );
+                          } else {
+                            _openEditProfile();
+                          }
+                        },
                       ),
                     ],
                   ),
@@ -881,6 +914,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             CupertinoPageRoute(
                               builder: (_) => ModTicketsScreen(
                                 authService: widget.authService,
+                                feedService: widget.feedService,
+                                feedAudioController: widget.feedAudioController,
                               ),
                             ),
                           );

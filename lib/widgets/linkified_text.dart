@@ -20,7 +20,11 @@ class LinkifiedText extends StatefulWidget {
   final bool onColoredBubble;
   final bool highlightMentions;
   final bool highlightLeadingMentionOnly;
+  final bool highlightHashtags;
   final TextStyle? mentionStyle;
+  final TextStyle? hashtagStyle;
+  final ValueChanged<String>? onMentionTap;
+  final ValueChanged<String>? onHashtagTap;
 
   const LinkifiedText({
     super.key,
@@ -32,7 +36,11 @@ class LinkifiedText extends StatefulWidget {
     this.onColoredBubble = false,
     this.highlightMentions = false,
     this.highlightLeadingMentionOnly = false,
+    this.highlightHashtags = false,
     this.mentionStyle,
+    this.hashtagStyle,
+    this.onMentionTap,
+    this.onHashtagTap,
   });
 
   static void openWithWarning(BuildContext context, String rawUrl) {
@@ -150,7 +158,10 @@ class _LinkifiedTextState extends State<LinkifiedText> {
     if (oldWidget.text != widget.text ||
         oldWidget.highlightMentions != widget.highlightMentions ||
         oldWidget.highlightLeadingMentionOnly !=
-            widget.highlightLeadingMentionOnly) {
+            widget.highlightLeadingMentionOnly ||
+        oldWidget.highlightHashtags != widget.highlightHashtags ||
+        (oldWidget.onMentionTap != null) != (widget.onMentionTap != null) ||
+        (oldWidget.onHashtagTap != null) != (widget.onHashtagTap != null)) {
       _rebuildSegments();
     }
   }
@@ -181,6 +192,7 @@ class _LinkifiedTextState extends State<LinkifiedText> {
       widget.text,
       highlightMentions: widget.highlightMentions,
       highlightLeadingMentionOnly: widget.highlightLeadingMentionOnly,
+      highlightHashtags: widget.highlightHashtags,
     );
     for (var i = 0; i < _segments.length; i++) {
       final seg = _segments[i];
@@ -188,6 +200,20 @@ class _LinkifiedTextState extends State<LinkifiedText> {
         final target = seg.url ?? seg.text;
         _recognizers[i] = TapGestureRecognizer()
           ..onTap = () => LinkifiedText.openWithWarning(context, target);
+      } else if (seg.type == LinkSegmentType.mention &&
+          widget.onMentionTap != null) {
+        final username = seg.text.startsWith('@')
+            ? seg.text.substring(1)
+            : seg.text;
+        _recognizers[i] = TapGestureRecognizer()
+          ..onTap = () => widget.onMentionTap?.call(username);
+      } else if (seg.type == LinkSegmentType.hashtag &&
+          widget.onHashtagTap != null) {
+        final tag = seg.text.startsWith('#')
+            ? seg.text.substring(1)
+            : seg.text;
+        _recognizers[i] = TapGestureRecognizer()
+          ..onTap = () => widget.onHashtagTap?.call(tag);
       }
     }
   }
@@ -212,6 +238,10 @@ class _LinkifiedTextState extends State<LinkifiedText> {
     final visitedColor = widget.onColoredBubble
         ? const Color(0xFFE2B8FF)
         : CupertinoColors.systemPurple.resolveFrom(context);
+    final defaultBlueStyle = TextStyle(
+      color: CupertinoColors.systemBlue.resolveFrom(context),
+      fontWeight: FontWeight.w600,
+    );
 
     final spans = <InlineSpan>[];
     for (var i = 0; i < _segments.length; i++) {
@@ -220,7 +250,25 @@ class _LinkifiedTextState extends State<LinkifiedText> {
         case LinkSegmentType.plain:
           spans.add(TextSpan(text: seg.text));
         case LinkSegmentType.mention:
-          spans.add(TextSpan(text: seg.text, style: widget.mentionStyle));
+          spans.add(
+            TextSpan(
+              text: seg.text,
+              style: widget.mentionStyle ?? defaultBlueStyle,
+              recognizer: _recognizers[i],
+              mouseCursor:
+                  widget.onMentionTap != null ? SystemMouseCursors.click : null,
+            ),
+          );
+        case LinkSegmentType.hashtag:
+          spans.add(
+            TextSpan(
+              text: seg.text,
+              style: widget.hashtagStyle ?? defaultBlueStyle,
+              recognizer: _recognizers[i],
+              mouseCursor:
+                  widget.onHashtagTap != null ? SystemMouseCursors.click : null,
+            ),
+          );
         case LinkSegmentType.link:
           final visited = LinkHistoryService.instance.isVisited(
             seg.url ?? seg.text,

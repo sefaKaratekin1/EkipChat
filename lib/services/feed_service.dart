@@ -11,6 +11,7 @@ import 'auth_service.dart';
 import 'chat_service.dart';
 import 'crypto_service.dart';
 import 'image_metadata_stripper.dart';
+import 'link_history_service.dart';
 import 'notification_service.dart';
 import 'profanity_filter_service.dart';
 import 'video_helper.dart';
@@ -42,6 +43,7 @@ class FeedService extends ChangeNotifier {
   final Set<String> _followingIds = {};
   final Set<String> _followerIds = {};
   final Set<String> _closeFriendIds = {};
+  final Set<String> _reportedPostIds = {};
   final Map<String, Uint8List> _mediaCache = {};
   final Map<String, Uint8List> _videoCache = {};
   final Map<String, Future<Uint8List>> _inFlightMedia = {};
@@ -53,6 +55,7 @@ class FeedService extends ChangeNotifier {
   String? _error;
   String _activeFilter = 'all'; // 'all' | 'following' | 'close_friends'
   String _activeScope = 'all'; // 'all' | 'school'
+  String? _activeHashtag;
   String? _modSelectedSchoolCode;
   int _refreshSeq = 0;
 
@@ -91,6 +94,8 @@ class FeedService extends ChangeNotifier {
   String? get error => _error;
   String get activeFilter => _activeFilter;
   String get activeScope => _activeScope;
+  String? get activeHashtag => _activeHashtag;
+  bool hasReportedPost(String postId) => _reportedPostIds.contains(postId);
   String? get effectiveSchoolCode {
     final me = authService.currentProfile;
     if (me == null) return null;
@@ -321,6 +326,34 @@ class FeedService extends ChangeNotifier {
     final visibility = (record['visibility'] as String? ?? 'public').trim();
     if (postId.isEmpty || authorId.isEmpty || authorId == myId) return;
 
+    final rawMentions = record['mentioned_user_ids'];
+    final isMentioned = rawMentions is List &&
+        rawMentions.any((e) => e.toString().trim() == myId);
+    final quotedPostId = (record['quoted_post_id'] as String? ?? '').trim();
+
+    if (isMentioned) {
+      final actorName = await _resolveActorDisplayName(authorId);
+      _emitSocialNotification(
+        key: 'mention:$postId',
+        body: '$actorName seni bir gönderide etiketledi',
+        tag: 'feed_mention:$postId',
+      );
+      return;
+    }
+
+    if (quotedPostId.isNotEmpty) {
+      final quotedAuthorId = await _resolvePostAuthorId(quotedPostId);
+      if (quotedAuthorId == myId) {
+        final actorName = await _resolveActorDisplayName(authorId);
+        _emitSocialNotification(
+          key: 'quote:$postId',
+          body: '$actorName gönderine yanıt olarak yeni bir gönderi paylaştı',
+          tag: 'feed_quote:$postId',
+        );
+        return;
+      }
+    }
+
     final isFollowingAuthor = _followingIds.contains(authorId);
     if (visibility != 'close_friends' &&
         !((visibility == 'public' || visibility == 'followers') &&
@@ -487,6 +520,8 @@ class FeedService extends ChangeNotifier {
     String? filter,
     String? scope,
     String? schoolCode,
+    String? hashtag,
+    bool clearHashtag = false,
   }) async {
     final myId = _myId;
     if (myId == null) return;
@@ -499,6 +534,12 @@ class FeedService extends ChangeNotifier {
     if (schoolCode != null && authService.currentProfile?.isModerator == true) {
       _modSelectedSchoolCode = schoolCode.trim().toLowerCase();
     }
+    if (clearHashtag) {
+      _activeHashtag = null;
+    } else if (hashtag != null) {
+      final norm = LinkTextParser.normalizeHashtag(hashtag);
+      _activeHashtag = norm.isNotEmpty ? norm : null;
+    }
 
     final seq = ++_refreshSeq;
     _isLoading = true;
@@ -506,7 +547,10 @@ class FeedService extends ChangeNotifier {
     notifyListeners();
 
     try {
-      var query = _client.from('feed_posts').select(_postSelect);
+      var query = _client
+          .from('feed_posts')
+          .select(_postSelect)
+          .neq('moderation_status', 'under_review');
 
       if (_activeScope == 'school') {
         final targetSchool = effectiveSchoolCode;
@@ -528,12 +572,17 @@ class FeedService extends ChangeNotifier {
         query = query.eq('visibility', 'close_friends');
       }
 
+      final activeTag = _activeHashtag;
+      if (activeTag != null && activeTag.isNotEmpty) {
+        query = query.contains('hashtags', [activeTag]);
+      }
+
       final rows = await query
           .order('created_at', ascending: false)
           .limit(60);
 
       if (seq != _refreshSeq) return;
-      _posts = rows
+      final parsed = rows
           .map(
             (r) => FeedPost.fromMap(
               Map<String, dynamic>.from(r as Map),
@@ -541,6 +590,9 @@ class FeedService extends ChangeNotifier {
             ),
           )
           .toList();
+      final hydrated = await _hydrateQuotedPosts(parsed);
+      if (seq != _refreshSeq) return;
+      _posts = hydrated;
     } catch (e) {
       if (seq == _refreshSeq) {
         _error = e.toString();
@@ -550,6 +602,40 @@ class FeedService extends ChangeNotifier {
         _isLoading = false;
         notifyListeners();
       }
+    }
+  }
+
+  Future<List<FeedPost>> _hydrateQuotedPosts(List<FeedPost> posts) async {
+    final myId = _myId;
+    if (posts.isEmpty || myId == null) return posts;
+    final quotedIds = posts
+        .map((p) => p.quotedPostId)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    if (quotedIds.isEmpty) return posts;
+
+    try {
+      final rows = await _client
+          .from('feed_posts')
+          .select(_postSelect)
+          .inFilter('id', quotedIds);
+      final byId = <String, FeedPost>{};
+      for (final raw in rows) {
+        final qp = FeedPost.fromMap(
+          Map<String, dynamic>.from(raw as Map),
+          myUserId: myId,
+        );
+        byId[qp.id] = qp;
+      }
+      return posts.map((p) {
+        final qid = p.quotedPostId;
+        if (qid == null || !byId.containsKey(qid)) return p;
+        return p.copyWith(quotedPost: byId[qid]);
+      }).toList();
+    } catch (_) {
+      return posts;
     }
   }
 
@@ -573,6 +659,7 @@ class FeedService extends ChangeNotifier {
     String imageMime = 'image/jpeg',
     PreparedFeedVideo? video,
     PostMusic? music,
+    FeedPost? quotedPost,
   }) async {
     final myProfile = authService.currentProfile;
     if (myProfile == null) {
@@ -730,6 +817,7 @@ class FeedService extends ChangeNotifier {
           'music_preview_url': music.previewUrl,
         if (music != null) 'music_start_ms': music.startMs,
         if (music != null) 'music_duration_ms': music.clipDurationMs,
+        if (quotedPost != null) 'quoted_post_id': quotedPost.id,
       };
 
       final inserted = await _client
@@ -738,10 +826,13 @@ class FeedService extends ChangeNotifier {
           .select(_postSelect)
           .single();
 
-      final created = FeedPost.fromMap(
+      var created = FeedPost.fromMap(
         Map<String, dynamic>.from(inserted as Map),
         myUserId: myProfile.id,
       );
+      if (quotedPost != null) {
+        created = created.copyWith(quotedPost: quotedPost);
+      }
       if (clearVideoBytes != null && firstItem != null) {
         _putVideoCache(
           _mediaCacheKey(created.id, firstItem.driveFileId),
@@ -1124,6 +1215,167 @@ class FeedService extends ChangeNotifier {
     return rows.map((r) => UserProfile.fromMap(r)).toList();
   }
 
+  Future<UserProfile?> findProfileByUsername(String username) async {
+    final clean = username.trim().replaceFirst(RegExp(r'^@'), '').toLowerCase();
+    if (clean.isEmpty) return null;
+    final row = await _client
+        .from('profiles')
+        .select(AuthService.publicProfileColumns)
+        .eq('username', clean)
+        .maybeSingle();
+    if (row == null) return null;
+    return UserProfile.fromMap(row);
+  }
+
+  Future<ProfileSocialStats> loadProfileSocialStats(String userId) async {
+    final res = await _client.rpc(
+      'get_profile_social_stats',
+      params: {'p_user_id': userId},
+    );
+    if (res is Map) {
+      return ProfileSocialStats.fromMap(Map<String, dynamic>.from(res));
+    }
+    return const ProfileSocialStats();
+  }
+
+  Future<List<FeedPost>> loadUserPosts(String userId) async {
+    final myId = _myId;
+    if (myId == null) return const [];
+    final rows = await _client
+        .from('feed_posts')
+        .select(_postSelect)
+        .eq('author_id', userId)
+        .order('created_at', ascending: false)
+        .limit(100);
+    final parsed = rows
+        .map(
+          (r) => FeedPost.fromMap(
+            Map<String, dynamic>.from(r as Map),
+            myUserId: myId,
+          ),
+        )
+        .toList();
+    return _hydrateQuotedPosts(parsed);
+  }
+
+  Future<FeedReportResult> reportPost({
+    required String postId,
+    required FeedReportReason reason,
+    String details = '',
+  }) async {
+    final res = await _client.rpc(
+      'report_feed_post',
+      params: {
+        'p_post_id': postId,
+        'p_reason': reason.dbValue,
+        'p_details': details.trim(),
+      },
+    );
+    final result = res is Map
+        ? FeedReportResult.fromMap(Map<String, dynamic>.from(res))
+        : const FeedReportResult(
+            reportCount: 1,
+            movedToReview: false,
+            moderationStatus: 'active',
+          );
+    _reportedPostIds.add(postId);
+    if (result.movedToReview) {
+      _posts = _posts.where((p) => p.id != postId).toList();
+    }
+    notifyListeners();
+    return result;
+  }
+
+  Future<List<ModReviewPostItem>> loadReviewQueuePosts() async {
+    final myId = _myId;
+    if (myId == null || authService.currentProfile?.isModerator != true) {
+      return const [];
+    }
+    final postRows = await _client
+        .from('feed_posts')
+        .select(_postSelect)
+        .eq('moderation_status', 'under_review')
+        .order('updated_at', ascending: false)
+        .limit(100);
+    if (postRows.isEmpty) return const [];
+
+    final parsedPosts = postRows
+        .map(
+          (r) => FeedPost.fromMap(
+            Map<String, dynamic>.from(r as Map),
+            myUserId: myId,
+          ),
+        )
+        .toList();
+    final hydrated = await _hydrateQuotedPosts(parsedPosts);
+    final postIds = hydrated.map((p) => p.id).toList();
+
+    final reportRows = await _client
+        .from('feed_post_reports')
+        .select(
+          '*, profiles!feed_post_reports_reporter_id_fkey(${AuthService.publicProfileColumns})',
+        )
+        .inFilter('post_id', postIds)
+        .order('created_at', ascending: false);
+
+    final reportsByPost = <String, List<FeedPostReport>>{};
+    for (final raw in reportRows) {
+      final rep = FeedPostReport.fromMap(Map<String, dynamic>.from(raw as Map));
+      reportsByPost.putIfAbsent(rep.postId, () => []).add(rep);
+    }
+
+    return hydrated
+        .map(
+          (p) => ModReviewPostItem(
+            post: p,
+            reports: reportsByPost[p.id] ?? const [],
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> modApprovePost(String postId) async {
+    await _client.rpc(
+      'mod_review_feed_post',
+      params: {'p_post_id': postId, 'p_action': 'approve'},
+    );
+    await refreshFeed();
+  }
+
+  Future<void> modDeleteReportedPost(FeedPost post) async {
+    if (post.hasMedia ||
+        post.driveFileId != null ||
+        post.thumbDriveFileId != null) {
+      try {
+        await _client.functions.invoke(
+          'feed-media',
+          body: {'action': 'delete_post_media', 'postId': post.id},
+        );
+      } catch (_) {}
+    }
+    await _client.rpc(
+      'mod_review_feed_post',
+      params: {'p_post_id': post.id, 'p_action': 'delete'},
+    );
+    final prefix = '${post.id}::';
+    _mediaCache
+        .removeWhere((key, _) => key == post.id || key.startsWith(prefix));
+    _videoCache
+        .removeWhere((key, _) => key == post.id || key.startsWith(prefix));
+    _posts = _posts.where((p) => p.id != post.id).toList();
+    notifyListeners();
+  }
+
+  static Future<int> modCountReviewPosts() async {
+    try {
+      final res = await Supabase.instance.client.rpc('mod_count_review_posts');
+      if (res is num) return res.toInt();
+      return 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   void _replacePost(FeedPost updated) {
     final idx = _posts.indexWhere((p) => p.id == updated.id);
     if (idx != -1) {
@@ -1143,7 +1395,10 @@ class FeedService extends ChangeNotifier {
     _followingIds.clear();
     _followerIds.clear();
     _closeFriendIds.clear();
+    _reportedPostIds.clear();
+    _activeHashtag = null;
     _mediaCache.clear();
+    _videoCache.clear();
     _inFlightMedia.clear();
     _actorNameCache.clear();
     _notifiedSocialKeys.clear();

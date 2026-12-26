@@ -155,9 +155,82 @@ void main() {
       expect(mentions, <String>['@ali']);
       expect(links, <String>['https://google.com']);
     });
+
+    test('parses Turkish #hashtags, ignores URL fragments, and extracts unique tags/mentions', () {
+      const sample =
+          '@Sefa bak #EkipChat #osmaniye_2026 #İSTANBUL https://ekipchat.app/page#bolum @osman #ekipchat';
+      final segments = LinkTextParser.parse(
+        sample,
+        highlightMentions: true,
+        highlightHashtags: true,
+      );
+
+      final hashtags = segments
+          .where((s) => s.type == LinkSegmentType.hashtag)
+          .map((s) => s.text)
+          .toList();
+      final links = segments
+          .where((s) => s.type == LinkSegmentType.link)
+          .map((s) => s.text)
+          .toList();
+
+      expect(hashtags, <String>[
+        '#EkipChat',
+        '#osmaniye_2026',
+        '#İSTANBUL',
+        '#ekipchat',
+      ]);
+      expect(links, <String>['https://ekipchat.app/page#bolum']);
+
+      expect(
+        LinkTextParser.extractHashtags(sample),
+        <String>['ekipchat', 'osmaniye_2026', 'istanbul'],
+      );
+      expect(
+        LinkTextParser.extractMentionUsernames(sample),
+        <String>['sefa', 'osman'],
+      );
+    });
   });
 
   group('LinkifiedText widget', () {
+    testWidgets('renders #hashtags in blue when highlightHashtags is true',
+        (tester) async {
+      await tester.pumpWidget(
+        const CupertinoApp(
+          locale: Locale('tr'),
+          supportedLocales: [Locale('tr'), Locale('en')],
+          localizationsDelegates: [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: CupertinoPageScaffold(
+            child: Center(
+              child: LinkifiedText(
+                text: 'Merhaba #ekipchat',
+                highlightHashtags: true,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final ctx = tester.element(find.byType(LinkifiedText));
+      final blue = CupertinoColors.systemBlue.resolveFrom(ctx);
+      final textWidget = tester.widget<Text>(
+        find.descendant(
+          of: find.byType(LinkifiedText),
+          matching: find.byType(Text),
+        ),
+      );
+      final root = textWidget.textSpan! as TextSpan;
+      final tagSpan = root.children!
+          .whereType<TextSpan>()
+          .firstWhere((s) => s.text == '#ekipchat');
+
+      expect(tagSpan.style?.color, blue);
+    });
     testWidgets('unvisited link is green and becomes purple after visited',
         (tester) async {
       await tester.pumpWidget(
