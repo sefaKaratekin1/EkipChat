@@ -7,10 +7,13 @@ const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 
-const APP_VERSION = '1.0.37';
+const APP_VERSION = '1.0.42';
 const DEFAULT_UPSTREAM_URL = 'https://ekipchat-one.vercel.app';
 const MAX_REDIRECTS = 3;
 const UPSTREAM_TIMEOUT_MS = 15000;
+const GITHUB_REPO = 'sefaKaratekin1/EkipChat';
+const GITHUB_CACHE_TTL_MS = 10 * 60 * 1000;
+const GITHUB_TIMEOUT_MS = 8000;
 
 const MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',
@@ -382,6 +385,163 @@ function fetchSameOrigin(targetUrl, upstreamOrigin, method, redirectsLeft, callb
   req.end();
 }
 
+function fetchGithubJson(apiPath) {
+  return new Promise((resolve, reject) => {
+    const headers = {
+      'User-Agent': `EkipChat-Embarko/${APP_VERSION}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    const token = String(process.env.GITHUB_TOKEN || '').trim();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const req = https.request(
+      {
+        hostname: 'api.github.com',
+        path: apiPath,
+        method: 'GET',
+        headers,
+        timeout: GITHUB_TIMEOUT_MS,
+      },
+      (ghRes) => {
+        const chunks = [];
+        ghRes.on('data', (chunk) => chunks.push(chunk));
+        ghRes.on('end', () => {
+          const statusCode = ghRes.statusCode || 502;
+          const raw = Buffer.concat(chunks).toString('utf8');
+          if (statusCode < 200 || statusCode >= 300) {
+            reject(new Error(`GitHub API HTTP ${statusCode}`));
+            return;
+          }
+          try {
+            const data = raw ? JSON.parse(raw) : null;
+            resolve({ statusCode, headers: ghRes.headers, data });
+          } catch (err) {
+            reject(err);
+          }
+        });
+        ghRes.on('error', reject);
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy(new Error('GitHub API request timed out'));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function readGithubCacheFile(cacheFilePath) {
+  try {
+    if (!fs.existsSync(cacheFilePath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(cacheFilePath, 'utf8'));
+    if (parsed && parsed.ok === true && Array.isArray(parsed.commits)) {
+      return parsed;
+    }
+  } catch {
+    // Ignore unreadable cache files
+  }
+  return null;
+}
+
+function parseTotalCommitsFromResponse(resp) {
+  const linkHeader = String((resp.headers && resp.headers.link) || '');
+  const match = linkHeader.match(/[?&]page=(\d+)>;\s*rel="last"/i);
+  if (match) {
+    const parsed = Number(match[1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return Array.isArray(resp.data) ? resp.data.length : 0;
+}
+
+function getGithubSummary(dataDir, state) {
+  const now = Date.now();
+  if (state.data && now - state.fetchedAt < GITHUB_CACHE_TTL_MS) {
+    return Promise.resolve(state.data);
+  }
+  if (state.pending) {
+    return state.pending;
+  }
+
+  const cacheFilePath = path.join(dataDir, 'github-cache.json');
+
+  state.pending = Promise.all([
+    fetchGithubJson(`/repos/${GITHUB_REPO}/releases?per_page=100`),
+    fetchGithubJson(`/repos/${GITHUB_REPO}/commits?per_page=1`),
+    fetchGithubJson(`/repos/${GITHUB_REPO}/commits?per_page=12`),
+  ])
+    .then(([releasesResp, commitsCountResp, commitsListResp]) => {
+      const releases = Array.isArray(releasesResp.data) ? releasesResp.data : [];
+      const latestTag =
+        releases.length > 0 && releases[0] && releases[0].tag_name
+          ? String(releases[0].tag_name)
+          : `v${APP_VERSION}`;
+      const totalDownloads = releases.reduce((sum, rel) => {
+        const assets = rel && Array.isArray(rel.assets) ? rel.assets : [];
+        return (
+          sum +
+          assets.reduce((aSum, asset) => aSum + (Number(asset && asset.download_count) || 0), 0)
+        );
+      }, 0);
+      const totalCommits = parseTotalCommitsFromResponse(commitsCountResp);
+      const rawCommits = Array.isArray(commitsListResp.data) ? commitsListResp.data : [];
+      const commits = rawCommits.map((c) => {
+        const sha = String((c && c.sha) || '').slice(0, 7);
+        const fullMsg = String((c && c.commit && c.commit.message) || '');
+        const message = fullMsg.split('\n')[0].trim();
+        const date = String((c && c.commit && c.commit.author && c.commit.author.date) || '');
+        const author = String(
+          (c && c.author && c.author.login) ||
+            (c && c.commit && c.commit.author && c.commit.author.name) ||
+            'unknown',
+        );
+        const url = String(
+          (c && c.html_url) || `https://github.com/${GITHUB_REPO}/commits/main`,
+        );
+        return { sha, message, date, author, url };
+      });
+
+      const payload = {
+        ok: true,
+        repo: GITHUB_REPO,
+        fetchedAt: new Date().toISOString(),
+        latestTag,
+        releaseCount: releases.length,
+        totalDownloads,
+        totalCommits,
+        commits,
+      };
+      state.data = payload;
+      state.fetchedAt = Date.now();
+      if (ensureDirSafe(dataDir)) {
+        try {
+          writeAtomic(cacheFilePath, Buffer.from(JSON.stringify(payload), 'utf8'));
+        } catch {
+          // Cache write errors must not fail the response
+        }
+      }
+      return payload;
+    })
+    .catch((err) => {
+      if (state.data) {
+        return { ...state.data, stale: true };
+      }
+      const diskCached = readGithubCacheFile(cacheFilePath);
+      if (diskCached) {
+        state.data = diskCached;
+        state.fetchedAt = Date.now() - GITHUB_CACHE_TTL_MS + 60000;
+        return { ...diskCached, stale: true };
+      }
+      throw err;
+    })
+    .finally(() => {
+      state.pending = null;
+    });
+
+  return state.pending;
+}
+
 function createServer(options = {}) {
   const publicDir = path.resolve(options.publicDir || path.join(__dirname, 'public'));
   const showcasePath = path.resolve(options.showcasePath || path.join(__dirname, 'showcase.html'));
@@ -394,6 +554,7 @@ function createServer(options = {}) {
     options.demoUsername !== undefined ? options.demoUsername : (process.env.DEMO_USERNAME || '');
   const demoPassword =
     options.demoPassword !== undefined ? options.demoPassword : (process.env.DEMO_PASSWORD || '');
+  const githubState = { data: null, fetchedAt: 0, pending: null };
 
   const hasLocalBundle = () => {
     try {
@@ -430,6 +591,17 @@ function createServer(options = {}) {
         },
         isHead,
       );
+      return;
+    }
+
+    if (pathname === '/api/github') {
+      getGithubSummary(dataDir, githubState)
+        .then((payload) => {
+          sendJson(res, 200, payload, isHead);
+        })
+        .catch(() => {
+          sendJson(res, 503, { ok: false, error: 'GitHub API unavailable' }, isHead);
+        });
       return;
     }
 

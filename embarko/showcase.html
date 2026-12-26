@@ -1,660 +1,437 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>EkipChat — End-to-End Encrypted School Messaging & Social Platform</title>
-  <meta name="description" content="EkipChat combines Signal-style E2EE messaging, WebRTC HD voice/video calls, school-scoped social feeds, and zero-knowledge encrypted media across Web, Android, and iOS." />
-  <style>
-    :root {
-      --bg: #f5f5f7;
-      --surface: #ffffff;
-      --surface-alt: #eef0f4;
-      --text: #1d1d1f;
-      --muted: #6e6e73;
-      --border: rgba(0, 0, 0, 0.08);
-      --blue: #007aff;
-      --blue-hover: #0066d6;
-      --green: #34c759;
-      --purple: #af52de;
-      --pink: #ff2d55;
-      --orange: #ff9500;
-      --radius: 20px;
-      --shadow: 0 12px 32px rgba(0, 0, 0, 0.06);
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #000000;
-        --surface: #1c1c1e;
-        --surface-alt: #2c2c2e;
-        --text: #f5f5f7;
-        --muted: #98989d;
-        --border: rgba(255, 255, 255, 0.12);
-        --blue: #0a84ff;
-        --blue-hover: #409cff;
-        --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-      }
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    .container {
-      max-width: 1060px;
-      margin: 0 auto;
-      padding: 24px 20px 64px;
-    }
-
-    header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding-bottom: 24px;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      font-weight: 700;
-      font-size: 20px;
-      letter-spacing: -0.02em;
-    }
-
-    .brand-icon {
-      width: 38px;
-      height: 38px;
-      border-radius: 11px;
-      background: linear-gradient(135deg, #007aff, #5856d6);
-      display: grid;
-      place-items: center;
-      color: #fff;
-      font-size: 19px;
-      font-weight: 800;
-      box-shadow: 0 6px 16px rgba(0, 122, 255, 0.35);
-    }
-
-    .lang-toggle {
-      display: inline-flex;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 3px;
-      gap: 2px;
-    }
-
-    .lang-btn {
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      font-size: 13px;
-      font-weight: 600;
-      padding: 6px 12px;
-      border-radius: 999px;
-      cursor: pointer;
-      transition: background 0.18s ease, color 0.18s ease;
-    }
-
-    .lang-btn.active {
-      background: var(--blue);
-      color: #fff;
-    }
-
-    .hero {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 28px;
-      padding: 44px 32px;
-      box-shadow: var(--shadow);
-      text-align: center;
-      margin-bottom: 28px;
-    }
-
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      background: rgba(0, 122, 255, 0.12);
-      color: var(--blue);
-      font-size: 13px;
-      font-weight: 600;
-      padding: 6px 14px;
-      border-radius: 999px;
-      margin-bottom: 18px;
-    }
-
-    .pill-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--green);
-    }
-
-    h1 {
-      font-size: clamp(30px, 5vw, 50px);
-      line-height: 1.08;
-      letter-spacing: -0.03em;
-      font-weight: 800;
-      max-width: 780px;
-      margin: 0 auto 16px;
-    }
-
-    .subtitle {
-      font-size: clamp(16px, 2.2vw, 19px);
-      color: var(--muted);
-      max-width: 680px;
-      margin: 0 auto 28px;
-    }
-
-    .cta-row {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 12px;
-    }
-
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 13px 22px;
-      border-radius: 14px;
-      font-size: 15px;
-      font-weight: 600;
-      text-decoration: none;
-      transition: transform 0.14s ease, background 0.18s ease, opacity 0.18s ease;
-    }
-
-    .btn:active {
-      transform: scale(0.98);
-    }
-
-    .btn-primary {
-      background: var(--blue);
-      color: #fff;
-      box-shadow: 0 8px 20px rgba(0, 122, 255, 0.3);
-    }
-
-    .btn-primary:hover {
-      background: var(--blue-hover);
-    }
-
-    .btn-secondary {
-      background: var(--surface-alt);
-      color: var(--text);
-      border: 1px solid var(--border);
-    }
-
-    .btn-secondary:hover {
-      opacity: 0.88;
-    }
-
-    .stats {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-      gap: 12px;
-      margin-top: 32px;
-      padding-top: 24px;
-      border-top: 1px solid var(--border);
-    }
-
-    .stat-val {
-      font-size: 24px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-    }
-
-    .stat-label {
-      font-size: 13px;
-      color: var(--muted);
-    }
-
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-      gap: 16px;
-      margin-bottom: 24px;
-    }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 24px;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.03);
-    }
-
-    .card-badge {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 40px;
-      height: 40px;
-      border-radius: 12px;
-      font-size: 20px;
-      margin-bottom: 14px;
-    }
-
-    .card h2 {
-      font-size: 18px;
-      font-weight: 700;
-      margin-bottom: 8px;
-      letter-spacing: -0.01em;
-    }
-
-    .card p {
-      color: var(--muted);
-      font-size: 14.5px;
-    }
-
-    .judge-card {
-      background: var(--surface);
-      border: 1px solid rgba(0, 122, 255, 0.28);
-      border-radius: var(--radius);
-      padding: 22px 24px;
-      margin-bottom: 24px;
-      box-shadow: 0 6px 20px rgba(0, 122, 255, 0.08);
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-
-    .judge-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 10px;
-    }
-
-    .judge-title {
-      font-size: 18px;
-      font-weight: 700;
-      letter-spacing: -0.01em;
-    }
-
-    .judge-desc {
-      color: var(--muted);
-      font-size: 14px;
-    }
-
-    .judge-actions {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .btn-subtle {
-      padding: 10px 14px;
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-    }
-
-    .cred-row[hidden] {
-      display: none;
-    }
-
-    .cred-row {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 10px;
-    }
-
-    .cred-box {
-      background: var(--surface-alt);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 10px 12px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    .cred-meta {
-      min-width: 0;
-    }
-
-    .cred-label {
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--muted);
-    }
-
-    .cred-value {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 14px;
-      font-weight: 600;
-      color: var(--text);
-      overflow-wrap: anywhere;
-    }
-
-    .copy-btn {
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--blue);
-      font-size: 12.5px;
-      font-weight: 600;
-      padding: 6px 12px;
-      border-radius: 10px;
-      cursor: pointer;
-      flex-shrink: 0;
-      transition: background 0.16s ease, color 0.16s ease;
-    }
-
-    .copy-btn:hover {
-      background: rgba(0, 122, 255, 0.1);
-    }
-
-    .copy-btn.copied {
-      background: var(--green);
-      color: #fff;
-      border-color: transparent;
-    }
-
-    .architecture {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 24px;
-      margin-bottom: 24px;
-    }
-
-    .architecture h2 {
-      font-size: 19px;
-      margin-bottom: 12px;
-    }
-
-    .tech-list {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-
-    .chip {
-      background: var(--surface-alt);
-      border: 1px solid var(--border);
-      color: var(--text);
-      padding: 6px 12px;
-      border-radius: 999px;
-      font-size: 13px;
-      font-weight: 600;
-    }
-
-    footer {
-      text-align: center;
-      color: var(--muted);
-      font-size: 13px;
-      padding-top: 12px;
-    }
-
-    footer a {
-      color: var(--blue);
-      text-decoration: none;
-    }
-
-    footer a:hover {
-      text-decoration: underline;
-    }
-
-    @media (max-width: 600px) {
-      .hero {
-        padding: 30px 20px;
-      }
-      .btn {
-        width: 100%;
-      }
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>EkipChat — Encrypted school messaging &amp; social</title>
+<meta name="description" content="E2EE chat, WebRTC calls and a school feed on Web, Android and iOS.">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--alt:#f2f4f7;--ink:#0b1220;--mute:#4b5565;--line:#d8dde6;--blue:#1d4ed8;--on:#fff;--ok:#087443;--glass:rgba(255,255,255,.8)}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--alt:#10141c;--ink:#f3f6fb;--mute:#a9b3c4;--line:#283042;--blue:#7ea6ff;--on:#04102e;--ok:#4ade9b;--glass:rgba(0,0,0,.75)}}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--ink);font:17px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;overflow-wrap:break-word}
+a{color:var(--blue)}
+.wrap{max-width:1080px;margin:auto;padding:0 20px}
+nav{position:sticky;top:0;z-index:5;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top)}
+nav .wrap{display:flex;justify-content:space-between;align-items:center;height:56px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink)}
+.brand svg{width:28px;height:28px;border-radius:7px;flex:none;display:block;box-shadow:0 0 0 1px rgba(0,0,0,.08)}
+.ver{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;font-weight:600;color:var(--mute);background:var(--alt);border:1px solid var(--line);border-radius:999px;padding:2px 8px}
+button{font:inherit;cursor:pointer;color:inherit}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.seg button{border:1px solid var(--line);background:none;padding:4px 12px;font-size:14px;border-radius:8px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.hero{display:grid;grid-template-columns:1.25fr 1fr;gap:48px;align-items:center;padding-top:64px;padding-bottom:56px}
+h1{font-size:clamp(40px,6.4vw,72px);line-height:1.02;letter-spacing:-.035em}
+h2{font-size:clamp(28px,4vw,42px);letter-spacing:-.025em;line-height:1.1;margin-bottom:24px}
+h3{font-size:19px;margin-bottom:6px}
+.lead{color:var(--mute);font-size:20px;margin:22px 0;max-width:34em}
+.row,.judge-actions{display:flex;flex-wrap:wrap;gap:10px}
+.btn{display:inline-block;padding:12px 20px;border-radius:12px;border:1px solid transparent;font-weight:600;font-size:15px;text-decoration:none;text-align:center}
+.btn-primary{background:var(--blue);color:var(--on)}
+.btn-secondary{background:var(--bg);color:var(--ink);border-color:var(--line)}
+.btn-subtle{background:none;color:var(--blue)}
+.phone{width:100%;max-width:310px;margin:auto;border:9px solid #1b1f27;border-radius:44px;background:var(--alt);overflow:hidden;box-shadow:0 30px 60px -30px rgba(0,0,0,.45)}
+.screen{height:440px;padding:22px 14px;display:flex;flex-direction:column;gap:10px;font-size:14px}
+.screen[hidden]{display:none}
+.msg{background:var(--bg);padding:10px 13px;border-radius:16px;max-width:85%}
+.me{align-self:flex-end;background:var(--blue);color:var(--on)}
+.cipher .msg{font-family:ui-monospace,monospace;font-size:12px;word-break:break-all}
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);background:var(--bg)}
+.tabs button{border:0;background:none;padding:12px 2px;font-size:12px;color:var(--mute)}
+.tabs button[aria-selected=true]{color:var(--blue);font-weight:700}
+.center{margin:auto;text-align:center}
+.av{width:92px;height:92px;border-radius:50%;background:var(--blue);color:var(--on);display:grid;place-items:center;font-size:30px;margin:0 auto 14px}
+.tile{background:var(--bg);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.tile-head{display:flex;align-items:center;justify-content:space-between;font-size:13px}
+.tile-head span{color:var(--mute);font-size:12px}
+.feed-cap{font-size:13px;line-height:1.4}
+.tag{color:var(--blue);font-weight:600}
+.quote-box{border-left:3px solid var(--blue);background:var(--alt);border-radius:0 10px 10px 0;padding:8px 10px;font-size:12px;color:var(--mute)}
+.quote-box strong{color:var(--ink);display:block;font-size:11.5px;margin-bottom:2px}
+.photo{height:150px;border-radius:10px;background:var(--line);position:relative;display:grid;place-items:center;color:var(--mute);font-size:12px;font-weight:600}
+.play-dot{width:40px;height:40px;border-radius:50%;background:rgba(11,18,32,.68);color:#fff;display:grid;place-items:center;font-size:15px;padding-left:2px}
+.tile-meta{color:var(--mute);font-size:12px}
+section{padding-top:64px;padding-bottom:16px;scroll-margin-top:70px}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);border-block:1px solid var(--line);padding:26px 0;gap:16px}
+.num{display:block;font-size:44px;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.stats span:last-child,.note{color:var(--mute);font-size:14px}
+.note{margin-top:10px}
+.judge-card{border:2px solid var(--blue);border-radius:20px;padding:26px;background:var(--alt);margin-top:40px}
+.judge-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.judge-title{font-size:22px;font-weight:700}
+.judge-desc{color:var(--mute);margin:8px 0 18px}
+.cred-row{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}
+.cred-row[hidden]{display:none!important}
+.cred-box{flex:1 1 240px;display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.cred-meta{display:flex;flex-direction:column;min-width:0}
+.cred-label{font-size:13px;color:var(--mute)}
+.cred-value{font-family:ui-monospace,monospace;font-weight:600}
+.copy-btn{border:1px solid var(--line);background:var(--alt);border-radius:8px;padding:6px 12px;font-size:13px}
+.copy-btn.copied{background:var(--ok);color:var(--bg);border-color:var(--ok)}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:0 48px}
+.grid div{border-top:1px solid var(--line);padding:22px 0}
+.grid p{color:var(--mute)}
+.commits-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:18px}
+.commits-head h2{margin-bottom:0}
+.commits-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.commit-pill{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;font-weight:600;background:var(--alt);border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:4px 12px;font-variant-numeric:tabular-nums}
+.commits-link{font-size:14px;font-weight:600;text-decoration:none}
+.commits-link:hover{text-decoration:underline}
+.commits{border-top:1px solid var(--line)}
+.commit-row{display:grid;grid-template-columns:82px 1fr auto;gap:14px;align-items:center;padding:14px 4px;border-bottom:1px solid var(--line);text-decoration:none;color:inherit;transition:background-color .15s}
+.commit-row:hover{background:var(--alt)}
+.commit-sha{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;font-weight:600;color:var(--blue);background:var(--alt);border:1px solid var(--line);border-radius:8px;padding:3px 8px;text-align:center}
+.commit-msg{font-size:15px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.commit-when{font-size:13px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
+.commits-empty{padding:20px 0;color:var(--mute);font-size:15px}
+footer{border-top:1px solid var(--line);margin-top:56px;padding-top:28px;padding-bottom:calc(36px + env(safe-area-inset-bottom));color:var(--mute);font-size:15px}
+@media(max-width:780px){.hero{grid-template-columns:1fr;padding-top:36px}.grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}.commit-row{grid-template-columns:74px 1fr;gap:8px 12px}.commit-when{grid-column:2;font-size:12.5px}.commit-msg{white-space:normal}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.screen:not([hidden])>*{animation:up .4s cubic-bezier(.2,.8,.2,1) both}
+.screen>:nth-child(2){animation-delay:.08s!important}.screen>:nth-child(3){animation-delay:.16s!important}.screen>:nth-child(4){animation-delay:.24s!important}
+@keyframes up{from{opacity:0;transform:translateY(14px)}}
+.tabs button{transition:color .2s,transform .15s}.tabs button:active{transform:scale(.9)}
+.call{background:#0b1220;color:#fff;align-items:center;text-align:center}
+.who{display:flex;flex-direction:column;font-size:22px}.who span{font-size:14px;color:#a9b3c4;font-variant-numeric:tabular-nums}
+.who [hidden]{display:none}
+.stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:30px}
+.ring{position:relative;width:104px;height:104px}
+.ring b,.ring i{position:absolute;inset:0;border-radius:50%}
+.ring b{background:#1d4ed8;display:grid;place-items:center;font-size:40px}
+.ring i{border:2px solid #7ea6ff;animation:pulse 2s ease-out infinite}.ring i+i{animation-delay:1s}
+@keyframes pulse{from{opacity:.8}to{opacity:0;transform:scale(1.7)}}
+.wave{display:flex;gap:5px;height:34px;align-items:center}
+.wave i{width:5px;height:100%;border-radius:3px;background:#4ade9b;animation:wave .9s ease-in-out infinite alternate}
+.wave i:nth-child(2n){animation-delay:-.4s}.wave i:nth-child(3n){animation-delay:-.7s}
+@keyframes wave{from{transform:scaleY(.2)}}
+.ctl{display:flex;gap:18px}
+.ctl button{border:0;background:none;color:#fff;font-size:12px;display:flex;flex-direction:column;align-items:center;gap:5px}
+.ctl svg{width:54px;height:54px;padding:15px;border-radius:50%;background:#283042;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+.ctl [aria-pressed=true] svg{background:#fff;color:#0b1220}
+.ctl .off svg{background:#d92d20}
+.muted .wave i,.ended .wave i,.ended .ring i{animation:none;transform:scaleY(.2)}
+.ended .ring i{opacity:0}
+.video .ring{width:220px;height:200px}.video .ring b{border-radius:22px}.video .ring i{border-radius:22px}
+@media(prefers-reduced-motion:reduce){.screen *,.screen:not([hidden])>*{animation:none!important}}
+</style>
 </head>
 <body>
-  <div class="container">
-    <header>
-      <div class="brand">
-        <div class="brand-icon">E</div>
-        <span>EkipChat</span>
-      </div>
-      <div class="lang-toggle" role="group" aria-label="Language switch">
-        <button id="btn-en" class="lang-btn active" type="button" onclick="setLang('en')">EN</button>
-        <button id="btn-tr" class="lang-btn" type="button" onclick="setLang('tr')">TR</button>
-      </div>
-    </header>
+<nav><div class="wrap"><div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="28" height="28" aria-hidden="true"><rect width="1024" height="1024" fill="#EFEAE0"/><path d="M 731.2 314.6 A 295 295 0 1 0 731.2 709.4" fill="none" stroke="#111111" stroke-width="66" stroke-linecap="round"/><path d="M 380 512 L 644 512 A 132 132 0 1 0 610.1 600.3" fill="none" stroke="#111111" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>EkipChat</strong><span class="ver" id="app-ver">v1.0.42</span></div><div class="seg"><button id="btn-en" onclick="setLang('en',true)" data-en="EN" data-tr="EN">EN</button> <button id="btn-tr" onclick="setLang('tr',true)" data-en="TR" data-tr="TR">TR</button></div></div></nav>
+<main class="wrap">
+<div class="hero">
+<div>
+<h1 data-en="Your school, in one private app." data-tr="Okulun, tek bir güvenli uygulamada.">Your school, in one private app.</h1>
+<p class="lead" data-en="End-to-end encrypted chat, HD calls and a school feed. Built by a Turkish high-school student, for Web, Android and iOS. #DeployWithEmbarko" data-tr="Uçtan uca şifreli sohbet, HD aramalar ve okul akışı. Bir Türk lise öğrencisi tarafından Web, Android ve iOS için geliştirildi. #DeployWithEmbarko">End-to-end encrypted chat, HD calls and a school feed. Built by a Turkish high-school student, for Web, Android and iOS. #DeployWithEmbarko</p>
+<div class="row">
+<a class="btn btn-primary" href="/" data-en="Open EkipChat" data-tr="EkipChat’i aç">Open EkipChat</a>
+<a class="btn btn-secondary" id="dl-apk" href="https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.42/EkipChat.apk" data-en="Download Android APK" data-tr="Android APK indir">Download Android APK</a>
+<a class="btn btn-secondary" id="dl-ipa" href="https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.42/EkipChat-unsigned.ipa" data-en="Download iOS IPA" data-tr="iOS IPA indir">Download iOS IPA</a>
+</div>
+</div>
+<div class="phone">
+<div class="screen" id="p-chat">
+<div class="msg" data-en="Are we meeting after class?" data-tr="Ders çıkışı buluşuyor muyuz?" data-c="q8Zr1vKx0PdLm3TnA7yWcE5u">Are we meeting after class?</div>
+<div class="msg me" data-en="Yes, library at 4 ✌️" data-tr="Evet, 4’te kütüphane ✌️" data-c="Hn2sJ9fQbV6oXa4RtY1kGiM8">Yes, library at 4 ✌️</div>
+<button class="btn btn-secondary" id="peek" style="margin-top:auto" onclick="peek()" data-en="See what the server sees" data-tr="Sunucunun gördüğüne bak">See what the server sees</button>
+<small data-en="Illustration, not real data." data-tr="Temsilidir, gerçek veri değil.">Illustration, not real data.</small>
+</div>
+<div class="screen call" id="p-call" hidden>
+<div class="who"><strong>Demo</strong><span id="c-time">00:00</span><span id="c-end" data-en="Call ended" data-tr="Arama bitti" hidden>Call ended</span></div>
+<div class="stage"><div class="ring"><i></i><i></i><b>D</b></div><div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+<div class="ctl">
+<button id="c-mic" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M9 5a3 3 0 016 0v6a3 3 0 01-6 0zM5 11a7 7 0 0014 0M12 18v3"/></svg><span data-en="Mute" data-tr="Sessiz">Mute</span></button>
+<button id="c-cam" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 7h12v10H3zM15 11l6-4v10l-6-4"/></svg><span data-en="Video" data-tr="Video">Video</span></button>
+<button id="c-off" class="off"><svg viewBox="0 0 24 24"><path d="M3 14c5-5 13-5 18 0l-3 3-3-2v-3H9v3l-3 2z"/></svg><span id="c-lbl" data-en="End" data-tr="Bitir">End</span></button>
+</div>
+<small data-en="Demo screen, no real call." data-tr="Temsili ekran, gerçek arama değil.">Demo screen, no real call.</small>
+</div>
+<div class="screen" id="p-feed" hidden>
+<div class="tile">
+<div class="tile-head"><strong>DBFL · @sefa</strong><span data-en="2m ago" data-tr="2 dk önce">2m ago</span></div>
+<p class="feed-cap"><span data-en="Friday rehearsal clip with" data-tr="Cuma prova kesiti,">Friday rehearsal clip with</span> <span class="tag">@osman</span> <span class="tag">#dbfl</span></p>
+<div class="quote-box"><strong>@osman · TOBB</strong><span data-en="“Bringing the camera tomorrow!”" data-tr="“Yarın kamerayı getiriyorum!”">“Bringing the camera tomorrow!”</span></div>
+<div class="photo"><div class="play-dot" aria-hidden="true">▶</div></div>
+<span class="tile-meta" data-en="♫ iTunes · 30s video · 1/5" data-tr="♫ iTunes · 30 sn video · 1/5">♫ iTunes · 30s video · 1/5</span>
+</div>
+</div>
+<div class="screen" id="p-vault" hidden><div class="center"><div class="av">🔒</div><h3>photo_01.enc</h3><p data-en="Encrypted on your device, then stored in Google Drive" data-tr="Cihazında şifrelenir, sonra Google Drive’da saklanır">Encrypted on your device, then stored in Google Drive</p></div></div>
+<div class="tabs" role="tablist">
+<button role="tab" aria-selected="true" data-tab="chat" data-en="Chat" data-tr="Sohbet">Chat</button>
+<button role="tab" aria-selected="false" data-tab="call" data-en="Calls" data-tr="Arama">Calls</button>
+<button role="tab" aria-selected="false" data-tab="feed" data-en="Feed" data-tr="Akış">Feed</button>
+<button role="tab" aria-selected="false" data-tab="vault" data-en="Vault" data-tr="Kasa">Vault</button>
+</div>
+</div>
+</div>
 
-    <main>
-      <section class="hero">
-        <div class="pill">
-          <span class="pill-dot"></span>
-          <span data-en="v1.0.37 Live • #DeployWithEmbarko" data-tr="v1.0.37 Yayında • #DeployWithEmbarko">v1.0.37 Live • #DeployWithEmbarko</span>
-        </div>
+<div class="stats" id="stats">
+<div><span class="num" id="s-rel" data-n="42">42</span><span data-en="Releases shipped" data-tr="Yayınlanan sürüm">Releases shipped</span></div>
+<div><span class="num" id="s-dl">—</span><span data-en="File downloads" data-tr="Dosya indirme">File downloads</span></div>
+<div><span class="num" id="s-com">—</span><span data-en="Commits" data-tr="Commit sayısı">Commits</span></div>
+<div><span class="num" data-n="3">3</span><span data-en="Platforms" data-tr="Platform">Platforms</span></div>
+<div><span class="num">0 B</span><span data-en="Plaintext media on server" data-tr="Sunucuda şifresiz medya">Plaintext media on server</span></div>
+</div>
+<p class="note" id="gh" data-en="Loading GitHub numbers…" data-tr="GitHub sayıları yükleniyor…">Loading GitHub numbers…</p>
 
-        <h1
-          data-en="Private E2EE messaging, HD calls & school social feed — in one app."
-          data-tr="Uçtan uca şifreli sohbet, HD arama ve okul sosyal akışı — tek uygulamada.">
-          Private E2EE messaging, HD calls & school social feed — in one app.
-        </h1>
+<!--JUDGE_DEMO_CARD-->
 
-        <p class="subtitle"
-          data-en="Built for real students across 3 provinces, EkipChat pairs X25519/AES-GCM encryption, WebRTC voice & video calls, music-backed carousels, and zero-knowledge encrypted media on Web, Android, and iOS."
-          data-tr="3 ildeki gerçek öğrenciler için geliştirilen EkipChat; X25519/AES-GCM şifreleme, WebRTC sesli ve görüntülü arama, müzikli gönderiler ve sıfır bilgi (zero-knowledge) şifreli medyayı Web, Android ve iOS'ta birleştirir.">
-          Built for real students across 3 provinces, EkipChat pairs X25519/AES-GCM encryption, WebRTC voice & video calls, music-backed carousels, and zero-knowledge encrypted media on Web, Android, and iOS.
-        </p>
+<section>
+<h2 data-en="What’s inside" data-tr="İçinde neler var">What’s inside</h2>
+<div class="grid">
+<div><h3 data-en="Real end-to-end encryption" data-tr="Gerçek uçtan uca şifreleme">Real end-to-end encryption</h3><p data-en="X25519, Ed25519 and AES-GCM, with automatic key rotation when a member is removed." data-tr="X25519, Ed25519 ve AES-GCM; bir üye çıkarıldığında anahtar otomatik yenilenir.">X25519, Ed25519 and AES-GCM, with automatic key rotation when a member is removed.</p></div>
+<div><h3 data-en="HD voice and video" data-tr="HD sesli ve görüntülü arama">HD voice and video</h3><p data-en="One-to-one and group WebRTC calls tuned for crisp video and low-latency audio." data-tr="Net görüntü ve düşük gecikmeli ses için optimize edilmiş birebir ve grup WebRTC aramaları.">One-to-one and group WebRTC calls tuned for crisp video and low-latency audio.</p></div>
+<div><h3 data-en="School feed, quote posts &amp; profiles" data-tr="Okul akışı, alıntı gönderiler ve profiller">School feed, quote posts &amp; profiles</h3><p data-en="DBFL, TOBB and schools across 3 provinces. Twitter-style quote/reply posts, Instagram-style 3-column profile grids, @mentions, and blue #hashtags." data-tr="DBFL, TOBB ve 3 ildeki okullar. Twitter tarzı alıntı/yanıt gönderiler, Instagram tarzı 3 sütunlu profil ızgarası, @bahsetmeler ve mavi #etiketler.">DBFL, TOBB and schools across 3 provinces. Twitter-style quote/reply posts, Instagram-style 3-column profile grids, @mentions, and blue #hashtags.</p></div>
+<div><h3 data-en="Zero-knowledge media, video &amp; music" data-tr="Sıfır bilgi medya, video ve müzik">Zero-knowledge media, video &amp; music</h3><p data-en="5-photo carousels, 30s compressed .enc videos with tap-to-toggle playback controls (no auto-loop), and iTunes music clips — encrypted on-device before Google Drive." data-tr="5 fotoğraflı albümler, dokunmatik kontrollü (tekrar oynamayan) 30 sn sıkıştırılmış .enc videolar ve iTunes müzik kesitleri; Google Drive’dan önce cihazda şifrelenir.">5-photo carousels, 30s compressed .enc videos with tap-to-toggle playback controls (no auto-loop), and iTunes music clips — encrypted on-device before Google Drive.</p></div>
+<div><h3 data-en="Community moderation &amp; safety" data-tr="Topluluk moderasyonu ve güvenlik">Community moderation &amp; safety</h3><p data-en="Profanity &amp; self-harm filter, bottom-right post reporting straight to the MOD review queue (auto-hidden at 3+ reports), plus visited-link privacy warnings (green → purple)." data-tr="Küfür ve kendine zarar filtresi, doğrudan MOD inceleme kutusuna düşen sağ-alt şikayet butonu (3+ şikayette otomatik gizlenir) ve ziyaret edilmiş bağlantı uyarısı (yeşil → mor).">Profanity &amp; self-harm filter, bottom-right post reporting straight to the MOD review queue (auto-hidden at 3+ reports), plus visited-link privacy warnings (green → purple).</p></div>
+<div><h3 data-en="Realtime &amp; closed-app notifications" data-tr="Gerçek zamanlı ve kapalıyken bildirimler">Realtime &amp; closed-app notifications</h3><p data-en="FCM and Web Push alerts for chats, calls, likes, comments, reposts, @mentions, and moderation actions — even when the app is closed." data-tr="Sohbet, arama, beğeni, yorum, yeniden paylaşım, @bahsetme ve moderasyon işlemleri için uygulama kapalıyken bile gelen FCM ve Web Push bildirimleri.">FCM and Web Push alerts for chats, calls, likes, comments, reposts, @mentions, and moderation actions — even when the app is closed.</p></div>
+<div><h3 data-en="Bilingual UI &amp; Nested eC identity" data-tr="Çift dilli arayüz ve Nested eC kimliği">Bilingual UI &amp; Nested eC identity</h3><p data-en="Automatic English &amp; Turkish localization following device language, paired with the minimalist warm-beige &amp; matte-black Nested eC brand." data-tr="Cihaz dilini otomatik takip eden Türkçe ve İngilizce arayüz; sıcak bej ve mat siyah minimalist Nested eC marka kimliği.">Automatic English &amp; Turkish localization following device language, paired with the minimalist warm-beige &amp; matte-black Nested eC brand.</p></div>
+<div><h3 data-en="Safe to try (Judge sandbox)" data-tr="Güvenle dene (Jüri test alanı)">Safe to try (Judge sandbox)</h3><p data-en="One-click sandboxed reviewer account inside the isolated DEMO school with direct moderator messaging." data-tr="Yalıtılmış DEMO okulunda tek tıkla giriş yapılan inceleyici hesabı ve moderatörlere doğrudan mesaj desteği.">One-click sandboxed reviewer account inside the isolated DEMO school with direct moderator messaging.</p></div>
+</div>
+</section>
 
-        <div class="cta-row">
-          <a class="btn btn-primary" href="/" data-en="Open Live EkipChat App →" data-tr="Canlı EkipChat'i Aç →">Open Live EkipChat App →</a>
-          <a class="btn btn-secondary" href="https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.37/EkipChat.apk" target="_blank" rel="noopener noreferrer" data-en="Download Android APK" data-tr="Android APK İndir">Download Android APK</a>
-          <a class="btn btn-secondary" href="https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.37/EkipChat-unsigned.ipa" target="_blank" rel="noopener noreferrer" data-en="Download iOS IPA" data-tr="iOS IPA İndir">Download iOS IPA</a>
-        </div>
+<section id="commits">
+<div class="commits-head">
+<h2 data-en="Live GitHub commits" data-tr="Canlı GitHub commitleri">Live GitHub commits</h2>
+<div class="commits-meta">
+<span class="commit-pill" id="commit-total">—</span>
+<a class="commits-link" href="https://github.com/sefaKaratekin1/EkipChat/commits/main" target="_blank" rel="noopener noreferrer" data-en="View full history ↗" data-tr="Tüm geçmişi gör ↗">View full history ↗</a>
+</div>
+</div>
+<div class="commits" id="commit-list">
+<p class="commits-empty" data-en="Fetching commits from GitHub…" data-tr="Commitler GitHub’dan çekiliyor…">Fetching commits from GitHub…</p>
+</div>
+</section>
+</main>
+<footer><div class="wrap"><a href="https://github.com/sefaKaratekin1/EkipChat" data-en="Source on GitHub" data-tr="GitHub’da kaynak kodu">Source on GitHub</a> &nbsp; <a href="/health" data-en="Service health" data-tr="Servis durumu">Service health</a> &nbsp; <span data-en="Hosted on Embarko" data-tr="Embarko’da yayında">Hosted on Embarko</span></div></footer>
+<script>
+var LANG='en',SEEN=false,CIPHER=false,LAST_COMMITS=null,LAST_TOTAL_COMMITS=null;
+function $(id){return document.getElementById(id)}
+function paint(){
+  document.querySelectorAll('[data-en][data-tr]').forEach(function(e){
+    e.textContent=CIPHER&&e.dataset.c?e.dataset.c:e.getAttribute('data-'+LANG);
+  });
+  if(LAST_COMMITS){renderCommits(LAST_COMMITS,LAST_TOTAL_COMMITS)}
+}
+function setLang(lang,persist){
+  LANG=lang==='tr'?'tr':'en';
+  document.documentElement.lang=LANG;
+  $('btn-en').setAttribute('aria-pressed',LANG==='en');
+  $('btn-tr').setAttribute('aria-pressed',LANG==='tr');
+  if(persist){try{localStorage.setItem('ekipchat_showcase_lang',LANG)}catch(e){}}
+  paint();
+}
+function peek(){
+  CIPHER=!CIPHER;
+  $('p-chat').classList.toggle('cipher',CIPHER);
+  var b=$('peek');
+  b.setAttribute('data-en',CIPHER?'Back to your view':'See what the server sees');
+  b.setAttribute('data-tr',CIPHER?'Kendi görünümüne dön':'Sunucunun gördüğüne bak');
+  paint();
+}
+function autoSignInDemo(btn){
+  try{
+    window.sessionStorage.setItem('ekipchat_demo_autologin',JSON.stringify({u:btn.getAttribute('data-demo-u'),p:btn.getAttribute('data-demo-p'),ts:Date.now()}));
+    window.location.href='/';
+  }catch(e){var m=$('manual-creds');if(m)m.hidden=false}
+}
+function toggleManualCreds(){var m=$('manual-creds');if(m)m.hidden=!m.hidden}
+function copyCred(btn){
+  var text=btn.getAttribute('data-copy');
+  function done(){
+    btn.classList.add('copied');
+    btn.textContent=LANG==='tr'?'Kopyalandı!':'Copied!';
+    setTimeout(function(){btn.classList.remove('copied');btn.textContent=btn.getAttribute('data-'+LANG)||(LANG==='tr'?'Kopyala':'Copy')},1600);
+  }
+  function old(){var t=document.createElement('textarea');t.value=text;document.body.appendChild(t);t.select();if(document.execCommand('copy'))done();t.remove()}
+  if(navigator.clipboard)navigator.clipboard.writeText(text).then(done,old);else old();
+}
+document.querySelectorAll('[data-tab]').forEach(function(b){
+  b.onclick=function(){
+    document.querySelectorAll('[data-tab]').forEach(function(x){
+      x.setAttribute('aria-selected',x===b);
+      $('p-'+x.dataset.tab).hidden=x!==b;
+    });
+  };
+});
+var SEC=0,ENDED=false;
+setInterval(function(){
+  if(ENDED||$('p-call').hidden)return;
+  SEC++;
+  $('c-time').textContent=('0'+Math.floor(SEC/60)).slice(-2)+':'+('0'+SEC%60).slice(-2);
+},1000);
+function toggle(id,cls){$(id).onclick=function(){var on=$('p-call').classList.toggle(cls);this.setAttribute('aria-pressed',on)}}
+toggle('c-mic','muted');toggle('c-cam','video');
+$('c-off').onclick=function(){
+  ENDED=!ENDED;
+  if(!ENDED){SEC=0;$('c-time').textContent='00:00'}
+  $('p-call').classList.toggle('ended',ENDED);
+  $('c-time').hidden=ENDED;$('c-end').hidden=!ENDED;
+  var l=$('c-lbl');
+  l.setAttribute('data-en',ENDED?'Call again':'End');l.setAttribute('data-tr',ENDED?'Tekrar ara':'Bitir');
+  paint();
+};
+function count(el){
+  var n=+el.dataset.n,t0;
+  if(!el.dataset.n)return;
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches){el.textContent=n.toLocaleString(LANG);return}
+  requestAnimationFrame(function step(t){
+    t0=t0||t;
+    var k=Math.min((t-t0)/1200,1);
+    el.textContent=Math.round(n*(1-Math.pow(1-k,3))).toLocaleString(LANG);
+    if(k<1)requestAnimationFrame(step);
+  });
+}
+function show(){document.querySelectorAll('.num[data-n]').forEach(count)}
+function status(en,tr){var g=$('gh');g.setAttribute('data-en',en);g.setAttribute('data-tr',tr);paint()}
+function formatCommitDate(iso){
+  if(!iso)return '';
+  var d=new Date(iso);
+  if(isNaN(d.getTime()))return '';
+  var diff=Math.round((Date.now()-d.getTime())/1000);
+  if(diff>=0&&diff<60)return LANG==='tr'?'az önce':'just now';
+  if(diff>=60&&diff<3600){var m=Math.floor(diff/60);return LANG==='tr'?m+' dk önce':m+'m ago'}
+  if(diff>=3600&&diff<86400){var h=Math.floor(diff/3600);return LANG==='tr'?h+' sa önce':h+'h ago'}
+  if(diff>=86400&&diff<604800){var dy=Math.floor(diff/86400);return LANG==='tr'?dy+' g önce':dy+'d ago'}
+  try{return d.toLocaleDateString(LANG==='tr'?'tr-TR':'en-US',{month:'short',day:'numeric',year:'numeric'})}catch(e){return iso.slice(0,10)}
+}
+function renderCommits(list,total){
+  LAST_COMMITS=Array.isArray(list)?list:[];
+  LAST_TOTAL_COMMITS=typeof total==='number'&&total>0?total:null;
+  var pill=$('commit-total');
+  if(pill){
+    pill.textContent=LAST_TOTAL_COMMITS!=null
+      ?(LANG==='tr'?LAST_TOTAL_COMMITS.toLocaleString('tr-TR')+' commit':LAST_TOTAL_COMMITS.toLocaleString('en-US')+' commits')
+      :'—';
+  }
+  var box=$('commit-list');
+  if(!box)return;
+  while(box.firstChild){box.removeChild(box.firstChild)}
+  if(!LAST_COMMITS.length){
+    var p=document.createElement('p');
+    p.className='commits-empty';
+    p.textContent=LANG==='tr'?'Commit listesi şu an alınamadı.':'Commit list is currently unavailable.';
+    box.appendChild(p);
+    return;
+  }
+  LAST_COMMITS.forEach(function(c){
+    var a=document.createElement('a');
+    a.className='commit-row';
+    a.href=c&&c.url?c.url:'https://github.com/sefaKaratekin1/EkipChat/commits/main';
+    a.target='_blank';
+    a.rel='noopener noreferrer';
 
-        <div class="stats">
-          <div>
-            <div class="stat-val">37</div>
-            <div class="stat-label" data-en="Shipped Releases" data-tr="Yayınlanan Sürüm">Shipped Releases</div>
-          </div>
-          <div>
-            <div class="stat-val">3</div>
-            <div class="stat-label" data-en="Platforms (Web, Android, iOS)" data-tr="Platform (Web, Android, iOS)">Platforms (Web, Android, iOS)</div>
-          </div>
-          <div>
-            <div class="stat-val">E2EE</div>
-            <div class="stat-label" data-en="X25519 • Ed25519 • AES-GCM" data-tr="X25519 • Ed25519 • AES-GCM">X25519 • Ed25519 • AES-GCM</div>
-          </div>
-          <div>
-            <div class="stat-val">0 B</div>
-            <div class="stat-label" data-en="Plaintext Media on Server" data-tr="Sunucuda Şifresiz Medya">Plaintext Media on Server</div>
-          </div>
-        </div>
-      </section>
+    var sha=document.createElement('span');
+    sha.className='commit-sha';
+    sha.textContent=(c&&c.sha?String(c.sha):'').slice(0,7)||'commit';
 
-      <!--JUDGE_DEMO_CARD-->
+    var msg=document.createElement('span');
+    msg.className='commit-msg';
+    msg.textContent=c&&c.message?String(c.message):'Update';
 
-      <section class="grid">
-        <article class="card">
-          <div class="card-badge" style="background: rgba(0,122,255,0.14); color: var(--blue);">🔐</div>
-          <h2 data-en="End-to-End Encrypted Chat & Groups" data-tr="Uçtan Uca Şifreli Sohbet ve Gruplar">End-to-End Encrypted Chat & Groups</h2>
-          <p data-en="Real-time DM and group chats with X25519 key agreement, Ed25519 message signatures, key-epoch rotation on member removal, @mentions, swipe-to-reply, reactions, mute controls, and safe green/purple visited hyperlinks."
-             data-tr="X25519 anahtar anlaşması, Ed25519 mesaj imzaları, üye çıkarıldığında anahtar yenileme, @etiketleme, kaydırarak yanıtlama, tepkiler, sessize alma ve yeşil/mor ziyaret edilen hiperlinkler.">
-            Real-time DM and group chats with X25519 key agreement, Ed25519 message signatures, key-epoch rotation on member removal, @mentions, swipe-to-reply, reactions, mute controls, and safe green/purple visited hyperlinks.
-          </p>
-        </article>
+    var when=document.createElement('span');
+    when.className='commit-when';
+    var parts=[];
+    if(c&&c.author)parts.push(String(c.author));
+    var dt=formatCommitDate(c&&c.date);
+    if(dt)parts.push(dt);
+    when.textContent=parts.join(' · ');
 
-        <article class="card">
-          <div class="card-badge" style="background: rgba(52,199,89,0.14); color: var(--green);">📞</div>
-          <h2 data-en="WebRTC Voice & Video Calls" data-tr="WebRTC Sesli ve Görüntülü Aramalar">WebRTC Voice & Video Calls</h2>
-          <p data-en="Peer-to-peer encrypted 1:1 and group calling (up to 10 voice / 6 video participants) with FCM wake-up delivery on Android and camera/mic controls on desktop Web."
-             data-tr="10 sesli / 6 görüntülü katılımcıya kadar şifreli 1:1 ve grup aramaları, Android FCM uyandırma bildirimleri ve masaüstü Web kamera/mikrofon kontrolleri.">
-            Peer-to-peer encrypted 1:1 and group calling (up to 10 voice / 6 video participants) with FCM wake-up delivery on Android and camera/mic controls on desktop Web.
-          </p>
-        </article>
-
-        <article class="card">
-          <div class="card-badge" style="background: rgba(255,45,85,0.14); color: var(--pink);">🎵</div>
-          <h2 data-en="School-Scoped Social Feed & Music" data-tr="Okul Odaklı Sosyal Akış ve Müzik">School-Scoped Social Feed & Music</h2>
-          <p data-en="Switch seamlessly between your school feed (DBFL, TOBB & high schools across Osmaniye, Adana, Hatay) and global feed. Share 5-photo carousels, 30s compressed video, iTunes music clips, nested comments, and Close Friends posts."
-             data-tr="Okul akışı (Osmaniye, Adana, Hatay liseleri — DBFL, TOBB ve daha fazlası) ile genel akış arasında tek tıkla geçiş. 5 fotoğraflı kaydırmalı gönderi, 30 sn sıkıştırılmış video, iTunes müzik klipleri, yanıtlı yorumlar ve Yakın Arkadaşlar.">
-            Switch seamlessly between your school feed (DBFL, TOBB & high schools across Osmaniye, Adana, Hatay) and global feed. Share 5-photo carousels, 30s compressed video, iTunes music clips, nested comments, and Close Friends posts.
-          </p>
-        </article>
-
-        <article class="card">
-          <div class="card-badge" style="background: rgba(175,82,222,0.14); color: var(--purple);">☁️</div>
-          <h2 data-en="Zero-Knowledge Encrypted Drive Storage" data-tr="Sıfır Bilgi Şifreli Drive Depolama">Zero-Knowledge Encrypted Drive Storage</h2>
-          <p data-en="Images (metadata stripped client-side) and videos are encrypted as .enc blobs before leaving the device and stored via an Edge Function into Google Drive — keeping Supabase ultra-light."
-             data-tr="Fotoğraflar (cihazda metadata temizlenerek) ve videolar cihazdan çıkmadan .enc olarak şifrelenir ve Edge Function üzerinden Google Drive'da saklanır — Supabase her zaman hafif kalır.">
-            Images (metadata stripped client-side) and videos are encrypted as .enc blobs before leaving the device and stored via an Edge Function into Google Drive — keeping Supabase ultra-light.
-          </p>
-        </article>
-
-        <article class="card">
-          <div class="card-badge" style="background: rgba(255,149,0,0.14); color: var(--orange);">🛡️</div>
-          <h2 data-en="Built-in Safety & Ticket Moderation" data-tr="Dahili Güvenlik ve Ticket Moderasyonu">Built-in Safety & Ticket Moderation</h2>
-          <p data-en="Strict Turkish/English profanity and self-harm filter on social posts, ticket-based moderator password resets with single-use account-locked codes, granular group admin permissions, and external link privacy warnings."
-             data-tr="Gönderilerde katı Türkçe/İngilizce küfür ve kendine zarar verme filtresi, hesaba özel tek kullanımlık şifre sıfırlama kodlu ticket sistemi, detaylı grup yetkileri ve harici link gizlilik uyarıları.">
-            Strict Turkish/English profanity and self-harm filter on social posts, ticket-based moderator password resets with single-use account-locked codes, granular group admin permissions, and external link privacy warnings.
-          </p>
-        </article>
-
-        <article class="card">
-          <div class="card-badge" style="background: rgba(0,199,190,0.14); color: #00c7be;">⚡</div>
-          <h2 data-en="Cross-Platform Apple HIG Design" data-tr="Çapraz Platform Apple HIG Tasarım">Cross-Platform Apple HIG Design</h2>
-          <p data-en="Responsive Cupertino interface with full Dark/Light mode, desktop right-click context menus, Enter-to-send composer, Web Audio API playback engine (no stuck OS media card), and instant web updates."
-             data-tr="Karanlık/Açık tema uyumlu Cupertino arayüz, masaüstü sağ tık menüleri, Enter ile gönderim, Web Audio API ses motoru (OS medya kartı kilitlenmesi olmadan) ve anında web güncellemeleri.">
-            Responsive Cupertino interface with full Dark/Light mode, desktop right-click context menus, Enter-to-send composer, Web Audio API playback engine (no stuck OS media card), and instant web updates.
-          </p>
-        </article>
-      </section>
-
-      <section class="architecture">
-        <h2 data-en="Technology Stack" data-tr="Teknoloji Yığını">Technology Stack</h2>
-        <div class="tech-list">
-          <span class="chip">Flutter (Web / Android / iOS)</span>
-          <span class="chip">Supabase Auth, Realtime & RLS</span>
-          <span class="chip">Edge Functions (Deno)</span>
-          <span class="chip">WebRTC</span>
-          <span class="chip">X25519 / Ed25519 / AES-GCM</span>
-          <span class="chip">Google Drive .enc Storage</span>
-          <span class="chip">Firebase Cloud Messaging</span>
-          <span class="chip">Web Audio API</span>
-          <span class="chip">Hosted on Embarko</span>
-        </div>
-      </section>
-    </main>
-
-    <footer>
-      <span data-en="Open source & actively maintained by" data-tr="Geliştiren:">Open source & actively maintained by</span>
-      <a href="https://github.com/sefaKaratekin1/EkipChat" target="_blank" rel="noopener noreferrer">sefaKaratekin1/EkipChat</a>
-      •
-      <a href="/health">/health</a>
-    </footer>
-  </div>
-
-  <script>
-    var STORAGE_LANG_KEY = 'ekipchat_showcase_lang';
-    var currentLang = 'en';
-
-    function detectInitialLang() {
-      try {
-        var saved = window.localStorage.getItem(STORAGE_LANG_KEY);
-        if (saved === 'tr' || saved === 'en') return saved;
-      } catch (e) {}
-      var navLang = '';
-      if (navigator.languages && navigator.languages.length > 0) {
-        navLang = navigator.languages[0] || '';
-      } else {
-        navLang = navigator.language || navigator.userLanguage || '';
-      }
-      return String(navLang).toLowerCase().indexOf('tr') === 0 ? 'tr' : 'en';
-    }
-
-    function setLang(lang, persist) {
-      var normalized = lang === 'tr' ? 'tr' : 'en';
-      currentLang = normalized;
-      if (persist !== false) {
-        try { window.localStorage.setItem(STORAGE_LANG_KEY, normalized); } catch (e) {}
-      }
-      document.documentElement.lang = normalized;
-      document.getElementById('btn-en').classList.toggle('active', normalized === 'en');
-      document.getElementById('btn-tr').classList.toggle('active', normalized === 'tr');
-      var nodes = document.querySelectorAll('[data-en][data-tr]');
-      for (var i = 0; i < nodes.length; i++) {
-        nodes[i].textContent = nodes[i].getAttribute(normalized === 'tr' ? 'data-tr' : 'data-en');
-      }
-    }
-
-    function toggleManualCreds() {
-      var box = document.getElementById('manual-creds');
-      if (!box) return;
-      box.hidden = !box.hidden;
-    }
-
-    function autoSignInDemo(btn) {
-      var u = btn.getAttribute('data-demo-u') || '';
-      var p = btn.getAttribute('data-demo-p') || '';
-      try {
-        window.sessionStorage.setItem(
-          'ekipchat_demo_autologin',
-          JSON.stringify({ u: u, p: p, ts: Date.now() })
-        );
-        window.location.href = '/';
-      } catch (e) {
-        var box = document.getElementById('manual-creds');
-        if (box) box.hidden = false;
-      }
-    }
-
-    setLang(detectInitialLang(), false);
-
-    function fallbackCopy(text) {
-      var ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand('copy'); } catch (e) {}
-      document.body.removeChild(ta);
-    }
-
-    function copyCred(btn) {
-      var value = btn.getAttribute('data-copy') || '';
-      var doneText = currentLang === 'tr' ? 'Kopyalandı!' : 'Copied!';
-      var origText = btn.getAttribute(currentLang === 'tr' ? 'data-tr' : 'data-en') || 'Copy';
-      var showDone = function () {
-        btn.textContent = doneText;
-        btn.classList.add('copied');
-        setTimeout(function () {
-          btn.classList.remove('copied');
-          btn.textContent = btn.getAttribute(currentLang === 'tr' ? 'data-tr' : 'data-en') || origText;
-        }, 1500);
+    a.appendChild(sha);
+    a.appendChild(msg);
+    a.appendChild(when);
+    box.appendChild(a);
+  });
+}
+function applyReleaseLinks(tag){
+  if(!tag)return;
+  var clean=String(tag).trim();
+  if(!clean)return;
+  var v=$('app-ver');if(v)v.textContent=clean;
+  var apk=$('dl-apk');if(apk)apk.href='https://github.com/sefaKaratekin1/EkipChat/releases/download/'+encodeURIComponent(clean)+'/EkipChat.apk';
+  var ipa=$('dl-ipa');if(ipa)ipa.href='https://github.com/sefaKaratekin1/EkipChat/releases/download/'+encodeURIComponent(clean)+'/EkipChat-unsigned.ipa';
+}
+var API='https://api.github.com/repos/sefaKaratekin1/EkipChat',KEY='ekipchat_gh_stats_v3';
+function get(url){return fetch(url).then(function(r){if(!r.ok)throw r.status;return r.json()})}
+function releases(page,all){
+  return get(API+'/releases?per_page=100&page='+page).then(function(list){
+    all=all.concat(list);
+    return list.length===100&&page<5?releases(page+1,all):all;
+  });
+}
+function commitsCount(){
+  return fetch(API+'/commits?per_page=1').then(function(r){
+    if(!r.ok)throw r.status;
+    var m=(r.headers.get('link')||'').match(/[?&]page=(\d+)>;\s*rel="last"/i);
+    return m?+m[1]:r.json().then(function(l){return l.length});
+  });
+}
+function recentCommits(){
+  return get(API+'/commits?per_page=12').then(function(list){
+    return (Array.isArray(list)?list:[]).map(function(c){
+      return {
+        sha:String((c&&c.sha)||'').slice(0,7),
+        message:String((c&&c.commit&&c.commit.message)||'').split('\n')[0].trim(),
+        date:String((c&&c.commit&&c.commit.author&&c.commit.author.date)||''),
+        author:String((c&&c.author&&c.author.login)||(c&&c.commit&&c.commit.author&&c.commit.author.name)||'unknown'),
+        url:String((c&&c.html_url)||'https://github.com/sefaKaratekin1/EkipChat/commits/main')
       };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(value).then(showDone).catch(function () {
-          fallbackCopy(value);
-          showDone();
-        });
-      } else {
-        fallbackCopy(value);
-        showDone();
-      }
-    }
-  </script>
+    });
+  });
+}
+function loadFromProxy(){
+  return get('/api/github').then(function(p){
+    if(!p||!p.ok)throw new Error('proxy');
+    return {
+      ts:Date.now(),
+      rel:p.releaseCount,
+      com:p.totalCommits,
+      tag:p.latestTag||'',
+      dl:p.totalDownloads,
+      commits:Array.isArray(p.commits)?p.commits:[]
+    };
+  });
+}
+function loadFromDirect(){
+  return Promise.all([releases(1,[]),commitsCount(),recentCommits()]).then(function(r){
+    return {
+      ts:Date.now(),
+      rel:r[0].length,
+      com:r[1],
+      tag:r[0][0]?r[0][0].tag_name:'',
+      dl:r[0].reduce(function(s,x){return s+x.assets.reduce(function(a,f){return a+f.download_count},0)},0),
+      commits:r[2]
+    };
+  });
+}
+function load(){
+  try{
+    var c=JSON.parse(localStorage.getItem(KEY));
+    if(c&&Date.now()-c.ts<6e5&&Array.isArray(c.commits))return Promise.resolve(c);
+  }catch(e){}
+  return loadFromProxy().catch(loadFromDirect).then(function(d){
+    try{localStorage.setItem(KEY,JSON.stringify(d))}catch(e){}
+    return d;
+  });
+}
+var saved=null;
+try{saved=localStorage.getItem('ekipchat_showcase_lang')}catch(e){}
+var nav=(navigator.languages&&navigator.languages[0])||navigator.language||'en';
+setLang(saved||(nav.toLowerCase().indexOf('tr')===0?'tr':'en'),false);
+var ready=load().then(function(d){
+  $('s-rel').dataset.n=d.rel;$('s-dl').dataset.n=d.dl;$('s-com').dataset.n=d.com;
+  applyReleaseLinks(d.tag);
+  renderCommits(d.commits,d.com);
+  status('Live from GitHub. Latest release: '+d.tag,'GitHub’dan otomatik. Son sürüm: '+d.tag);
+}).catch(function(){
+  renderCommits([],null);
+  status('GitHub is unreachable right now; release count is the last known value.','GitHub’a şu an ulaşılamıyor; sürüm sayısı bilinen son değer.');
+});
+function start(){if(SEEN)return;SEEN=true;ready.then(show)}
+if('IntersectionObserver' in window){
+  new IntersectionObserver(function(e,o){if(e[0].isIntersecting){o.disconnect();start()}},{threshold:.3}).observe($('stats'));
+}else start();
+</script>
 </body>
 </html>
