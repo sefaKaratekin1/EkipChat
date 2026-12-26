@@ -108,7 +108,7 @@ class FeedService extends ChangeNotifier {
       'image' => 'Fotoğrafınız',
       _ => 'Gönderiniz',
     };
-    return '$noun uygulama içi standartlara uymadığı için akıştan şikayetler üzerine $cleanMod tarafından kaldırıldı';
+    return '$noun akıştan şikayetler üzerine $cleanMod tarafından kaldırıldı';
   }
 
   List<FeedPost> get posts => _posts;

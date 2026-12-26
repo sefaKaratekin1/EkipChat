@@ -529,7 +529,7 @@ void main() {
           modName: 'Afsin',
         ),
         equals(
-          'Videonuz uygulama içi standartlara uymadığı için akıştan şikayetler üzerine Afsin tarafından kaldırıldı',
+          'Videonuz akıştan şikayetler üzerine Afsin tarafından kaldırıldı',
         ),
       );
       expect(
@@ -538,7 +538,7 @@ void main() {
           modName: 'Sefa',
         ),
         equals(
-          'Fotoğrafınız uygulama içi standartlara uymadığı için akıştan şikayetler üzerine Sefa tarafından kaldırıldı',
+          'Fotoğrafınız akıştan şikayetler üzerine Sefa tarafından kaldırıldı',
         ),
       );
       expect(
@@ -547,7 +547,7 @@ void main() {
           modName: 'Osman',
         ),
         equals(
-          'Gönderiniz uygulama içi standartlara uymadığı için akıştan şikayetler üzerine Osman tarafından kaldırıldı',
+          'Gönderiniz akıştan şikayetler üzerine Osman tarafından kaldırıldı',
         ),
       );
     });

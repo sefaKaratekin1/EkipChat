@@ -148,7 +148,7 @@ BEGIN
         ELSE 'Gönderiniz'
       END;
       v_body := format(
-        '%s uygulama içi standartlara uymadığı için akıştan şikayetler üzerine %s tarafından kaldırıldı',
+        '%s akıştan şikayetler üzerine %s tarafından kaldırıldı',
         v_subject_noun,
         v_mod_name
       );
