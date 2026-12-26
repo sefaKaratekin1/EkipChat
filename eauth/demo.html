@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>eAuth — Live PKCE Demo</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="page-shell wide">
+      <header class="topbar">
+        <a class="brand-link" href="/">
+          <span id="brand-logo"></span>
+          <span>eAuth</span>
+        </a>
+        <div class="lang-toggle" id="lang-toggle" aria-label="Language"></div>
+      </header>
+
+      <section class="card wide">
+        <h1 class="title" id="demo-title">eAuth PKCE Demo</h1>
+        <p class="subtitle" id="demo-subtitle"></p>
+
+        <div class="center-loader hidden" id="demo-loading">
+          <span class="spinner"></span>
+          <span id="demo-loading-text"></span>
+        </div>
+
+        <div class="alert alert-error hidden" id="demo-error"></div>
+
+        <div class="alert alert-safe hidden" id="demo-status">
+          <span aria-hidden="true">✓</span>
+          <span id="demo-status-text"></span>
+        </div>
+
+        <div id="demo-empty" class="hidden stack-sm">
+          <button type="button" class="btn btn-primary" id="launch-btn"></button>
+          <a class="btn btn-secondary" href="/" id="back-home-btn"></a>
+        </div>
+
+        <div id="demo-result" class="hidden">
+          <div class="profile-card">
+            <div class="avatar" id="res-avatar"></div>
+            <div class="profile-meta">
+              <div class="profile-name-row">
+                <span class="profile-name" id="res-name"></span>
+                <span class="pill" id="res-member"></span>
+                <span class="pill school hidden" id="res-school"></span>
+                <span class="pill mod hidden" id="res-mod">MOD</span>
+              </div>
+              <div class="profile-handle" id="res-handle"></div>
+            </div>
+          </div>
+
+          <div class="btn-row" style="margin-bottom: 16px">
+            <button type="button" class="btn btn-secondary" id="userinfo-btn"></button>
+            <button type="button" class="btn btn-danger" id="revoke-btn"></button>
+            <button type="button" class="btn btn-primary" id="retry-btn"></button>
+          </div>
+
+          <p class="section-label" id="json-label">JSON Payload</p>
+          <pre class="code-block" id="json-output"></pre>
+        </div>
+      </section>
+    </main>
+
+    <script src="/eauth.js"></script>
+    <script>
+      (function () {
+        const {
+          EC_LOGO_SVG,
+          getLang,
+          renderLangToggle,
+          generateCodeVerifier,
+          computeS256Challenge,
+          generateState,
+          exchangeCodeForToken,
+          fetchUserInfo,
+          revokeToken,
+          escapeHtml,
+          formatMemberNumber,
+        } = window.eAuth;
+
+        const origin = window.location.origin;
+
+        const STRINGS = {
+          tr: {
+            title: "eAuth Canlı PKCE Demo",
+            subtitle: "OAuth 2.0 + PKCE (S256) yetkilendirme kodu değişimini canlı olarak test edin.",
+            loading: "Token değişimi yapılıyor...",
+            launch: "Demo Girişini Başlat",
+            retry: "Tekrar Test Et",
+            back: "Ana Sayfa",
+            userinfo: "GET /userinfo Yenile",
+            revoke: "Token İptal Et",
+            tokenOk: "Yetkilendirme kodu doğrulandı ve erişim tokenı alındı (E2EE anahtarları paylaşılmadı).",
+            userinfoOk: "GET /userinfo başarıyla güncellendi.",
+            revokeOk: "Erişim tokenı iptal edildi. Artık /userinfo 401 dönecektir.",
+            errDenied: "Kullanıcı yetkilendirme isteğini iptal etti.",
+            errState: "Güvenlik doğrulaması başarısız (state uyuşmazlığı).",
+            errNoVerifier: "PKCE code_verifier bulunamadı. Lütfen testi baştan başlatın.",
+          },
+          en: {
+            title: "eAuth Live PKCE Demo",
+            subtitle: "Test the live OAuth 2.0 + PKCE (S256) authorization code exchange.",
+            loading: "Exchanging authorization code...",
+            launch: "Start Demo Sign-in",
+            retry: "Run Again",
+            back: "Back Home",
+            userinfo: "Refresh GET /userinfo",
+            revoke: "Revoke Token",
+            tokenOk: "Authorization code verified and access token issued (zero E2EE keys exposed).",
+            userinfoOk: "GET /userinfo refreshed successfully.",
+            revokeOk: "Access token revoked. Calling /userinfo will now return 401.",
+            errDenied: "Authorization request was cancelled by the user.",
+            errState: "Security check failed (state mismatch).",
+            errNoVerifier: "Missing PKCE code_verifier. Please restart the demo.",
+          },
+        };
+
+        document.getElementById("brand-logo").innerHTML = EC_LOGO_SVG;
+
+        let accessToken = null;
+        let lastJson = null;
+
+        function t() {
+          return STRINGS[getLang()] || STRINGS.tr;
+        }
+
+        function applyTexts() {
+          const s = t();
+          document.documentElement.lang = getLang();
+          document.getElementById("demo-title").textContent = s.title;
+          document.getElementById("demo-subtitle").textContent = s.subtitle;
+          document.getElementById("demo-loading-text").textContent = s.loading;
+          document.getElementById("launch-btn").textContent = s.launch;
+          document.getElementById("back-home-btn").textContent = s.back;
+          document.getElementById("userinfo-btn").textContent = s.userinfo;
+          document.getElementById("revoke-btn").textContent = s.revoke;
+          document.getElementById("retry-btn").textContent = s.retry;
+        }
+
+        function showError(msg) {
+          const el = document.getElementById("demo-error");
+          el.textContent = msg;
+          el.classList.remove("hidden");
+        }
+
+        function showStatus(msg) {
+          const el = document.getElementById("demo-status");
+          document.getElementById("demo-status-text").textContent = msg;
+          el.classList.remove("hidden");
+        }
+
+        function renderUser(user, payload) {
+          lastJson = payload;
+          const avatar = document.getElementById("res-avatar");
+          avatar.style.background = user.avatar_color || "#111111";
+          if (user.avatar_url) {
+            avatar.innerHTML = `<img src="${escapeHtml(user.avatar_url)}" alt="" />`;
+          } else {
+            avatar.textContent = String(user.display_name || user.username || "E")
+              .trim()
+              .slice(0, 1)
+              .toUpperCase();
+          }
+          document.getElementById("res-name").textContent = user.display_name || user.username;
+          document.getElementById("res-handle").textContent = `@${user.username}`;
+
+          const m = formatMemberNumber(user.member_number);
+          const mEl = document.getElementById("res-member");
+          if (m) {
+            mEl.textContent = m;
+            mEl.classList.remove("hidden");
+          } else {
+            mEl.classList.add("hidden");
+          }
+
+          const sEl = document.getElementById("res-school");
+          if (user.school_code) {
+            sEl.textContent = String(user.school_code).toUpperCase();
+            sEl.classList.remove("hidden");
+          } else {
+            sEl.classList.add("hidden");
+          }
+
+          document.getElementById("res-mod").classList.toggle("hidden", !user.is_moderator);
+          document.getElementById("json-output").textContent = JSON.stringify(payload, null, 2);
+          document.getElementById("demo-result").classList.remove("hidden");
+        }
+
+        async function startDemo() {
+          const verifier = generateCodeVerifier(48);
+          const challenge = await computeS256Challenge(verifier);
+          const state = generateState();
+          sessionStorage.setItem("eauth_demo_verifier", verifier);
+          sessionStorage.setItem("eauth_demo_state", state);
+          sessionStorage.setItem("eauth_demo_redirect", `${origin}/demo`);
+
+          const url = new URL(`${origin}/authorize`);
+          url.searchParams.set("client_id", "eauth_playground");
+          url.searchParams.set("redirect_uri", `${origin}/demo`);
+          url.searchParams.set("response_type", "code");
+          url.searchParams.set("scope", "profile");
+          url.searchParams.set("state", state);
+          url.searchParams.set("code_challenge", challenge);
+          url.searchParams.set("code_challenge_method", "S256");
+          window.location.href = url.toString();
+        }
+
+        async function init() {
+          renderLangToggle(document.getElementById("lang-toggle"), applyTexts);
+          applyTexts();
+
+          const q = new URLSearchParams(window.location.search);
+          const code = q.get("code");
+          const state = q.get("state");
+          const error = q.get("error");
+
+          if (error) {
+            showError(error === "access_denied" ? t().errDenied : error);
+            document.getElementById("demo-empty").classList.remove("hidden");
+            return;
+          }
+
+          if (!code) {
+            document.getElementById("demo-empty").classList.remove("hidden");
+            return;
+          }
+
+          const expectedState = sessionStorage.getItem("eauth_demo_state");
+          const verifier = sessionStorage.getItem("eauth_demo_verifier");
+          const redirectUri = sessionStorage.getItem("eauth_demo_redirect") || `${origin}/demo`;
+
+          if (!expectedState || state !== expectedState) {
+            showError(t().errState);
+            document.getElementById("demo-empty").classList.remove("hidden");
+            return;
+          }
+          if (!verifier) {
+            showError(t().errNoVerifier);
+            document.getElementById("demo-empty").classList.remove("hidden");
+            return;
+          }
+
+          document.getElementById("demo-loading").classList.remove("hidden");
+          try {
+            const tokenRes = await exchangeCodeForToken({
+              client_id: "eauth_playground",
+              redirect_uri: redirectUri,
+              code,
+              code_verifier: verifier,
+            });
+            accessToken = tokenRes.access_token;
+            sessionStorage.removeItem("eauth_demo_verifier");
+            sessionStorage.removeItem("eauth_demo_state");
+            // Clean URL query params so reload won't re-submit single-use code
+            window.history.replaceState({}, document.title, "/demo");
+
+            showStatus(t().tokenOk);
+            renderUser(tokenRes.user, tokenRes);
+          } catch (err) {
+            showError(err.message);
+            document.getElementById("demo-empty").classList.remove("hidden");
+          } finally {
+            document.getElementById("demo-loading").classList.add("hidden");
+          }
+        }
+
+        document.getElementById("launch-btn").addEventListener("click", startDemo);
+        document.getElementById("retry-btn").addEventListener("click", startDemo);
+
+        document.getElementById("userinfo-btn").addEventListener("click", async () => {
+          if (!accessToken) return;
+          document.getElementById("demo-error").classList.add("hidden");
+          try {
+            const info = await fetchUserInfo(accessToken);
+            showStatus(t().userinfoOk);
+            renderUser(info, info);
+          } catch (err) {
+            document.getElementById("demo-status").classList.add("hidden");
+            showError(err.message);
+          }
+        });
+
+        document.getElementById("revoke-btn").addEventListener("click", async () => {
+          if (!accessToken) return;
+          document.getElementById("demo-error").classList.add("hidden");
+          try {
+            await revokeToken(accessToken);
+            showStatus(t().revokeOk);
+            document.getElementById("json-output").textContent = JSON.stringify(
+              { revoked: true, previous: lastJson },
+              null,
+              2,
+            );
+          } catch (err) {
+            showError(err.message);
+          }
+        });
+
+        init();
+      })();
+    </script>
+  </body>
+</html>

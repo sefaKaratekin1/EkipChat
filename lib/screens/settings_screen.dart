@@ -286,6 +286,380 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  void _openConnectedAppsSheet() {
+    var started = false;
+    var loading = true;
+    String? errorText;
+    String? revokingId;
+    var apps = <Map<String, dynamic>>[];
+
+    String formatDate(dynamic raw) {
+      if (raw == null) return '-';
+      final dt = DateTime.tryParse(raw.toString())?.toLocal();
+      if (dt == null) return '-';
+      final d = dt.day.toString().padLeft(2, '0');
+      final m = dt.month.toString().padLeft(2, '0');
+      return '$d.$m.${dt.year}';
+    }
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          Future<void> loadApps() async {
+            if (!ctx.mounted) return;
+            setModalState(() {
+              loading = true;
+              errorText = null;
+            });
+            try {
+              final list = await widget.authService.getConnectedOAuthApps();
+              if (!ctx.mounted) return;
+              setModalState(() {
+                apps = list;
+                loading = false;
+              });
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setModalState(() {
+                errorText = e.toString();
+                loading = false;
+              });
+            }
+          }
+
+          Future<void> confirmRevoke(Map<String, dynamic> app) async {
+            final clientId = (app['client_id'] ?? '').toString();
+            final appName = (app['name'] ?? clientId).toString();
+            if (clientId.isEmpty || revokingId != null) return;
+            final sLocal = AppStrings.of(ctx);
+            final confirmed = await showCupertinoDialog<bool>(
+              context: ctx,
+              builder: (dCtx) => CupertinoAlertDialog(
+                title: Text(
+                  sLocal.isTr ? 'Bağlantıyı Kes' : 'Revoke Access',
+                ),
+                content: Text(
+                  sLocal.isTr
+                      ? '$appName uygulamasının Ekip hesabınıza erişimi ve aktif tokenları hemen iptal edilecek.'
+                      : 'Access and active tokens for $appName will be revoked immediately.',
+                ),
+                actions: [
+                  CupertinoDialogAction(
+                    onPressed: () => Navigator.of(dCtx).pop(false),
+                    child: Text(sLocal.cancel),
+                  ),
+                  CupertinoDialogAction(
+                    isDestructiveAction: true,
+                    onPressed: () => Navigator.of(dCtx).pop(true),
+                    child: Text(
+                      sLocal.isTr ? 'Bağlantıyı Kes' : 'Revoke',
+                    ),
+                  ),
+                ],
+              ),
+            );
+            if (confirmed != true || !ctx.mounted) return;
+            setModalState(() => revokingId = clientId);
+            try {
+              await widget.authService.revokeConnectedOAuthApp(clientId);
+              if (!ctx.mounted) return;
+              setModalState(() {
+                apps = apps
+                    .where((item) => item['client_id']?.toString() != clientId)
+                    .toList();
+                revokingId = null;
+              });
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setModalState(() => revokingId = null);
+              showFriendlyErrorDialog(ctx, e);
+            }
+          }
+
+          if (!started) {
+            started = true;
+            Future<void>.microtask(loadApps);
+          }
+
+          final s = AppStrings.of(ctx);
+          final bg = CupertinoColors.systemGroupedBackground.resolveFrom(ctx);
+          final cardBg = CupertinoColors.secondarySystemGroupedBackground
+              .resolveFrom(ctx);
+          final sep = CupertinoColors.separator.resolveFrom(ctx);
+          final secondary = CupertinoColors.secondaryLabel.resolveFrom(ctx);
+
+          return Container(
+            height: MediaQuery.sizeOf(ctx).height * 0.6,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(20)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  const SizedBox(height: 8),
+                  Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: sep,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+                    child: Row(
+                      children: [
+                        Text(
+                          s.isTr
+                              ? 'Bağlı Uygulamalar (eAuth)'
+                              : 'Connected Apps (eAuth)',
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Spacer(),
+                        HigPointer(
+                          child: CupertinoButton(
+                            padding: EdgeInsets.zero,
+                            onPressed: () => Navigator.of(sheetCtx).pop(),
+                            child: Text(s.close),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(height: 0.5, color: sep),
+                  Expanded(
+                    child: loading
+                        ? const Center(child: CupertinoActivityIndicator())
+                        : errorText != null
+                            ? Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(20),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        errorText!,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          color: secondary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      CupertinoButton(
+                                        onPressed: loadApps,
+                                        child: Text(
+                                          s.isTr ? 'Tekrar Dene' : 'Retry',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : apps.isEmpty
+                                ? Center(
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(24),
+                                      child: Text(
+                                        s.isTr
+                                            ? 'Hesabınıza bağlı bir eAuth uygulaması yok.'
+                                            : 'No eAuth apps are connected to your account.',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          color: secondary,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                : ListView.separated(
+                                    padding: const EdgeInsets.all(14),
+                                    itemCount: apps.length,
+                                    separatorBuilder: (_, __) =>
+                                        const SizedBox(height: 8),
+                                    itemBuilder: (_, idx) {
+                                      final app = apps[idx];
+                                      final clientId =
+                                          (app['client_id'] ?? '').toString();
+                                      final name =
+                                          (app['name'] ?? clientId).toString();
+                                      final scope =
+                                          (app['scope'] ?? 'profile')
+                                              .toString();
+                                      final isOfficial =
+                                          app['is_first_party'] == true;
+                                      final granted =
+                                          formatDate(app['granted_at']);
+                                      final lastUsed =
+                                          formatDate(app['last_used_at']);
+                                      final isRevoking = revokingId == clientId;
+
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 11,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: cardBg,
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Container(
+                                              width: 40,
+                                              height: 40,
+                                              decoration: BoxDecoration(
+                                                color: CupertinoColors
+                                                    .systemIndigo
+                                                    .withValues(alpha: 0.14),
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
+                                              ),
+                                              child: const Icon(
+                                                CupertinoIcons.link,
+                                                color: CupertinoColors
+                                                    .systemIndigo,
+                                                size: 20,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Row(
+                                                    children: [
+                                                      Flexible(
+                                                        child: Text(
+                                                          name,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style:
+                                                              const TextStyle(
+                                                            fontSize: 14.5,
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      if (isOfficial) ...[
+                                                        const SizedBox(
+                                                          width: 6,
+                                                        ),
+                                                        Container(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                            horizontal: 6,
+                                                            vertical: 2,
+                                                          ),
+                                                          decoration:
+                                                              BoxDecoration(
+                                                            color: CupertinoColors
+                                                                .systemBlue
+                                                                .withValues(
+                                                              alpha: 0.14,
+                                                            ),
+                                                            borderRadius:
+                                                                BorderRadius
+                                                                    .circular(
+                                                              6,
+                                                            ),
+                                                          ),
+                                                          child: Text(
+                                                            s.isTr
+                                                                ? 'Resmi'
+                                                                : 'Official',
+                                                            style:
+                                                                const TextStyle(
+                                                              fontSize: 10,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w700,
+                                                              color: CupertinoColors
+                                                                  .systemBlue,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ],
+                                                  ),
+                                                  const SizedBox(height: 2),
+                                                  Text(
+                                                    s.isTr
+                                                        ? 'İzin: $scope · $granted · Son: $lastUsed'
+                                                        : 'Scope: $scope · $granted · Last: $lastUsed',
+                                                    maxLines: 2,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      color: secondary,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            HigPointer(
+                                              child: CupertinoButton(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 10,
+                                                  vertical: 6,
+                                                ),
+                                                minimumSize:
+                                                    const Size(30, 30),
+                                                color: CupertinoColors.systemRed
+                                                    .withValues(alpha: 0.12),
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                onPressed: isRevoking
+                                                    ? null
+                                                    : () => confirmRevoke(app),
+                                                child: isRevoking
+                                                    ? const CupertinoActivityIndicator(
+                                                        radius: 8,
+                                                      )
+                                                    : Text(
+                                                        s.isTr
+                                                            ? 'Bağlantıyı Kes'
+                                                            : 'Revoke',
+                                                        style: const TextStyle(
+                                                          fontSize: 12,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                          color: CupertinoColors
+                                                              .systemRed,
+                                                        ),
+                                                      ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _openEditProfile() {
     final profile = widget.authService.currentProfile;
     if (profile == null) return;
@@ -1218,6 +1592,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       title: Text(s.myKeyFingerprint),
                       trailing: const CupertinoListTileChevron(),
                       onTap: _showMyFingerprint,
+                    ),
+                    HigListTile(
+                      leading: const Icon(
+                        CupertinoIcons.link,
+                        color: CupertinoColors.systemIndigo,
+                      ),
+                      title: Text(
+                        s.isTr
+                            ? 'Bağlı Uygulamalar (eAuth)'
+                            : 'Connected Apps (eAuth)',
+                      ),
+                      trailing: const CupertinoListTileChevron(),
+                      onTap: _openConnectedAppsSheet,
                     ),
                     HigListTile(
                       leading: const Icon(

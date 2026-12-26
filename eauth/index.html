@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>eAuth — Ekip Ecosystem Identity</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="page-shell wide">
+      <header class="topbar">
+        <a class="brand-link" href="/">
+          <span id="brand-logo"></span>
+          <span>eAuth</span>
+        </a>
+        <div class="lang-toggle" id="lang-toggle" aria-label="Language"></div>
+      </header>
+
+      <section class="card wide">
+        <div class="hero-badge">
+          <span id="hero-logo"></span>
+          <span class="pill official">OAuth 2.0 + PKCE (S256)</span>
+        </div>
+
+        <h1 class="title" style="font-size: 28px" id="hero-title"></h1>
+        <p class="subtitle" style="font-size: 15.5px" id="hero-subtitle"></p>
+
+        <div class="btn-row" style="margin-bottom: 10px">
+          <button type="button" class="btn btn-primary" id="start-demo-btn"></button>
+          <a class="btn btn-secondary" href="https://ekipchat-one.vercel.app" target="_blank" rel="noopener noreferrer" id="open-ekipchat-btn"></a>
+        </div>
+
+        <div class="feature-grid">
+          <div class="feature-tile">
+            <h3 id="f1-title"></h3>
+            <p id="f1-desc"></p>
+          </div>
+          <div class="feature-tile">
+            <h3 id="f2-title"></h3>
+            <p id="f2-desc"></p>
+          </div>
+          <div class="feature-tile">
+            <h3 id="f3-title"></h3>
+            <p id="f3-desc"></p>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <p class="section-label" id="guide-label"></p>
+        <h2 class="title" style="font-size: 20px" id="guide-title"></h2>
+        <p class="subtitle" style="margin-bottom: 8px" id="guide-subtitle"></p>
+
+        <div class="code-block-wrap">
+          <button type="button" class="copy-btn" id="copy-btn">Kopyala</button>
+          <pre class="code-block" id="sdk-snippet"></pre>
+        </div>
+
+        <p class="meta-footer" id="footer-note"></p>
+      </section>
+    </main>
+
+    <script src="/eauth.js"></script>
+    <script>
+      (function () {
+        const {
+          EC_LOGO_SVG,
+          EAUTH_API_BASE,
+          getLang,
+          renderLangToggle,
+          generateCodeVerifier,
+          computeS256Challenge,
+          generateState,
+        } = window.eAuth;
+
+        const origin = window.location.origin;
+
+        const SNIPPET = `// 1. Redirect user to eAuth ("Sign in with Ekip")
+async function signInWithEkip() {
+  const bytes = crypto.getRandomValues(new Uint8Array(48));
+  const b64u = (u8) => btoa(String.fromCharCode(...u8))
+    .replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+
+  const verifier = b64u(bytes);
+  const challenge = b64u(new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
+  ));
+  const state = b64u(crypto.getRandomValues(new Uint8Array(18)));
+  sessionStorage.setItem("eauth_verifier", verifier);
+  sessionStorage.setItem("eauth_state", state);
+
+  const url = new URL("${origin}/authorize");
+  url.searchParams.set("client_id", "ekiproyale");
+  url.searchParams.set("redirect_uri", location.origin + "/auth/callback");
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("scope", "profile");
+  url.searchParams.set("state", state);
+  url.searchParams.set("code_challenge", challenge);
+  url.searchParams.set("code_challenge_method", "S256");
+  location.href = url.toString();
+}
+
+// 2. On /auth/callback, exchange ?code= for profile + access_token
+async function handleEkipCallback() {
+  const q = new URLSearchParams(location.search);
+  if (q.get("state") !== sessionStorage.getItem("eauth_state")) throw new Error("state_mismatch");
+  const res = await fetch("${EAUTH_API_BASE}/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      grant_type: "authorization_code",
+      client_id: "ekiproyale",
+      redirect_uri: location.origin + "/auth/callback",
+      code: q.get("code"),
+      code_verifier: sessionStorage.getItem("eauth_verifier"),
+    }),
+  });
+  return res.json(); // { access_token, user: { sub, username, display_name, avatar_url, member_number, school_code } }
+}`;
+
+        const STRINGS = {
+          tr: {
+            heroTitle: "Ekip Ekosistemi için Tek Hesap",
+            heroSubtitle:
+              "EkipRoyale ve tüm yan projelere şifre paylaşmadan, E2EE anahtarlarınızı koruyarak tek tıkla “Ekip ile Giriş Yap” ekleyin.",
+            demoBtn: "Canlı PKCE Demo Başlat",
+            openEkipChat: "EkipChat'i Aç",
+            f1Title: "🔒 Sıfır Anahtar Sızıntısı",
+            f1Desc: "Yalnızca açık profiliniz paylaşılır. E2EE özel anahtarlarınız ve mesajlarınız asla dışarı çıkmaz.",
+            f2Title: "⚡ PKCE (S256) Güvenli",
+            f2Desc: "Client secret gerektirmeden SPA ve mobil uygulamalarda güvenli tek kullanımlık 60sn kod değişimi.",
+            f3Title: "🎛️ Tek Tıkla İptal",
+            f3Desc: "EkipChat Ayarlar → Bağlı Uygulamalar ekranından tüm erişimleri anında sonlandırabilirsiniz.",
+            guideLabel: "GELİŞTİRİCİ REHBERİ",
+            guideTitle: "EkipRoyale Entegrasyonu (15 Satır)",
+            guideSubtitle: "Kayıtlı client_id: ekiproyale — aşağıdaki kodu doğrudan projenize yapıştırabilirsiniz.",
+            copy: "Kopyala",
+            copied: "Kopyalandı ✓",
+            footer: "EkipChat eAuth · Public Identity Provider (Zero E2EE Key Exposure)",
+          },
+          en: {
+            heroTitle: "One Account for the Ekip Ecosystem",
+            heroSubtitle:
+              "Add “Sign in with Ekip” to EkipRoyale and any side project without sharing passwords or exposing E2EE private keys.",
+            demoBtn: "Launch Live PKCE Demo",
+            openEkipChat: "Open EkipChat",
+            f1Title: "🔒 Zero Key Exposure",
+            f1Desc: "Only public profile claims are shared. Your E2EE private keys and messages never leave your device.",
+            f2Title: "⚡ PKCE (S256) Protected",
+            f2Desc: "Single-use 60-second authorization codes with SHA-256 code challenge—no client secret needed.",
+            f3Title: "🎛️ One-Tap Revocation",
+            f3Desc: "Manage and revoke any connected app anytime in EkipChat Settings → Connected Apps.",
+            guideLabel: "DEVELOPER GUIDE",
+            guideTitle: "EkipRoyale Integration (15 Lines)",
+            guideSubtitle: "Pre-registered client_id: ekiproyale — paste this snippet straight into your app.",
+            copy: "Copy",
+            copied: "Copied ✓",
+            footer: "EkipChat eAuth · Public Identity Provider (Zero E2EE Key Exposure)",
+          },
+        };
+
+        document.getElementById("brand-logo").innerHTML = EC_LOGO_SVG;
+        document.getElementById("hero-logo").innerHTML = EC_LOGO_SVG.replace(
+          'class="ec-logo"',
+          'class="ec-logo lg"',
+        );
+        document.getElementById("sdk-snippet").textContent = SNIPPET;
+
+        function applyTexts() {
+          const s = STRINGS[getLang()] || STRINGS.tr;
+          document.documentElement.lang = getLang();
+          document.getElementById("hero-title").textContent = s.heroTitle;
+          document.getElementById("hero-subtitle").textContent = s.heroSubtitle;
+          document.getElementById("start-demo-btn").textContent = s.demoBtn;
+          document.getElementById("open-ekipchat-btn").textContent = s.openEkipChat;
+          document.getElementById("f1-title").textContent = s.f1Title;
+          document.getElementById("f1-desc").textContent = s.f1Desc;
+          document.getElementById("f2-title").textContent = s.f2Title;
+          document.getElementById("f2-desc").textContent = s.f2Desc;
+          document.getElementById("f3-title").textContent = s.f3Title;
+          document.getElementById("f3-desc").textContent = s.f3Desc;
+          document.getElementById("guide-label").textContent = s.guideLabel;
+          document.getElementById("guide-title").textContent = s.guideTitle;
+          document.getElementById("guide-subtitle").textContent = s.guideSubtitle;
+          document.getElementById("copy-btn").textContent = s.copy;
+          document.getElementById("footer-note").textContent = s.footer;
+        }
+
+        renderLangToggle(document.getElementById("lang-toggle"), applyTexts);
+        applyTexts();
+
+        document.getElementById("start-demo-btn").addEventListener("click", async () => {
+          const verifier = generateCodeVerifier(48);
+          const challenge = await computeS256Challenge(verifier);
+          const state = generateState();
+          sessionStorage.setItem("eauth_demo_verifier", verifier);
+          sessionStorage.setItem("eauth_demo_state", state);
+          sessionStorage.setItem("eauth_demo_redirect", `${origin}/demo`);
+
+          const url = new URL(`${origin}/authorize`);
+          url.searchParams.set("client_id", "eauth_playground");
+          url.searchParams.set("redirect_uri", `${origin}/demo`);
+          url.searchParams.set("response_type", "code");
+          url.searchParams.set("scope", "profile");
+          url.searchParams.set("state", state);
+          url.searchParams.set("code_challenge", challenge);
+          url.searchParams.set("code_challenge_method", "S256");
+          window.location.href = url.toString();
+        });
+
+        document.getElementById("copy-btn").addEventListener("click", async () => {
+          const btn = document.getElementById("copy-btn");
+          const s = STRINGS[getLang()] || STRINGS.tr;
+          try {
+            await navigator.clipboard.writeText(SNIPPET);
+            btn.textContent = s.copied;
+            setTimeout(() => {
+              btn.textContent = (STRINGS[getLang()] || STRINGS.tr).copy;
+            }, 1600);
+          } catch (_) {}
+        });
+      })();
+    </script>
+  </body>
+</html>

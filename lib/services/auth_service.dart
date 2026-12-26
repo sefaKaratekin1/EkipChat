@@ -674,6 +674,24 @@ class AuthService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Returns active eAuth OAuth 2.0 applications connected to this account.
+  Future<List<Map<String, dynamic>>> getConnectedOAuthApps() async {
+    final res = await _client.rpc<dynamic>('get_my_connected_oauth_apps');
+    if (res is! List) return const [];
+    return res
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  /// Revokes an eAuth OAuth 2.0 application grant and all its active tokens.
+  Future<void> revokeConnectedOAuthApp(String clientId) async {
+    await _client.rpc<bool>(
+      'revoke_oauth_grant',
+      params: {'p_client_id': clientId},
+    );
+  }
+
   String _extractFunctionError(dynamic data, String fallback) {
     if (data is Map && data['error'] is String) {
       final msg = (data['error'] as String).trim();

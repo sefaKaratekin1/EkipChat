@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>eAuth — Authorize</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="page-shell">
+      <header class="topbar narrow">
+        <a class="brand-link" href="/" id="brand-link">
+          <span id="brand-logo"></span>
+          <span>eAuth</span>
+        </a>
+        <div class="lang-toggle" id="lang-toggle" aria-label="Language"></div>
+      </header>
+
+      <section class="card" id="card">
+        <div class="center-loader" id="state-loading">
+          <span class="spinner"></span>
+          <span id="loading-text">Uygulama doğrulanıyor...</span>
+        </div>
+
+        <div class="hidden" id="state-error">
+          <div class="alert alert-error" id="error-box"></div>
+          <a class="btn btn-secondary" href="/" id="error-home-btn">eAuth Ana Sayfa</a>
+        </div>
+
+        <div class="hidden" id="state-ready">
+          <div class="pair-header">
+            <div class="app-badge" id="app-badge">?</div>
+            <span class="pair-connector">⇄</span>
+            <span id="ec-logo-lg"></span>
+          </div>
+
+          <div style="text-align: center; margin-bottom: 10px" id="official-pill-wrap"></div>
+          <h1 class="title center" id="consent-heading"></h1>
+          <p class="subtitle center" id="consent-subtitle"></p>
+
+          <div class="alert alert-error hidden" id="form-error"></div>
+
+          <!-- Login View -->
+          <form id="login-form" class="hidden" autocomplete="on">
+            <div class="field">
+              <label for="username" id="label-username">Ekip kullanıcı adı</label>
+              <input
+                id="username"
+                name="username"
+                type="text"
+                placeholder="@sefa"
+                autocomplete="username"
+                autocapitalize="none"
+                spellcheck="false"
+                required
+              />
+            </div>
+            <div class="field">
+              <label for="password" id="label-password">Şifre</label>
+              <input
+                id="password"
+                name="password"
+                type="password"
+                placeholder="••••••••"
+                autocomplete="current-password"
+                required
+              />
+            </div>
+            <button type="submit" class="btn btn-primary" id="login-btn">
+              Ekip ile Giriş Yap
+            </button>
+            <p class="meta-footer">
+              <span id="no-account-text">Henüz Ekip hesabın yok mu?</span>
+              <a href="https://ekipchat-one.vercel.app" target="_blank" rel="noopener noreferrer" id="open-ekipchat-link">
+                EkipChat'i aç
+              </a>
+            </p>
+          </form>
+
+          <!-- Consent View -->
+          <div id="consent-view" class="hidden">
+            <div class="profile-card">
+              <div class="avatar" id="user-avatar"></div>
+              <div class="profile-meta">
+                <div class="profile-name-row">
+                  <span class="profile-name" id="user-display-name"></span>
+                  <span class="pill" id="user-member-pill"></span>
+                  <span class="pill school hidden" id="user-school-pill"></span>
+                </div>
+                <div class="profile-handle" id="user-handle"></div>
+              </div>
+              <button type="button" class="switch-btn" id="switch-account-btn">
+                Hesap değiştir
+              </button>
+            </div>
+
+            <div class="scope-list">
+              <p class="scope-list-title" id="scope-title">Paylaşılacak bilgiler</p>
+              <ul style="list-style: none; margin: 0; padding: 0">
+                <li><span class="scope-check">✓</span><span id="scope-username"></span></li>
+                <li><span class="scope-check">✓</span><span id="scope-display"></span></li>
+                <li><span class="scope-check">✓</span><span id="scope-member"></span></li>
+                <li><span class="scope-check">✓</span><span id="scope-school"></span></li>
+              </ul>
+            </div>
+
+            <div class="alert alert-safe">
+              <span aria-hidden="true">🔒</span>
+              <span id="e2ee-note"></span>
+            </div>
+
+            <div class="btn-row">
+              <button type="button" class="btn btn-secondary" id="deny-btn">İptal</button>
+              <button type="button" class="btn btn-primary" id="approve-btn">Devam Et ve İzin Ver</button>
+            </div>
+
+            <p class="meta-footer" id="redirect-note"></p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script src="/eauth.js"></script>
+    <script>
+      (function () {
+        const {
+          EC_LOGO_SVG,
+          getLang,
+          renderLangToggle,
+          loadSession,
+          signInWithUsername,
+          signOutLocal,
+          fetchCurrentProfile,
+          fetchClientInfo,
+          approveAuthorization,
+          escapeHtml,
+          formatMemberNumber,
+        } = window.eAuth;
+
+        const STRINGS = {
+          tr: {
+            loading: "Uygulama doğrulanıyor...",
+            errorHome: "eAuth Ana Sayfa",
+            official: "Resmi Ekip Uygulaması",
+            heading: (name) => `${name}, Ekip hesabınızla ilişkilendiriliyor`,
+            subtitle: (desc) => desc || "Devam etmek için Ekip hesabınızla kimliğinizi doğrulayın.",
+            usernameLabel: "Ekip kullanıcı adı",
+            passwordLabel: "Şifre",
+            loginBtn: "Ekip ile Giriş Yap",
+            loggingIn: "Doğrulanıyor...",
+            noAccount: "Henüz Ekip hesabın yok mu?",
+            openEkipChat: "EkipChat'i aç",
+            switchAccount: "Hesap değiştir",
+            scopeTitle: "Paylaşılacak açık profil bilgileri",
+            scopeUsername: "@kullanıcı adı",
+            scopeDisplay: "Görünen ad ve profil fotoğrafı",
+            scopeMember: "Üye numarası (#001)",
+            scopeSchool: "Okul bilgisi",
+            e2eeNote:
+              "Özel uçtan uca şifreleme (E2EE) anahtarlarınıza, şifrenize ve özel mesajlarınıza ASLA erişilmez.",
+            deny: "İptal",
+            approve: "Devam Et ve İzin Ver",
+            approving: "Yönlendiriliyor...",
+            redirectTo: (host) => `İzin verdikten sonra şuraya yönlendirileceksiniz: ${host}`,
+            errMissingParams:
+              "Eksik OAuth parametreleri. client_id, redirect_uri, response_type=code, code_challenge ve code_challenge_method=S256 gereklidir.",
+            errInvalidUsername: "Kullanıcı adı 3-24 karakter olmalı; küçük harf, rakam, _ ve . içerebilir.",
+            errMissingPassword: "Lütfen şifrenizi girin.",
+            errBadCreds: "Kullanıcı adı veya şifre hatalı.",
+            errGeneric: "İşlem tamamlanamadı. Lütfen tekrar deneyin.",
+            errInvalidClient: "Bilinmeyen veya devre dışı uygulama.",
+            errInvalidRedirect: "Yönlendirme adresi (redirect_uri) bu uygulama için kayıtlı değil.",
+          },
+          en: {
+            loading: "Verifying application...",
+            errorHome: "eAuth Home",
+            official: "Official Ekip App",
+            heading: (name) => `Linking ${name} with your Ekip account`,
+            subtitle: (desc) => desc || "Verify your identity with your Ekip account to continue.",
+            usernameLabel: "Ekip username",
+            passwordLabel: "Password",
+            loginBtn: "Sign in with Ekip",
+            loggingIn: "Signing in...",
+            noAccount: "Don't have an Ekip account yet?",
+            openEkipChat: "Open EkipChat",
+            switchAccount: "Switch account",
+            scopeTitle: "Public profile info to share",
+            scopeUsername: "@username",
+            scopeDisplay: "Display name and avatar",
+            scopeMember: "Member number (#001)",
+            scopeSchool: "School code",
+            e2eeNote:
+              "Your private E2EE keys, password, and encrypted messages are NEVER shared.",
+            deny: "Cancel",
+            approve: "Continue & Authorize",
+            approving: "Redirecting...",
+            redirectTo: (host) => `You will be redirected to: ${host}`,
+            errMissingParams:
+              "Missing OAuth parameters. Required: client_id, redirect_uri, response_type=code, code_challenge, and code_challenge_method=S256.",
+            errInvalidUsername: "Username must be 3-24 chars (lowercase letters, digits, _ or .).",
+            errMissingPassword: "Please enter your password.",
+            errBadCreds: "Incorrect username or password.",
+            errGeneric: "Could not complete request. Please try again.",
+            errInvalidClient: "Unknown or inactive application.",
+            errInvalidRedirect: "The redirect_uri is not registered for this client.",
+          },
+        };
+
+        document.getElementById("brand-logo").innerHTML = EC_LOGO_SVG;
+        document.getElementById("ec-logo-lg").innerHTML = EC_LOGO_SVG.replace(
+          'class="ec-logo"',
+          'class="ec-logo lg"',
+        );
+
+        const params = new URLSearchParams(window.location.search);
+        const clientId = (params.get("client_id") || "").trim();
+        const redirectUri = (params.get("redirect_uri") || "").trim();
+        const responseType = (params.get("response_type") || "code").trim();
+        const scope = (params.get("scope") || "profile").trim();
+        const state = params.get("state") || "";
+        const codeChallenge = (params.get("code_challenge") || "").trim();
+        const codeChallengeMethod = (params.get("code_challenge_method") || "").trim();
+
+        const elLoading = document.getElementById("state-loading");
+        const elError = document.getElementById("state-error");
+        const elReady = document.getElementById("state-ready");
+        const elErrorBox = document.getElementById("error-box");
+        const elFormError = document.getElementById("form-error");
+        const elLoginForm = document.getElementById("login-form");
+        const elConsentView = document.getElementById("consent-view");
+
+        let clientInfo = null;
+        let currentSession = null;
+        let currentProfile = null;
+        let lastErrorKey = null;
+        let lastErrorMessage = null;
+
+        function t() {
+          return STRINGS[getLang()] || STRINGS.tr;
+        }
+
+        function showInlineError(msg) {
+          elFormError.textContent = msg;
+          elFormError.classList.remove("hidden");
+        }
+
+        function clearInlineError() {
+          elFormError.textContent = "";
+          elFormError.classList.add("hidden");
+        }
+
+        function showFatalError(key, fallbackMsg) {
+          lastErrorKey = key;
+          lastErrorMessage = fallbackMsg || null;
+          elLoading.classList.add("hidden");
+          elReady.classList.add("hidden");
+          elError.classList.remove("hidden");
+          const s = t();
+          elErrorBox.textContent = (key && s[key]) || fallbackMsg || s.errGeneric;
+          document.getElementById("error-home-btn").textContent = s.errorHome;
+        }
+
+        function applyTexts() {
+          const s = t();
+          document.documentElement.lang = getLang();
+          document.getElementById("loading-text").textContent = s.loading;
+          document.getElementById("error-home-btn").textContent = s.errorHome;
+          document.getElementById("label-username").textContent = s.usernameLabel;
+          document.getElementById("label-password").textContent = s.passwordLabel;
+          document.getElementById("login-btn").textContent = s.loginBtn;
+          document.getElementById("no-account-text").textContent = s.noAccount;
+          document.getElementById("open-ekipchat-link").textContent = s.openEkipChat;
+          document.getElementById("switch-account-btn").textContent = s.switchAccount;
+          document.getElementById("scope-title").textContent = s.scopeTitle;
+          document.getElementById("scope-username").textContent = s.scopeUsername;
+          document.getElementById("scope-display").textContent = s.scopeDisplay;
+          document.getElementById("scope-member").textContent = s.scopeMember;
+          document.getElementById("scope-school").textContent = s.scopeSchool;
+          document.getElementById("e2ee-note").textContent = s.e2eeNote;
+          document.getElementById("deny-btn").textContent = s.deny;
+          document.getElementById("approve-btn").textContent = s.approve;
+
+          if (clientInfo) {
+            document.title = `eAuth — ${clientInfo.name}`;
+            document.getElementById("consent-heading").textContent = s.heading(clientInfo.name);
+            document.getElementById("consent-subtitle").textContent = s.subtitle(clientInfo.description);
+            document.getElementById("official-pill-wrap").innerHTML = clientInfo.is_first_party
+              ? `<span class="pill official">✓ ${escapeHtml(s.official)}</span>`
+              : "";
+            try {
+              const host = new URL(redirectUri).origin;
+              document.getElementById("redirect-note").textContent = s.redirectTo(host);
+            } catch (_) {
+              document.getElementById("redirect-note").textContent = "";
+            }
+          }
+
+          if (!elError.classList.contains("hidden") && lastErrorKey) {
+            elErrorBox.textContent = s[lastErrorKey] || lastErrorMessage || s.errGeneric;
+          }
+        }
+
+        function renderAppBadge(info) {
+          const badge = document.getElementById("app-badge");
+          badge.style.background = info.accent_color || "#111111";
+          if (info.logo_url) {
+            badge.innerHTML = `<img src="${escapeHtml(info.logo_url)}" alt="${escapeHtml(info.name)}" />`;
+          } else {
+            const initials = String(info.name || "?")
+              .trim()
+              .slice(0, 2)
+              .toUpperCase();
+            badge.textContent = initials;
+          }
+        }
+
+        function renderView() {
+          clearInlineError();
+          applyTexts();
+          elLoading.classList.add("hidden");
+          elError.classList.add("hidden");
+          elReady.classList.remove("hidden");
+
+          if (!currentSession || !currentProfile) {
+            elConsentView.classList.add("hidden");
+            elLoginForm.classList.remove("hidden");
+            return;
+          }
+
+          elLoginForm.classList.add("hidden");
+          elConsentView.classList.remove("hidden");
+
+          const avatarEl = document.getElementById("user-avatar");
+          avatarEl.style.background = currentProfile.avatar_color || "#111111";
+          if (currentProfile.avatar_url) {
+            avatarEl.innerHTML = `<img src="${escapeHtml(currentProfile.avatar_url)}" alt="" />`;
+          } else {
+            avatarEl.textContent = String(
+              currentProfile.display_name || currentProfile.username || "E",
+            )
+              .trim()
+              .slice(0, 1)
+              .toUpperCase();
+          }
+
+          document.getElementById("user-display-name").textContent =
+            currentProfile.display_name || currentProfile.username;
+          document.getElementById("user-handle").textContent = `@${currentProfile.username}`;
+
+          const memberPill = document.getElementById("user-member-pill");
+          const memberLabel = formatMemberNumber(currentProfile.member_number);
+          if (memberLabel) {
+            memberPill.textContent = memberLabel;
+            memberPill.classList.remove("hidden");
+          } else {
+            memberPill.classList.add("hidden");
+          }
+
+          const schoolPill = document.getElementById("user-school-pill");
+          if (currentProfile.school_code) {
+            schoolPill.textContent = String(currentProfile.school_code).toUpperCase();
+            schoolPill.classList.remove("hidden");
+          } else {
+            schoolPill.classList.add("hidden");
+          }
+        }
+
+        async function init() {
+          renderLangToggle(document.getElementById("lang-toggle"), () => {
+            applyTexts();
+          });
+          applyTexts();
+
+          if (
+            !clientId ||
+            !redirectUri ||
+            responseType !== "code" ||
+            !codeChallenge ||
+            codeChallengeMethod !== "S256"
+          ) {
+            showFatalError("errMissingParams");
+            return;
+          }
+
+          try {
+            clientInfo = await fetchClientInfo(clientId, redirectUri);
+          } catch (err) {
+            if (err.code === "invalid_redirect_uri") {
+              showFatalError("errInvalidRedirect", err.message);
+            } else {
+              showFatalError("errInvalidClient", err.message);
+            }
+            return;
+          }
+
+          renderAppBadge(clientInfo);
+
+          const existing = loadSession();
+          if (existing) {
+            const profile = await fetchCurrentProfile(existing);
+            if (profile) {
+              currentSession = existing;
+              currentProfile = profile;
+            }
+          }
+
+          renderView();
+        }
+
+        elLoginForm.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          clearInlineError();
+          const s = t();
+          const username = document.getElementById("username").value.replace(/^@/, "");
+          const password = document.getElementById("password").value;
+          const btn = document.getElementById("login-btn");
+
+          btn.disabled = true;
+          btn.innerHTML = `<span class="spinner"></span><span>${escapeHtml(s.loggingIn)}</span>`;
+          try {
+            const session = await signInWithUsername(username, password);
+            const profile = await fetchCurrentProfile(session);
+            if (!profile) {
+              signOutLocal();
+              showInlineError(s.errGeneric);
+              return;
+            }
+            currentSession = session;
+            currentProfile = profile;
+            document.getElementById("password").value = "";
+            renderView();
+          } catch (err) {
+            if (err.code === "invalid_username") {
+              showInlineError(s.errInvalidUsername);
+            } else if (err.code === "missing_password") {
+              showInlineError(s.errMissingPassword);
+            } else if (err.code === "invalid_credentials") {
+              showInlineError(s.errBadCreds);
+            } else {
+              showInlineError(err.message || s.errGeneric);
+            }
+          } finally {
+            btn.disabled = false;
+            btn.textContent = t().loginBtn;
+          }
+        });
+
+        document.getElementById("switch-account-btn").addEventListener("click", () => {
+          signOutLocal();
+          currentSession = null;
+          currentProfile = null;
+          renderView();
+        });
+
+        document.getElementById("deny-btn").addEventListener("click", () => {
+          try {
+            const url = new URL(redirectUri);
+            url.searchParams.set("error", "access_denied");
+            if (state) url.searchParams.set("state", state);
+            window.location.href = url.toString();
+          } catch (_) {
+            window.location.href = "/";
+          }
+        });
+
+        document.getElementById("approve-btn").addEventListener("click", async () => {
+          clearInlineError();
+          const s = t();
+          const btn = document.getElementById("approve-btn");
+          btn.disabled = true;
+          btn.innerHTML = `<span class="spinner"></span><span>${escapeHtml(s.approving)}</span>`;
+          try {
+            const result = await approveAuthorization(currentSession, {
+              client_id: clientId,
+              redirect_uri: redirectUri,
+              scope,
+              state,
+              code_challenge: codeChallenge,
+              code_challenge_method: "S256",
+            });
+            window.location.href = result.redirect_url;
+          } catch (err) {
+            if (err.status === 401) {
+              signOutLocal();
+              currentSession = null;
+              currentProfile = null;
+              renderView();
+              showInlineError(s.errBadCreds);
+            } else {
+              showInlineError(err.message || s.errGeneric);
+            }
+            btn.disabled = false;
+            btn.textContent = t().approve;
+          }
+        });
+
+        init();
+      })();
+    </script>
+  </body>
+</html>
