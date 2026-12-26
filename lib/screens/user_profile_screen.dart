@@ -150,6 +150,25 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     }
   }
 
+  Future<void> _respondFollowRequest(
+    String requesterId, {
+    required bool accept,
+  }) async {
+    try {
+      await widget.feedService.respondFollowRequest(
+        requesterId,
+        accept: accept,
+      );
+      if (accept && mounted) {
+        await _loadProfileData();
+      }
+    } catch (e) {
+      if (mounted) {
+        showFriendlyErrorDialog(context, e);
+      }
+    }
+  }
+
   Future<void> _openConnectionsSheet(String kind) async {
     final s = AppStrings.of(context);
     final isLocked = !_isOwnProfile &&
@@ -924,25 +943,12 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                                             color: CupertinoColors.systemBlue,
                                             borderRadius:
                                                 BorderRadius.circular(7),
-                                            onPressed: () async {
-                                              try {
-                                                await widget.feedService
-                                                    .respondFollowRequest(
-                                                  req.requesterId,
-                                                  accept: true,
-                                                );
-                                                if (mounted) {
-                                                  await _loadProfileData();
-                                                }
-                                              } catch (e) {
-                                                if (mounted) {
-                                                  showFriendlyErrorDialog(
-                                                    context,
-                                                    e,
-                                                  );
-                                                }
-                                              }
-                                            },
+                                            onPressed: () => unawaited(
+                                              _respondFollowRequest(
+                                                req.requesterId,
+                                                accept: true,
+                                              ),
+                                            ),
                                             child: Text(
                                               s.isTr ? 'Onayla' : 'Accept',
                                               style: const TextStyle(
@@ -966,22 +972,12 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                                                 .resolveFrom(context),
                                             borderRadius:
                                                 BorderRadius.circular(7),
-                                            onPressed: () async {
-                                              try {
-                                                await widget.feedService
-                                                    .respondFollowRequest(
-                                                  req.requesterId,
-                                                  accept: false,
-                                                );
-                                              } catch (e) {
-                                                if (mounted) {
-                                                  showFriendlyErrorDialog(
-                                                    context,
-                                                    e,
-                                                  );
-                                                }
-                                              }
-                                            },
+                                            onPressed: () => unawaited(
+                                              _respondFollowRequest(
+                                                req.requesterId,
+                                                accept: false,
+                                              ),
+                                            ),
                                             child: Icon(
                                               CupertinoIcons.xmark,
                                               size: 13,
