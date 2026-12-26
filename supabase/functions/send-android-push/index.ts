@@ -688,7 +688,8 @@ Deno.serve(async (req) => {
     (payload.type === "INSERT" && payload.table === "feed_posts") ||
     (payload.type === "INSERT" && payload.table === "feed_likes") ||
     (payload.type === "INSERT" && payload.table === "feed_comments") ||
-    (payload.type === "INSERT" && payload.table === "feed_comment_likes");
+    (payload.type === "INSERT" && payload.table === "feed_comment_likes") ||
+    (payload.type === "INSERT" && payload.table === "user_notifications");
   if (!isSupportedEvent || payload.schema !== "public" || !payload.record) {
     return jsonResponse({ ignored: true });
   }
