@@ -293,6 +293,9 @@ class CallScreen extends StatelessWidget {
                           final renderer = callService.remoteRenderers[peerId];
                           final hasVideo =
                               callService.remoteVideoFlags[peerId] ?? false;
+                          final isScreen =
+                              callService.remoteScreenShareFlags[peerId] ??
+                                  false;
                           final iceStatus =
                               callService.peerIceState[peerId] ?? 'checking';
 
@@ -306,8 +309,11 @@ class CallScreen extends StatelessWidget {
                                   if (renderer != null && hasVideo)
                                     RTCVideoView(
                                       renderer,
-                                      objectFit: RTCVideoViewObjectFit
-                                          .RTCVideoViewObjectFitCover,
+                                      objectFit: isScreen
+                                          ? RTCVideoViewObjectFit
+                                              .RTCVideoViewObjectFitContain
+                                          : RTCVideoViewObjectFit
+                                              .RTCVideoViewObjectFitCover,
                                     )
                                   else ...[
                                     if (renderer != null)
@@ -385,6 +391,30 @@ class CallScreen extends StatelessWidget {
                                               fontSize: 12,
                                             ),
                                           ),
+                                          if (isScreen) ...[
+                                            const SizedBox(width: 6),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 5,
+                                                vertical: 1.5,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color:
+                                                    CupertinoColors.systemBlue,
+                                                borderRadius:
+                                                    BorderRadius.circular(5),
+                                              ),
+                                              child: Text(
+                                                s.isTr ? 'Ekran' : 'Screen',
+                                                style: const TextStyle(
+                                                  color: CupertinoColors.white,
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
                                         ],
                                       ),
                                     ),
@@ -448,7 +478,7 @@ class CallScreen extends StatelessWidget {
             ),
 
             // Local PiP Preview
-            if (callService.isCameraOn)
+            if (callService.isCameraOn || callService.isScreenSharing)
               Positioned(
                 top: 68,
                 right: 14,
@@ -466,9 +496,10 @@ class CallScreen extends StatelessWidget {
                     ),
                     child: RTCVideoView(
                       callService.localRenderer,
-                      mirror: true,
-                      objectFit:
-                          RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                      mirror: !callService.isScreenSharing,
+                      objectFit: callService.isScreenSharing
+                          ? RTCVideoViewObjectFit.RTCVideoViewObjectFitContain
+                          : RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
                     ),
                   ),
                 ),
@@ -554,6 +585,7 @@ class CallScreen extends StatelessWidget {
                             },
                     ),
                     if (callService.isCameraOn &&
+                        !callService.isScreenSharing &&
                         (!kIsWeb || callService.canSwitchCamera))
                       _RoundCallButton(
                         icon: CupertinoIcons.camera_rotate_fill,
@@ -562,6 +594,25 @@ class CallScreen extends StatelessWidget {
                         onPressed: () {
                           HapticFeedback.selectionClick();
                           callService.switchCamera();
+                        },
+                      ),
+                    if (kIsWeb)
+                      _RoundCallButton(
+                        icon: callService.isScreenSharing
+                            ? CupertinoIcons.stop_circle_fill
+                            : CupertinoIcons.rectangle_on_rectangle,
+                        label: callService.isScreenSharing
+                            ? (s.isTr ? 'Paylaşımı Kes' : 'Stop Share')
+                            : (s.isTr ? 'Ekran' : 'Screen'),
+                        color: callService.isScreenSharing
+                            ? CupertinoColors.white
+                            : const Color(0xFF3A3A3C),
+                        iconColor: callService.isScreenSharing
+                            ? CupertinoColors.systemBlue
+                            : CupertinoColors.white,
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          callService.toggleScreenShare();
                         },
                       ),
                     if (!kIsWeb)

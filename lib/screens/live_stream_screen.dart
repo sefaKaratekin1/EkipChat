@@ -1,16 +1,22 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/models.dart';
+import '../services/feed_service.dart';
+import '../services/live_recorder.dart';
 import '../services/live_stream_service.dart';
+import '../services/video_helper.dart';
+import '../services/web_bridge.dart';
 import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
+import '../widgets/school_selector.dart';
 
 String _formatElapsed(Duration d) {
   final total = d.inSeconds.clamp(0, 35999);
@@ -23,10 +29,12 @@ String _formatElapsed(Duration d) {
 /// broadcaster Viewers List modal.
 class LiveStreamScreen extends StatefulWidget {
   final LiveStreamService liveStreamService;
+  final FeedService? feedService;
 
   const LiveStreamScreen({
     super.key,
     required this.liveStreamService,
+    this.feedService,
   });
 
   @override
@@ -38,6 +46,7 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
   final ScrollController _chatScrollCtrl = ScrollController();
   Timer? _elapsedTimer;
   Duration _elapsed = Duration.zero;
+  RecordedLiveReplay? _savedReplay;
   bool _sendingMsg = false;
   bool _closing = false;
 
@@ -91,11 +100,252 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
     }
   }
 
+  Future<void> _toggleRecording() async {
+    final svc = widget.liveStreamService;
+    try {
+      if (svc.isRecording) {
+        final replay = await svc.stopRecording();
+        if (replay != null && mounted) {
+          setState(() => _savedReplay = replay);
+        }
+      } else {
+        await svc.startRecording();
+      }
+    } catch (e) {
+      if (mounted) showFriendlyErrorDialog(context, e);
+    }
+  }
+
+  Future<void> _showPublishReplaySheet(
+    RecordedLiveReplay replay, {
+    required String initialTitle,
+  }) async {
+    final feed = widget.feedService;
+    if (feed == null || !mounted) return;
+    final captionCtrl = TextEditingController(text: initialTitle);
+    var visibility = PostVisibility.public;
+    var scope = 'all';
+    var publishing = false;
+    final sizeMb = (replay.bytes.length / (1024 * 1024)).toStringAsFixed(1);
+    final durationLabel =
+        _formatElapsed(Duration(milliseconds: replay.durationMs));
+    final overLimit = replay.bytes.length > FeedService.maxFeedVideoBytes;
+
+    await showCupertinoModalPopup<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final s = AppStrings.of(ctx);
+          final bg = CupertinoColors.systemGroupedBackground.resolveFrom(ctx);
+          final cardBg = CupertinoColors.secondarySystemGroupedBackground
+              .resolveFrom(ctx);
+          final secondary = CupertinoColors.secondaryLabel.resolveFrom(ctx);
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+            ),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(20)),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.separator.resolveFrom(ctx),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        const Icon(
+                          CupertinoIcons.dot_radiowaves_left_right,
+                          color: CupertinoColors.systemRed,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            s.isTr
+                                ? 'Yayın Kaydedildi'
+                                : 'Live Stream Recorded',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '$durationLabel · $sizeMb MB',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: secondary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    CupertinoTextField(
+                      controller: captionCtrl,
+                      maxLength: 500,
+                      maxLines: 3,
+                      minLines: 2,
+                      placeholder: s.isTr
+                          ? 'Yayın tekrarı açıklaması...'
+                          : 'Replay caption...',
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: cardBg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    CupertinoSlidingSegmentedControl<PostVisibility>(
+                      groupValue: visibility,
+                      onValueChanged: (v) {
+                        if (v != null) setModalState(() => visibility = v);
+                      },
+                      children: {
+                        PostVisibility.public: HigSegmentLabel(
+                          s.isTr ? 'Herkese Açık' : 'Public',
+                        ),
+                        PostVisibility.followers: HigSegmentLabel(
+                          s.isTr ? 'Takipçiler' : 'Followers',
+                        ),
+                        PostVisibility.closeFriends: HigSegmentLabel(
+                          s.isTr ? 'Yakın' : 'Close',
+                        ),
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    CupertinoSlidingSegmentedControl<String>(
+                      groupValue: scope,
+                      onValueChanged: (v) {
+                        if (v != null) setModalState(() => scope = v);
+                      },
+                      children: {
+                        'all': HigSegmentLabel(
+                          s.isTr ? 'Tamamı' : 'All Schools',
+                        ),
+                        'school': HigSegmentLabel(
+                          s.isTr ? 'Okulum' : 'My School',
+                        ),
+                      },
+                    ),
+                    if (overLimit) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        s.isTr
+                            ? 'Kayıt 25 MB sınırını aşıyor. Yine de cihazına indirebilirsin.'
+                            : 'Recording exceeds the 25 MB upload limit. You can still download it locally.',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: CupertinoColors.systemRed,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    CupertinoButton.filled(
+                      onPressed: (publishing || overLimit)
+                          ? null
+                          : () async {
+                              setModalState(() => publishing = true);
+                              try {
+                                await feed.createPost(
+                                  body: captionCtrl.text.trim(),
+                                  visibility: visibility,
+                                  schoolScope: scope,
+                                  isLiveReplay: true,
+                                  video: PreparedFeedVideo(
+                                    videoBytes: replay.bytes,
+                                    thumbnailBytes: replay.thumbnailBytes,
+                                    durationMs: replay.durationMs,
+                                    mimeType: replay.mimeType,
+                                  ),
+                                );
+                                if (sheetCtx.mounted) {
+                                  Navigator.of(sheetCtx).pop();
+                                }
+                              } catch (e) {
+                                if (ctx.mounted) {
+                                  setModalState(() => publishing = false);
+                                  showFriendlyErrorDialog(ctx, e);
+                                }
+                              }
+                            },
+                      child: publishing
+                          ? const CupertinoActivityIndicator(
+                              color: CupertinoColors.white,
+                            )
+                          : Text(
+                              s.isTr
+                                  ? 'Yayın Tekrarı Olarak Paylaş'
+                                  : 'Share as Live Replay',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        if (kIsWeb)
+                          Expanded(
+                            child: CupertinoButton(
+                              onPressed: () {
+                                final ext =
+                                    replay.mimeType.contains('mp4') ? 'mp4' : 'webm';
+                                unawaited(
+                                  downloadWebBytes(
+                                    bytes: replay.bytes,
+                                    fileName:
+                                        'ekipchat_live_${DateTime.now().millisecondsSinceEpoch}.$ext',
+                                    mimeType: replay.mimeType,
+                                  ),
+                                );
+                              },
+                              child: Text(s.isTr ? 'İndir' : 'Download'),
+                            ),
+                          ),
+                        Expanded(
+                          child: CupertinoButton(
+                            onPressed: publishing
+                                ? null
+                                : () => Navigator.of(sheetCtx).pop(),
+                            child: Text(s.close),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _handleClose() async {
     if (_closing) return;
     final svc = widget.liveStreamService;
     final s = AppStrings.of(context);
     if (svc.role == LiveRole.broadcaster) {
+      final initialTitle = svc.currentStream?.title ?? '';
       final confirm = await showCupertinoDialog<bool>(
         context: context,
         builder: (dCtx) => CupertinoAlertDialog(
@@ -120,7 +370,11 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
       );
       if (confirm != true || !mounted) return;
       _closing = true;
-      await svc.endBroadcast();
+      final endedReplay = await svc.endBroadcast();
+      final replay = endedReplay ?? _savedReplay;
+      if (replay != null && widget.feedService != null && mounted) {
+        await _showPublishReplaySheet(replay, initialTitle: initialTitle);
+      }
       if (mounted) Navigator.of(context).pop();
       return;
     }
@@ -497,6 +751,38 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
+                      if (isHost && svc.isRecording) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xCCFF3B30),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                CupertinoIcons.circle_fill,
+                                size: 8,
+                                color: CupertinoColors.white,
+                              ),
+                              SizedBox(width: 4),
+                              Text(
+                                'REC',
+                                style: TextStyle(
+                                  color: CupertinoColors.white,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 8,
@@ -679,49 +965,78 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
                   ),
                   const SizedBox(height: 10),
                   // Host / Viewer action bar
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: isHost
-                        ? [
-                            _LiveToolbarPill(
-                              icon: svc.isMuted
-                                  ? CupertinoIcons.mic_slash_fill
-                                  : CupertinoIcons.mic_fill,
-                              label: svc.isMuted
-                                  ? (s.isTr ? 'Sessizde' : 'Muted')
-                                  : (s.isTr ? 'Mikrofon' : 'Mic'),
-                              active: svc.isMuted,
-                              onTap: svc.toggleMute,
-                            ),
-                            if (svc.hasLocalVideo && !svc.isScreenShare) ...[
-                              const SizedBox(width: 10),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: isHost
+                          ? [
                               _LiveToolbarPill(
-                                icon: CupertinoIcons.switch_camera,
-                                label: s.isTr ? 'Kamera' : 'Flip',
-                                onTap: () => unawaited(svc.switchCamera()),
+                                icon: svc.isMuted
+                                    ? CupertinoIcons.mic_slash_fill
+                                    : CupertinoIcons.mic_fill,
+                                label: svc.isMuted
+                                    ? (s.isTr ? 'Sessizde' : 'Muted')
+                                    : (s.isTr ? 'Mikrofon' : 'Mic'),
+                                active: svc.isMuted,
+                                onTap: svc.toggleMute,
+                              ),
+                              if (svc.hasLocalVideo && !svc.isScreenShare) ...[
+                                const SizedBox(width: 8),
+                                _LiveToolbarPill(
+                                  icon: CupertinoIcons.switch_camera,
+                                  label: s.isTr ? 'Kamera' : 'Flip',
+                                  onTap: () => unawaited(svc.switchCamera()),
+                                ),
+                              ],
+                              if (kIsWeb) ...[
+                                const SizedBox(width: 8),
+                                _LiveToolbarPill(
+                                  icon: svc.isScreenShare
+                                      ? CupertinoIcons.videocam_fill
+                                      : CupertinoIcons.rectangle_on_rectangle,
+                                  label: svc.isScreenShare
+                                      ? (s.isTr ? 'Kameraya Dön' : 'Camera')
+                                      : (s.isTr ? 'Ekran' : 'Screen'),
+                                  active: svc.isScreenShare,
+                                  activeColor: CupertinoColors.systemBlue,
+                                  onTap: () =>
+                                      unawaited(svc.toggleScreenShare()),
+                                ),
+                              ],
+                              const SizedBox(width: 8),
+                              _LiveToolbarPill(
+                                icon: svc.isRecording
+                                    ? CupertinoIcons.stop_circle_fill
+                                    : CupertinoIcons.record_circle,
+                                label: svc.isRecording
+                                    ? (s.isTr ? 'Kaydı Durdur' : 'Stop REC')
+                                    : (s.isTr ? 'Kaydet' : 'Record'),
+                                active: svc.isRecording,
+                                onTap: () => unawaited(_toggleRecording()),
+                              ),
+                              const SizedBox(width: 8),
+                              _LiveToolbarPill(
+                                icon: CupertinoIcons.person_2_fill,
+                                label: s.isTr
+                                    ? 'İzleyiciler ($viewerCount)'
+                                    : 'Viewers ($viewerCount)',
+                                onTap: _openViewersSheet,
+                              ),
+                            ]
+                          : [
+                              _LiveToolbarPill(
+                                icon: svc.viewerAudioMuted
+                                    ? CupertinoIcons.speaker_slash_fill
+                                    : CupertinoIcons.speaker_2_fill,
+                                label: svc.viewerAudioMuted
+                                    ? (s.isTr ? 'Ses Kapalı' : 'Muted')
+                                    : (s.isTr ? 'Ses Açık' : 'Audio'),
+                                active: svc.viewerAudioMuted,
+                                onTap: svc.toggleViewerAudioMute,
                               ),
                             ],
-                            const SizedBox(width: 10),
-                            _LiveToolbarPill(
-                              icon: CupertinoIcons.person_2_fill,
-                              label: s.isTr
-                                  ? 'İzleyiciler ($viewerCount)'
-                                  : 'Viewers ($viewerCount)',
-                              onTap: _openViewersSheet,
-                            ),
-                          ]
-                        : [
-                            _LiveToolbarPill(
-                              icon: svc.viewerAudioMuted
-                                  ? CupertinoIcons.speaker_slash_fill
-                                  : CupertinoIcons.speaker_2_fill,
-                              label: svc.viewerAudioMuted
-                                  ? (s.isTr ? 'Ses Kapalı' : 'Muted')
-                                  : (s.isTr ? 'Ses Açık' : 'Audio'),
-                              active: svc.viewerAudioMuted,
-                              onTap: svc.toggleViewerAudioMute,
-                            ),
-                          ],
+                    ),
                   ),
                 ],
               ),
@@ -809,12 +1124,14 @@ class _LiveToolbarPill extends StatelessWidget {
   final IconData icon;
   final String label;
   final bool active;
+  final Color activeColor;
   final VoidCallback onTap;
 
   const _LiveToolbarPill({
     required this.icon,
     required this.label,
     this.active = false,
+    this.activeColor = CupertinoColors.systemRed,
     required this.onTap,
   });
 
@@ -826,7 +1143,7 @@ class _LiveToolbarPill extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
           decoration: BoxDecoration(
-            color: active ? CupertinoColors.systemRed : const Color(0x8A000000),
+            color: active ? activeColor : const Color(0x8A000000),
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
               color: const Color(0x40FFFFFF),

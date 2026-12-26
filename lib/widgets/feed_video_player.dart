@@ -13,7 +13,7 @@ import 'hig_hover.dart';
 import 'hig_skeleton.dart';
 
 String _formatVideoDuration(int ms) {
-  final secs = (ms / 1000).round().clamp(0, 599);
+  final secs = (ms / 1000).round().clamp(0, 3599);
   final m = secs ~/ 60;
   final s = secs % 60;
   return '$m:${s.toString().padLeft(2, '0')}';

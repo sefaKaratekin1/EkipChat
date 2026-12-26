@@ -1677,6 +1677,7 @@ class _FeedScreenState extends State<FeedScreen> {
     var visibility = 'followers';
     var scope = 'all';
     var source = LiveBroadcastSource.camera;
+    var recordStream = false;
     var starting = false;
 
     showCupertinoModalPopup<void>(
@@ -1828,6 +1829,55 @@ class _FeedScreenState extends State<FeedScreen> {
                       },
                     ),
                     const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: cardBg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            CupertinoIcons.record_circle,
+                            size: 18,
+                            color: CupertinoColors.systemRed,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  s.isTr ? 'Yayını Kaydet' : 'Record Stream',
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  s.isTr
+                                      ? 'Yayın bitince tekrar olarak paylaşabilirsin'
+                                      : 'Share as a replay when the stream ends',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: secondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          CupertinoSwitch(
+                            value: recordStream,
+                            onChanged: (v) =>
+                                setModalState(() => recordStream = v),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     Text(
                       s.isTr
                           ? 'Yayın başladığında takipçilerinize "canlı yayın başlattı" bildirimi gider ve izleyici listesini canlı görebilirsiniz.'
@@ -1850,6 +1900,7 @@ class _FeedScreenState extends State<FeedScreen> {
                                   visibility: visibility,
                                   schoolScope: scope,
                                   source: source,
+                                  recordStream: recordStream,
                                 );
                                 if (sheetCtx.mounted) {
                                   Navigator.of(sheetCtx).pop();
@@ -1861,6 +1912,7 @@ class _FeedScreenState extends State<FeedScreen> {
                                       fullscreenDialog: true,
                                       builder: (_) => LiveStreamScreen(
                                         liveStreamService: live,
+                                        feedService: widget.feedService,
                                       ),
                                     ),
                                   ),

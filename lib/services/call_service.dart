@@ -43,6 +43,9 @@ class CallService extends ChangeNotifier {
   bool _isMuted = false;
   bool _isCameraOn = false;
   bool _isSpeakerOn = false;
+  bool _isScreenSharing = false;
+  bool _cameraWasOnBeforeScreenShare = false;
+  MediaStream? _screenStream;
   bool _hasCamera = true;
   int _cameraCount = 1;
   String? _callStatusNote;
@@ -61,6 +64,7 @@ class CallService extends ChangeNotifier {
   final Map<String, Future<RTCVideoRenderer>> _rendererInitFutures = {};
   final Map<String, MediaStream> _remoteStreams = {};
   final Map<String, bool> _remoteVideoFlags = {};
+  final Map<String, bool> _remoteScreenShareFlags = {};
   final Map<String, bool> _remoteDescriptionSet = {};
   final Map<String, List<RTCIceCandidate>> _pendingIceCandidates = {};
   final Map<String, String> _peerIceState = {};
@@ -81,12 +85,14 @@ class CallService extends ChangeNotifier {
   bool get isMuted => _isMuted;
   bool get isCameraOn => _isCameraOn;
   bool get isSpeakerOn => _isSpeakerOn;
+  bool get isScreenSharing => _isScreenSharing;
   bool get hasCamera => _hasCamera;
   bool get canSwitchCamera => _cameraCount > 1;
   String? get callStatusNote => _callStatusNote;
   Duration get callDuration => _callDuration;
   Map<String, RTCVideoRenderer> get remoteRenderers => _remoteRenderers;
   Map<String, bool> get remoteVideoFlags => _remoteVideoFlags;
+  Map<String, bool> get remoteScreenShareFlags => _remoteScreenShareFlags;
   Map<String, String> get peerIceState => _peerIceState;
   Set<String> get participantsInRoom => _participantsInRoom;
 
@@ -966,6 +972,8 @@ class CallService extends ChangeNotifier {
 
       case 'media-state':
         _remoteVideoFlags[from] = payload['has_video'] as bool? ?? false;
+        _remoteScreenShareFlags[from] =
+            payload['is_screen_share'] as bool? ?? false;
         notifyListeners();
         break;
 
@@ -1027,7 +1035,18 @@ class CallService extends ChangeNotifier {
     });
 
     final stream = _localStream;
-    if (stream != null) {
+    final screenStream = _isScreenSharing ? _screenStream : null;
+    if (screenStream != null) {
+      if (stream != null) {
+        for (final track in stream.getAudioTracks()) {
+          await pc.addTrack(track, stream);
+        }
+      }
+      for (final track in screenStream.getVideoTracks()) {
+        await pc.addTrack(track, screenStream);
+      }
+      await _applyVideoSenderQuality(pc);
+    } else if (stream != null) {
       for (final track in stream.getTracks()) {
         await pc.addTrack(track, stream);
       }
@@ -1182,6 +1201,7 @@ class CallService extends ChangeNotifier {
   Future<void> _removePeer(String peerId) async {
     _participantsInRoom.remove(peerId);
     _remoteVideoFlags.remove(peerId);
+    _remoteScreenShareFlags.remove(peerId);
     _peerIceState.remove(peerId);
     _remoteDescriptionSet.remove(peerId);
     _pendingIceCandidates.remove(peerId);
@@ -1203,7 +1223,147 @@ class CallService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> toggleScreenShare() async {
+    if (_isScreenSharing) {
+      await stopScreenShare();
+    } else {
+      await startScreenShare();
+    }
+  }
+
+  Future<void> startScreenShare() async {
+    if (_isScreenSharing) return;
+    if (!kIsWeb) {
+      _callStatusNote =
+          'Ekran paylaşımı şimdilik Web/PC sürümünde desteklenmektedir.';
+      notifyListeners();
+      return;
+    }
+
+    try {
+      final screenStream = await navigator.mediaDevices.getDisplayMedia(
+        <String, dynamic>{
+          'video': true,
+          'audio': false,
+        },
+      );
+      final videoTracks = screenStream.getVideoTracks();
+      if (videoTracks.isEmpty) {
+        await screenStream.dispose();
+        return;
+      }
+      final screenTrack = videoTracks.first;
+      screenTrack.onEnded = () {
+        if (_isScreenSharing) {
+          unawaited(stopScreenShare());
+        }
+      };
+
+      _cameraWasOnBeforeScreenShare = _isCameraOn;
+      _screenStream = screenStream;
+      _isScreenSharing = true;
+      _isVideoCall = true;
+      localRenderer.srcObject = screenStream;
+
+      for (final entry in _peerConnections.entries) {
+        final pc = entry.value;
+        final senders = await pc.getSenders();
+        RTCRtpSender? videoSender;
+        for (final sender in senders) {
+          if (sender.track?.kind == 'video') {
+            videoSender = sender;
+            break;
+          }
+        }
+        if (videoSender != null) {
+          await videoSender.replaceTrack(screenTrack);
+          await _applyVideoSenderQuality(pc);
+        } else {
+          await pc.addTrack(screenTrack, screenStream);
+          await _applyVideoSenderQuality(pc);
+          await _initiateOfferToPeer(entry.key);
+        }
+      }
+
+      final call = _activeCall;
+      if (call != null) {
+        await _sendSignal(
+          callId: call.id,
+          conversationId: call.conversationId,
+          signalType: 'media-state',
+          payload: {'has_video': true, 'is_screen_share': true},
+        );
+      }
+      notifyListeners();
+    } catch (_) {
+      _callStatusNote = 'Ekran paylaşımı başlatılamadı veya iptal edildi.';
+      notifyListeners();
+    }
+  }
+
+  Future<void> stopScreenShare() async {
+    if (!_isScreenSharing) return;
+    final oldScreen = _screenStream;
+    _screenStream = null;
+    _isScreenSharing = false;
+    if (oldScreen != null) {
+      for (final t in oldScreen.getTracks()) {
+        try {
+          t.stop();
+        } catch (_) {}
+      }
+      try {
+        await oldScreen.dispose();
+      } catch (_) {}
+    }
+
+    final camTracks = _localStream?.getVideoTracks() ?? const [];
+    final restoreCam = _cameraWasOnBeforeScreenShare && camTracks.isNotEmpty;
+    if (restoreCam) {
+      final camTrack = camTracks.first;
+      camTrack.enabled = true;
+      _isCameraOn = true;
+      localRenderer.srcObject = _localStream;
+      for (final pc in _peerConnections.values) {
+        final senders = await pc.getSenders();
+        for (final sender in senders) {
+          if (sender.track?.kind == 'video') {
+            await sender.replaceTrack(camTrack);
+          }
+        }
+        await _applyVideoSenderQuality(pc);
+      }
+    } else {
+      _isCameraOn = false;
+      localRenderer.srcObject = null;
+      for (final pc in _peerConnections.values) {
+        final senders = await pc.getSenders();
+        for (final sender in senders) {
+          if (sender.track?.kind == 'video') {
+            await sender.replaceTrack(null);
+          }
+        }
+      }
+    }
+    _cameraWasOnBeforeScreenShare = false;
+
+    final call = _activeCall;
+    if (call != null) {
+      await _sendSignal(
+        callId: call.id,
+        conversationId: call.conversationId,
+        signalType: 'media-state',
+        payload: {'has_video': _isCameraOn, 'is_screen_share': false},
+      );
+    }
+    notifyListeners();
+  }
+
   Future<void> toggleCamera() async {
+    if (_isScreenSharing) {
+      await stopScreenShare();
+      return;
+    }
     final activeVideoCount = _remoteVideoFlags.values.where((v) => v).length +
         (_isCameraOn ? 1 : 0);
     if (!_isCameraOn && activeVideoCount >= maxVideoParticipants) {
@@ -1324,6 +1484,7 @@ class CallService extends ChangeNotifier {
     }
     _participantsInRoom.clear();
     _remoteVideoFlags.clear();
+    _remoteScreenShareFlags.clear();
     _peerIceState.clear();
     _remoteDescriptionSet.clear();
     _pendingIceCandidates.clear();
@@ -1347,6 +1508,20 @@ class CallService extends ChangeNotifier {
       await r.dispose();
     }
     _remoteRenderers.clear();
+
+    if (_screenStream != null) {
+      for (final t in _screenStream!.getTracks()) {
+        try {
+          t.stop();
+        } catch (_) {}
+      }
+      try {
+        await _screenStream!.dispose();
+      } catch (_) {}
+      _screenStream = null;
+    }
+    _isScreenSharing = false;
+    _cameraWasOnBeforeScreenShare = false;
 
     if (_localStream != null) {
       for (final t in _localStream!.getTracks()) {

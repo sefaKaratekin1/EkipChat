@@ -1103,6 +1103,43 @@ class FeedPostCard extends StatelessWidget {
           ],
           if (post.isVideo) ...[
             const SizedBox(height: 10),
+            if (post.isLiveReplay) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3.5,
+                ),
+                decoration: BoxDecoration(
+                  color: CupertinoColors.systemRed.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(
+                    color: CupertinoColors.systemRed.withValues(alpha: 0.4),
+                    width: 0.6,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      CupertinoIcons.dot_radiowaves_left_right,
+                      size: 13,
+                      color: CupertinoColors.systemRed,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      s.isTr ? 'YAYIN TEKRARI' : 'LIVE REPLAY',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                        color: CupertinoColors.systemRed,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
             EncryptedFeedVideoCard(
               post: post,
               feedService: feedService,

@@ -27,6 +27,7 @@ class FeedService extends ChangeNotifier {
   static const int maxFeedPhotosPerPost = 5;
   static const int maxFeedVideoBytes = 25 * 1024 * 1024;
   static const int maxFeedVideoDurationMs = 30000;
+  static const int maxLiveReplayDurationMs = 30 * 60 * 1000;
   static const int _maxCachedPhotos = 80;
   static const int _maxCachedVideos = 4;
 
@@ -802,6 +803,7 @@ class FeedService extends ChangeNotifier {
     Uint8List? imageBytes,
     String imageMime = 'image/jpeg',
     PreparedFeedVideo? video,
+    bool isLiveReplay = false,
     PostMusic? music,
     FeedPost? quotedPost,
   }) async {
@@ -880,8 +882,14 @@ class FeedService extends ChangeNotifier {
             video.videoBytes.length > maxFeedVideoBytes) {
           throw ArgumentError('Video boş olamaz ve 25 MB sınırını aşamaz.');
         }
-        if (video.durationMs > maxFeedVideoDurationMs + 500) {
-          throw ArgumentError('Video süresi en fazla 30 saniye olabilir.');
+        final maxDurMs =
+            isLiveReplay ? maxLiveReplayDurationMs : maxFeedVideoDurationMs;
+        if (video.durationMs > maxDurMs + 500) {
+          throw ArgumentError(
+            isLiveReplay
+                ? 'Yayın tekrarı en fazla 30 dakika olabilir.'
+                : 'Video süresi en fazla 30 saniye olabilir.',
+          );
         }
 
         final encVideo = await CryptoService.encryptMediaBytes(video.videoBytes);
@@ -951,6 +959,7 @@ class FeedService extends ChangeNotifier {
         if (thumbKey != null) 'thumb_media_key': thumbKey,
         if (thumbNonce != null) 'thumb_media_nonce': thumbNonce,
         if (video != null) 'media_duration_ms': video.durationMs,
+        if (isLiveReplay) 'is_live_replay': true,
         'encryption_version': uploadedItems.isNotEmpty ? 1 : 0,
         if (music != null) 'music_track_id': music.trackId,
         if (music != null) 'music_title': music.title,

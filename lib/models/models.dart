@@ -1079,6 +1079,7 @@ class FeedPost {
   final String? thumbMediaKey;
   final String? thumbMediaNonce;
   final int? mediaDurationMs;
+  final bool isLiveReplay;
   final List<FeedMediaItem> mediaItems;
   final PostMusic? music;
   final String? quotedPostId;
@@ -1111,6 +1112,7 @@ class FeedPost {
     this.thumbMediaKey,
     this.thumbMediaNonce,
     this.mediaDurationMs,
+    this.isLiveReplay = false,
     this.mediaItems = const [],
     this.music,
     this.quotedPostId,
@@ -1223,6 +1225,7 @@ class FeedPost {
       thumbMediaKey: map['thumb_media_key'] as String?,
       thumbMediaNonce: map['thumb_media_nonce'] as String?,
       mediaDurationMs: (map['media_duration_ms'] as num?)?.toInt(),
+      isLiveReplay: map['is_live_replay'] as bool? ?? false,
       mediaItems: parsedItems,
       music: PostMusic.fromPostMap(map),
       quotedPostId:
@@ -1281,6 +1284,7 @@ class FeedPost {
       thumbMediaKey: thumbMediaKey,
       thumbMediaNonce: thumbMediaNonce,
       mediaDurationMs: mediaDurationMs,
+      isLiveReplay: isLiveReplay,
       mediaItems: mediaItems,
       music: music,
       quotedPostId: quotedPostId,

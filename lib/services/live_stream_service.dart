@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/app_config.dart';
 import '../models/models.dart';
 import 'auth_service.dart';
+import 'live_recorder.dart';
 import 'profanity_filter_service.dart';
 
 enum LiveRole { none, broadcaster, viewer }
@@ -56,6 +57,7 @@ class LiveStreamService extends ChangeNotifier {
   final List<RTCIceCandidate> _hostPendingIce = [];
 
   final Set<String> _processedSignalIds = {};
+  final LiveStreamRecorder _recorder = LiveStreamRecorder();
   bool _isMuted = false;
   bool _viewerAudioMuted = false;
   bool _isFrontCamera = true;
@@ -81,6 +83,7 @@ class LiveStreamService extends ChangeNotifier {
   bool get isConnectedMedia => _hasRemoteVideo || _hasRemoteAudio;
   LiveBroadcastSource get broadcastSource => _broadcastSource;
   bool get isScreenShare => _broadcastSource == LiveBroadcastSource.screen;
+  bool get isRecording => _recorder.isRecording;
   bool get isConnecting => _isConnecting;
   bool get streamEndedNotice => _streamEndedNotice;
   String? get statusMessage => _statusMessage;
@@ -343,6 +346,7 @@ class LiveStreamService extends ChangeNotifier {
     required String visibility,
     required String schoolScope,
     LiveBroadcastSource source = LiveBroadcastSource.camera,
+    bool recordStream = false,
   }) async {
     final me = authService.currentProfile;
     if (me == null) {
@@ -405,6 +409,13 @@ class LiveStreamService extends ChangeNotifier {
       _subscribeToRoom(stream.id);
       await _refreshRoomData(stream.id);
       await refreshActiveStreams();
+      if (recordStream && _localStream != null) {
+        try {
+          await startRecording();
+        } catch (_) {
+          // Recording error must not interrupt a live broadcast.
+        }
+      }
     } catch (e) {
       await _teardownMediaAndRoom();
       rethrow;
@@ -971,7 +982,153 @@ class LiveStreamService extends ChangeNotifier {
     await _refreshMessages(stream.id);
   }
 
-  Future<void> endBroadcast() async {
+  Future<void> toggleScreenShare() async {
+    if (_role != LiveRole.broadcaster) return;
+    final stream = _currentStream;
+    if (stream == null || !kIsWeb) return;
+
+    if (isScreenShare) {
+      // Switch back from screen share to camera
+      MediaStream? camStream;
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({
+          'audio': false,
+          'video': _videoConstraints(hd: true),
+        });
+      } catch (_) {
+        try {
+          camStream = await navigator.mediaDevices.getUserMedia({
+            'audio': false,
+            'video': true,
+          });
+        } catch (_) {}
+      }
+      if (camStream == null || camStream.getVideoTracks().isEmpty) {
+        return;
+      }
+      final newTrack = camStream.getVideoTracks().first;
+      final existingAudio = _localStream?.getAudioTracks() ?? const [];
+      for (final oldVideo in _localStream?.getVideoTracks() ?? const []) {
+        try {
+          oldVideo.stop();
+        } catch (_) {}
+        try {
+          await _localStream?.removeTrack(oldVideo);
+        } catch (_) {}
+      }
+      if (_localStream != null) {
+        await _localStream!.addTrack(newTrack);
+      } else {
+        _localStream = camStream;
+        for (final a in existingAudio) {
+          await _localStream!.addTrack(a);
+        }
+      }
+      _broadcastSource = LiveBroadcastSource.camera;
+      _hasLocalVideo = true;
+      localRenderer.srcObject = _localStream;
+      await _replaceOrAddBroadcastVideoTrack(stream.id, newTrack);
+      notifyListeners();
+      return;
+    }
+
+    // Switch from camera / audio-only to screen share
+    try {
+      final display = await navigator.mediaDevices.getDisplayMedia(
+        <String, dynamic>{
+          'video': true,
+          'audio': false,
+        },
+      );
+      final newTracks = display.getVideoTracks();
+      if (newTracks.isEmpty) {
+        await display.dispose();
+        return;
+      }
+      final screenTrack = newTracks.first;
+      screenTrack.onEnded = () {
+        if (_role == LiveRole.broadcaster && isScreenShare) {
+          unawaited(toggleScreenShare());
+        }
+      };
+
+      for (final oldVideo in _localStream?.getVideoTracks() ?? const []) {
+        try {
+          oldVideo.stop();
+        } catch (_) {}
+        try {
+          await _localStream?.removeTrack(oldVideo);
+        } catch (_) {}
+      }
+      if (_localStream != null) {
+        await _localStream!.addTrack(screenTrack);
+      } else {
+        _localStream = display;
+      }
+      _broadcastSource = LiveBroadcastSource.screen;
+      _hasLocalVideo = true;
+      localRenderer.srcObject = _localStream;
+      await _replaceOrAddBroadcastVideoTrack(stream.id, screenTrack);
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _replaceOrAddBroadcastVideoTrack(
+    String streamId,
+    MediaStreamTrack newTrack,
+  ) async {
+    final targetStream = _localStream;
+    for (final entry in _viewerPcs.entries) {
+      final pc = entry.value;
+      final senders = await pc.getSenders();
+      RTCRtpSender? videoSender;
+      for (final s in senders) {
+        if (s.track?.kind == 'video') {
+          videoSender = s;
+          break;
+        }
+      }
+      if (videoSender != null) {
+        await videoSender.replaceTrack(newTrack);
+      } else if (targetStream != null) {
+        await pc.addTrack(newTrack, targetStream);
+        final offer = await pc.createOffer({
+          'offerToReceiveAudio': false,
+          'offerToReceiveVideo': false,
+        });
+        await pc.setLocalDescription(offer);
+        await _sendSignal(
+          streamId: streamId,
+          toUserId: entry.key,
+          type: 'offer',
+          payload: {'sdp': offer.sdp},
+        );
+      }
+    }
+  }
+
+  Future<void> startRecording() async {
+    if (_role != LiveRole.broadcaster) return;
+    final stream = _localStream;
+    if (stream == null || _recorder.isRecording) return;
+    await _recorder.start(stream);
+    notifyListeners();
+  }
+
+  Future<RecordedLiveReplay?> stopRecording() async {
+    if (!_recorder.isRecording) return null;
+    final replay = await _recorder.stop();
+    notifyListeners();
+    return replay;
+  }
+
+  Future<RecordedLiveReplay?> endBroadcast() async {
+    RecordedLiveReplay? recorded;
+    if (_recorder.isRecording) {
+      try {
+        recorded = await _recorder.stop();
+      } catch (_) {}
+    }
     final stream = _currentStream;
     if (stream != null) {
       for (final viewerId in _viewerPcs.keys.toList()) {
@@ -993,6 +1150,7 @@ class LiveStreamService extends ChangeNotifier {
     }
     await _teardownMediaAndRoom();
     await refreshActiveStreams();
+    return recorded;
   }
 
   Future<void> leaveStream() async {
@@ -1018,6 +1176,11 @@ class LiveStreamService extends ChangeNotifier {
   }
 
   Future<void> _teardownMediaAndRoom({bool keepEndedNotice = false}) async {
+    if (_recorder.isRecording) {
+      try {
+        await _recorder.stop();
+      } catch (_) {}
+    }
     _pollTimer?.cancel();
     _pollTimer = null;
     _heartbeatTimer?.cancel();
