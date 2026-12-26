@@ -51,23 +51,239 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _notificationsEnabled = NotificationService.enabled;
+  bool _privacyBusy = false;
 
   @override
   void initState() {
     super.initState();
     widget.authService.addListener(_onUpdate);
     widget.appState.addListener(_onUpdate);
+    widget.feedService?.addListener(_onUpdate);
   }
 
   @override
   void dispose() {
     widget.authService.removeListener(_onUpdate);
     widget.appState.removeListener(_onUpdate);
+    widget.feedService?.removeListener(_onUpdate);
     super.dispose();
   }
 
   void _onUpdate() {
     if (mounted) setState(() {});
+  }
+
+  Future<void> _toggleAccountPrivacy(bool isPrivate) async {
+    if (_privacyBusy) return;
+    HapticFeedback.selectionClick();
+    setState(() => _privacyBusy = true);
+    try {
+      await widget.authService.setAccountPrivacy(isPrivate);
+      await widget.feedService?.refreshSocialGraph();
+    } catch (e) {
+      if (mounted) showFriendlyErrorDialog(context, e);
+    } finally {
+      if (mounted) setState(() => _privacyBusy = false);
+    }
+  }
+
+  void _openFollowRequestsSheet() {
+    final feed = widget.feedService;
+    if (feed == null) return;
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (sheetCtx) => AnimatedBuilder(
+        animation: feed,
+        builder: (ctx, _) {
+          final s = AppStrings.of(ctx);
+          final requests = feed.incomingFollowRequests;
+          final bg = CupertinoColors.systemGroupedBackground.resolveFrom(ctx);
+          final cardBg = CupertinoColors.secondarySystemGroupedBackground
+              .resolveFrom(ctx);
+          final sep = CupertinoColors.separator.resolveFrom(ctx);
+          final secondary = CupertinoColors.secondaryLabel.resolveFrom(ctx);
+          return Container(
+            height: MediaQuery.sizeOf(ctx).height * 0.58,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(20)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  const SizedBox(height: 8),
+                  Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: sep,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+                    child: Row(
+                      children: [
+                        Text(
+                          s.isTr
+                              ? 'Takip İstekleri (${requests.length})'
+                              : 'Follow Requests (${requests.length})',
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Spacer(),
+                        HigPointer(
+                          child: CupertinoButton(
+                            padding: EdgeInsets.zero,
+                            onPressed: () => Navigator.of(sheetCtx).pop(),
+                            child: Text(s.close),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(height: 0.5, color: sep),
+                  Expanded(
+                    child: requests.isEmpty
+                        ? Center(
+                            child: Text(
+                              s.isTr
+                                  ? 'Bekleyen takip isteği yok.'
+                                  : 'No pending follow requests.',
+                              style: TextStyle(fontSize: 14, color: secondary),
+                            ),
+                          )
+                        : ListView.separated(
+                            padding: const EdgeInsets.all(14),
+                            itemCount: requests.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 8),
+                            itemBuilder: (_, idx) {
+                              final req = requests[idx];
+                              final p = req.requester;
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: cardBg,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  children: [
+                                    HigAvatar(
+                                      initials: p?.initials ?? '?',
+                                      colorHex: p?.avatarColor ?? '#007AFF',
+                                      avatarUrl: p?.avatarUrl,
+                                      size: 40,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            p?.displayName ??
+                                                (s.isTr
+                                                    ? 'Kullanıcı'
+                                                    : 'User'),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 14.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          if (p != null)
+                                            Text(
+                                              '@${p.username}',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: secondary,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    HigPointer(
+                                      child: CupertinoButton(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 6,
+                                        ),
+                                        minimumSize: const Size(30, 30),
+                                        color: CupertinoColors.systemBlue,
+                                        borderRadius: BorderRadius.circular(8),
+                                        onPressed: () => feed
+                                            .respondFollowRequest(
+                                              req.requesterId,
+                                              accept: true,
+                                            )
+                                            .catchError((e) {
+                                          if (ctx.mounted) {
+                                            showFriendlyErrorDialog(ctx, e);
+                                          }
+                                        }),
+                                        child: Text(
+                                          s.isTr ? 'Onayla' : 'Accept',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: CupertinoColors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    HigPointer(
+                                      child: CupertinoButton(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 6,
+                                        ),
+                                        minimumSize: const Size(30, 30),
+                                        color: CupertinoColors
+                                            .tertiarySystemFill
+                                            .resolveFrom(ctx),
+                                        borderRadius: BorderRadius.circular(8),
+                                        onPressed: () => feed
+                                            .respondFollowRequest(
+                                              req.requesterId,
+                                              accept: false,
+                                            )
+                                            .catchError((e) {
+                                          if (ctx.mounted) {
+                                            showFriendlyErrorDialog(ctx, e);
+                                          }
+                                        }),
+                                        child: Icon(
+                                          CupertinoIcons.xmark,
+                                          size: 14,
+                                          color: CupertinoColors.label
+                                              .resolveFrom(ctx),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _openEditProfile() {
@@ -875,6 +1091,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ],
                 ),
+                if (profile != null)
+                  CupertinoListSection.insetGrouped(
+                    header: Text(s.isTr ? 'GİZLİLİK' : 'PRIVACY'),
+                    children: [
+                      HigListTile(
+                        leading: Icon(
+                          profile.isPrivate
+                              ? CupertinoIcons.lock_fill
+                              : CupertinoIcons.globe,
+                          color: profile.isPrivate
+                              ? CupertinoColors.systemIndigo
+                              : CupertinoColors.systemGreen,
+                        ),
+                        title: Text(
+                          s.isTr ? 'Gizli Hesap' : 'Private Account',
+                        ),
+                        subtitle: Text(
+                          profile.isPrivate
+                              ? (s.isTr
+                                  ? 'Gönderilerinizi, takipçilerinizi ve canlı yayınlarınızı yalnızca onaylı takipçileriniz görür.'
+                                  : 'Only approved followers can see your posts, followers list, and live streams.')
+                              : (s.isTr
+                                  ? 'Profiliniz herkese açık. Kapatınca yeni takipçiler onayınıza düşer.'
+                                  : 'Your profile is public. Turning this on requires approval for new followers.'),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        trailing: _privacyBusy
+                            ? const CupertinoActivityIndicator(radius: 10)
+                            : CupertinoSwitch(
+                                value: profile.isPrivate,
+                                onChanged: _toggleAccountPrivacy,
+                              ),
+                      ),
+                      if (widget.feedService != null)
+                        HigListTile(
+                          leading: const Icon(
+                            CupertinoIcons.person_badge_plus_fill,
+                            color: CupertinoColors.systemOrange,
+                          ),
+                          title: Text(
+                            s.isTr ? 'Takip İstekleri' : 'Follow Requests',
+                          ),
+                          additionalInfo: widget.feedService!
+                                  .incomingFollowRequests.isNotEmpty
+                              ? Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: CupertinoColors.systemRed,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    '${widget.feedService!.incomingFollowRequests.length}',
+                                    style: const TextStyle(
+                                      color: CupertinoColors.white,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                          trailing: const CupertinoListTileChevron(),
+                          onTap: _openFollowRequestsSheet,
+                        ),
+                    ],
+                  ),
                 CupertinoListSection.insetGrouped(
                   header: Text(s.supportAndModerationSection.toUpperCase()),
                   children: [

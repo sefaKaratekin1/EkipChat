@@ -15,15 +15,18 @@ import '../services/feed_audio_controller.dart';
 import '../services/feed_service.dart';
 import '../services/image_metadata_stripper.dart';
 import '../services/link_history_service.dart';
+import '../services/live_stream_service.dart';
 import '../services/video_helper.dart';
 import '../widgets/feed_music_picker.dart';
 import '../widgets/feed_post_card.dart';
 import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_avatar.dart';
+import '../widgets/hig_context_menu.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/hig_skeleton.dart';
 import '../widgets/member_tag_badge.dart';
 import '../widgets/school_selector.dart';
+import 'live_stream_screen.dart';
 import 'user_profile_screen.dart';
 
 class FeedScreen extends StatefulWidget {
@@ -32,6 +35,7 @@ class FeedScreen extends StatefulWidget {
   final FeedAudioController feedAudioController;
   final ChatService? chatService;
   final CallService? callService;
+  final LiveStreamService? liveStreamService;
 
   const FeedScreen({
     super.key,
@@ -40,6 +44,7 @@ class FeedScreen extends StatefulWidget {
     required this.feedAudioController,
     this.chatService,
     this.callService,
+    this.liveStreamService,
   });
 
   @override
@@ -68,6 +73,7 @@ class _FeedScreenState extends State<FeedScreen> {
     _scrollController.addListener(_onFeedScroll);
     widget.feedService.addListener(_onUpdate);
     widget.feedAudioController.addListener(_onAudioUpdate);
+    widget.liveStreamService?.addListener(_onUpdate);
   }
 
   @override
@@ -77,6 +83,7 @@ class _FeedScreenState extends State<FeedScreen> {
     _scrollController.dispose();
     widget.feedService.removeListener(_onUpdate);
     widget.feedAudioController.removeListener(_onAudioUpdate);
+    widget.liveStreamService?.removeListener(_onUpdate);
     super.dispose();
   }
 
@@ -1626,6 +1633,400 @@ class _FeedScreenState extends State<FeedScreen> {
     );
   }
 
+  void _openCreateActionMenu(BuildContext buttonContext) {
+    final s = AppStrings.of(buttonContext);
+    final renderObj = buttonContext.findRenderObject();
+    final box = renderObj is RenderBox ? renderObj : null;
+    final pos = box != null
+        ? box.localToGlobal(Offset(box.size.width - 256, box.size.height + 6))
+        : const Offset(16, 72);
+
+    HapticFeedback.selectionClick();
+    unawaited(
+      showHigCursorMenu(
+        context: context,
+        position: pos,
+        actions: [
+          HigContextMenuAction(
+            label: s.newPost,
+            icon: CupertinoIcons.square_pencil,
+            onPressed: () => _openCreatePostSheet(),
+          ),
+          HigContextMenuAction(
+            label: s.isTr ? 'Canlı Yayın' : 'Go Live',
+            icon: CupertinoIcons.dot_radiowaves_left_right,
+            iconColor: CupertinoColors.systemRed,
+            onPressed: _openStartLiveSheet,
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openStartLiveSheet() {
+    final live = widget.liveStreamService;
+    if (live == null) {
+      _showError(
+        AppStrings.of(context).isTr
+            ? 'Canlı yayın servisi şu an kullanılamıyor.'
+            : 'Live streaming service is currently unavailable.',
+      );
+      return;
+    }
+    final titleCtrl = TextEditingController();
+    var visibility = 'followers';
+    var scope = 'all';
+    var starting = false;
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final s = AppStrings.of(ctx);
+          final bg = CupertinoColors.systemGroupedBackground.resolveFrom(ctx);
+          final cardBg = CupertinoColors.secondarySystemGroupedBackground
+              .resolveFrom(ctx);
+          final secondary = CupertinoColors.secondaryLabel.resolveFrom(ctx);
+
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+            ),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(20)),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.separator.resolveFrom(ctx),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        const Icon(
+                          CupertinoIcons.dot_radiowaves_left_right,
+                          color: CupertinoColors.systemRed,
+                          size: 22,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          s.isTr ? 'Canlı Yayın Başlat' : 'Start Live Stream',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Spacer(),
+                        HigPointer(
+                          child: CupertinoButton(
+                            padding: EdgeInsets.zero,
+                            onPressed: starting
+                                ? null
+                                : () => Navigator.of(sheetCtx).pop(),
+                            child: Text(s.cancel),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    CupertinoTextField(
+                      controller: titleCtrl,
+                      maxLength: 120,
+                      placeholder: s.isTr
+                          ? 'Yayın başlığı (isteğe bağlı)'
+                          : 'Stream title (optional)',
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: cardBg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      s.isTr ? 'KİMLER İZLEYEBİLİR' : 'AUDIENCE',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: secondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    CupertinoSlidingSegmentedControl<String>(
+                      groupValue: visibility,
+                      onValueChanged: (v) {
+                        if (v != null) setModalState(() => visibility = v);
+                      },
+                      children: {
+                        'followers': HigSegmentLabel(
+                          s.isTr ? 'Takipçilerim' : 'Followers',
+                        ),
+                        'public': HigSegmentLabel(
+                          s.isTr ? 'Herkese Açık' : 'Public',
+                        ),
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    CupertinoSlidingSegmentedControl<String>(
+                      groupValue: scope,
+                      onValueChanged: (v) {
+                        if (v != null) setModalState(() => scope = v);
+                      },
+                      children: {
+                        'all': HigSegmentLabel(
+                          s.isTr ? 'Tamamı' : 'All Schools',
+                        ),
+                        'school': HigSegmentLabel(
+                          s.isTr ? 'Okulum' : 'My School',
+                        ),
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      s.isTr
+                          ? 'Yayın başladığında takipçilerinize "canlı yayın başlattı" bildirimi gider ve izleyici listesini canlı görebilirsiniz.'
+                          : 'When you go live, your followers receive a notification and you can view the live viewers list.',
+                      style: TextStyle(fontSize: 12, color: secondary),
+                    ),
+                    const SizedBox(height: 16),
+                    CupertinoButton(
+                      color: CupertinoColors.systemRed,
+                      borderRadius: BorderRadius.circular(12),
+                      onPressed: starting
+                          ? null
+                          : () async {
+                              setModalState(() => starting = true);
+                              final rootNav =
+                                  Navigator.of(context, rootNavigator: true);
+                              try {
+                                await live.startBroadcast(
+                                  title: titleCtrl.text,
+                                  visibility: visibility,
+                                  schoolScope: scope,
+                                );
+                                if (sheetCtx.mounted) {
+                                  Navigator.of(sheetCtx).pop();
+                                }
+                                if (!mounted) return;
+                                await _runWithSuspendedFeedAudio(
+                                  () => rootNav.push<void>(
+                                    CupertinoPageRoute<void>(
+                                      fullscreenDialog: true,
+                                      builder: (_) => LiveStreamScreen(
+                                        liveStreamService: live,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              } catch (e) {
+                                if (ctx.mounted) {
+                                  setModalState(() => starting = false);
+                                  showFriendlyErrorDialog(ctx, e);
+                                }
+                              }
+                            },
+                      child: starting
+                          ? const CupertinoActivityIndicator(
+                              color: CupertinoColors.white,
+                            )
+                          : Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const Icon(
+                                  CupertinoIcons.dot_radiowaves_left_right,
+                                  color: CupertinoColors.white,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  s.isTr
+                                      ? 'Canlı Yayını Başlat'
+                                      : 'Start Live',
+                                  style: const TextStyle(
+                                    color: CupertinoColors.white,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _joinLiveStream(LiveStreamItem stream) async {
+    final live = widget.liveStreamService;
+    if (live == null) return;
+    final rootNav = Navigator.of(context, rootNavigator: true);
+    try {
+      await live.joinStream(stream);
+      if (!mounted) return;
+      await _runWithSuspendedFeedAudio(
+        () => rootNav.push<void>(
+          CupertinoPageRoute<void>(
+            fullscreenDialog: true,
+            builder: (_) => LiveStreamScreen(liveStreamService: live),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) _showError(e);
+    }
+  }
+
+  Widget _buildLiveStreamsBar(BuildContext context) {
+    final streams = widget.liveStreamService?.activeStreams ?? const [];
+    if (streams.isEmpty) return const SizedBox.shrink();
+    final s = AppStrings.of(context);
+    final cardBg =
+        CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context);
+
+    return SizedBox(
+      height: 108,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        itemCount: streams.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 10),
+        itemBuilder: (_, idx) {
+          final stream = streams[idx];
+          final host = stream.host;
+          return HigHoverSurface(
+            onTap: () => unawaited(_joinLiveStream(stream)),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            width: 176,
+            borderRadius: BorderRadius.circular(14),
+            baseColor: cardBg,
+            border: Border.all(
+              color: CupertinoColors.systemRed.withValues(alpha: 0.45),
+              width: 1.0,
+            ),
+            child: Row(
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.center,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(2.5),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: CupertinoColors.systemRed,
+                          width: 2.2,
+                        ),
+                      ),
+                      child: HigAvatar(
+                        initials: host?.initials ?? '?',
+                        colorHex: host?.avatarColor ?? '#FF3B30',
+                        avatarUrl: host?.avatarUrl,
+                        size: 46,
+                      ),
+                    ),
+                    Positioned(
+                      bottom: -4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.systemRed,
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          s.isTr ? 'CANLI' : 'LIVE',
+                          style: const TextStyle(
+                            color: CupertinoColors.white,
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        host?.displayName ?? 'EkipChat',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (stream.title.trim().isNotEmpty)
+                        Text(
+                          stream.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: CupertinoColors.secondaryLabel
+                                .resolveFrom(context),
+                          ),
+                        ),
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          const Icon(
+                            CupertinoIcons.eye_fill,
+                            size: 11.5,
+                            color: CupertinoColors.systemRed,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            '${stream.viewerCount}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: CupertinoColors.systemRed,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildActionButtons() {
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -1642,14 +2043,16 @@ class _FeedScreenState extends State<FeedScreen> {
             ),
           ),
         ),
-        HigPointer(
-          child: CupertinoButton(
-            padding: const EdgeInsets.only(left: 4),
-            minimumSize: const Size(34, 34),
-            onPressed: () => _openCreatePostSheet(),
-            child: const Icon(
-              CupertinoIcons.add,
-              size: 28,
+        Builder(
+          builder: (btnCtx) => HigPointer(
+            child: CupertinoButton(
+              padding: const EdgeInsets.only(left: 4),
+              minimumSize: const Size(34, 34),
+              onPressed: () => _openCreateActionMenu(btnCtx),
+              child: const Icon(
+                CupertinoIcons.add,
+                size: 28,
+              ),
             ),
           ),
         ),
@@ -1847,6 +2250,18 @@ class _FeedScreenState extends State<FeedScreen> {
       double contentRight = 0,
     }) {
       return [
+        if ((widget.liveStreamService?.activeStreams ?? const []).isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                contentLeft + 16,
+                4,
+                contentRight + 16,
+                6,
+              ),
+              child: _buildLiveStreamsBar(context),
+            ),
+          ),
         if (activeHashtag != null)
           SliverToBoxAdapter(
             child: Padding(

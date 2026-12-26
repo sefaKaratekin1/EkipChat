@@ -43,6 +43,8 @@ class FeedService extends ChangeNotifier {
   final Set<String> _followingIds = {};
   final Set<String> _followerIds = {};
   final Set<String> _closeFriendIds = {};
+  final Set<String> _outgoingFollowRequestIds = {};
+  List<FollowRequestItem> _incomingFollowRequests = [];
   final Set<String> _reportedPostIds = {};
   final Map<String, Uint8List> _mediaCache = {};
   final Map<String, Uint8List> _videoCache = {};
@@ -115,6 +117,8 @@ class FeedService extends ChangeNotifier {
   Set<String> get followingIds => _followingIds;
   Set<String> get followerIds => _followerIds;
   Set<String> get closeFriendIds => _closeFriendIds;
+  Set<String> get outgoingFollowRequestIds => _outgoingFollowRequestIds;
+  List<FollowRequestItem> get incomingFollowRequests => _incomingFollowRequests;
   bool get isLoading => _isLoading;
   String? get error => _error;
   String get activeFilter => _activeFilter;
@@ -135,6 +139,8 @@ class FeedService extends ChangeNotifier {
   bool isFollowing(String userId) => _followingIds.contains(userId);
   bool isFollower(String userId) => _followerIds.contains(userId);
   bool isCloseFriend(String userId) => _closeFriendIds.contains(userId);
+  bool hasPendingFollowRequest(String userId) =>
+      _outgoingFollowRequestIds.contains(userId);
 
   String _mediaCacheKey(String postId, String fileRef) => '$postId::$fileRef';
 
@@ -286,6 +292,12 @@ class FeedService extends ChangeNotifier {
         ),
         callback: (payload) =>
             unawaited(_onRealtimeUserNotification(payload.newRecord)),
+      )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'follow_requests',
+        callback: (_) => unawaited(refreshFollowRequests()),
       )
       ..subscribe();
   }
@@ -599,6 +611,51 @@ class FeedService extends ChangeNotifier {
       _closeFriendIds
         ..clear()
         ..addAll(cfRows.map((r) => r['friend_id'] as String));
+      await refreshFollowRequests();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> refreshFollowRequests() async {
+    final myId = _myId;
+    if (myId == null) return;
+    try {
+      final outgoingRows = await _client
+          .from('follow_requests')
+          .select('target_id')
+          .eq('requester_id', myId);
+      final incomingRows = await _client
+          .from('follow_requests')
+          .select('requester_id, target_id, created_at')
+          .eq('target_id', myId)
+          .order('created_at', ascending: false);
+
+      final requesterIds = incomingRows
+          .map((r) => r['requester_id'] as String? ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList();
+      final profilesMap = <String, UserProfile>{};
+      if (requesterIds.isNotEmpty) {
+        final profiles = await loadProfilesByIds(requesterIds);
+        for (final p in profiles) {
+          profilesMap[p.id] = p;
+        }
+      }
+
+      _outgoingFollowRequestIds
+        ..clear()
+        ..addAll(outgoingRows.map((r) => r['target_id'] as String));
+      _incomingFollowRequests = incomingRows.map((r) {
+        final reqId = r['requester_id'] as String? ?? '';
+        return FollowRequestItem(
+          requesterId: reqId,
+          targetId: r['target_id'] as String? ?? myId,
+          createdAt: DateTime.tryParse(r['created_at'] as String? ?? '') ??
+              DateTime.now(),
+          requester: profilesMap[reqId],
+        );
+      }).toList();
       notifyListeners();
     } catch (_) {}
   }
@@ -1190,41 +1247,91 @@ class FeedService extends ChangeNotifier {
     }
   }
 
-  Future<void> toggleFollow(String targetUserId) async {
+  Future<String> toggleFollow(String targetUserId) async {
     final myId = _myId;
-    if (myId == null || targetUserId == myId) return;
+    if (myId == null || targetUserId == myId) return 'none';
 
-    final nextFollow = !_followingIds.contains(targetUserId);
-    if (nextFollow) {
-      _followingIds.add(targetUserId);
-    } else {
-      _followingIds.remove(targetUserId);
-    }
-    notifyListeners();
+    final wasFollowing = _followingIds.contains(targetUserId);
+    final wasRequested = _outgoingFollowRequestIds.contains(targetUserId);
 
     try {
-      if (nextFollow) {
-        await _client.from('user_follows').insert({
-          'follower_id': myId,
-          'following_id': targetUserId,
-        });
-      } else {
-        await _client
-            .from('user_follows')
-            .delete()
-            .eq('follower_id', myId)
-            .eq('following_id', targetUserId);
-      }
-      await refreshFeed();
-    } catch (_) {
-      if (nextFollow) {
+      if (wasFollowing || wasRequested) {
         _followingIds.remove(targetUserId);
+        _outgoingFollowRequestIds.remove(targetUserId);
+        notifyListeners();
+        await _client.rpc(
+          'unfollow_or_cancel_request',
+          params: {'p_target_id': targetUserId},
+        );
+        await refreshFeed();
+        return 'none';
       } else {
+        final res = await _client.rpc(
+          'follow_or_request_user',
+          params: {'p_target_id': targetUserId},
+        );
+        final status = res is Map
+            ? (res['status'] as String? ?? 'following')
+            : 'following';
+        if (status == 'requested') {
+          _outgoingFollowRequestIds.add(targetUserId);
+          _followingIds.remove(targetUserId);
+        } else {
+          _followingIds.add(targetUserId);
+          _outgoingFollowRequestIds.remove(targetUserId);
+        }
+        notifyListeners();
+        await refreshFeed();
+        return status;
+      }
+    } catch (_) {
+      if (wasFollowing) {
         _followingIds.add(targetUserId);
+      } else {
+        _followingIds.remove(targetUserId);
+      }
+      if (wasRequested) {
+        _outgoingFollowRequestIds.add(targetUserId);
+      } else {
+        _outgoingFollowRequestIds.remove(targetUserId);
       }
       notifyListeners();
       rethrow;
     }
+  }
+
+  Future<void> respondFollowRequest(
+    String requesterId, {
+    required bool accept,
+  }) async {
+    await _client.rpc(
+      'respond_follow_request',
+      params: {
+        'p_requester_id': requesterId,
+        'p_accept': accept,
+      },
+    );
+    await refreshSocialGraph();
+  }
+
+  Future<List<UserProfile>> loadProfileConnections(
+    String userId,
+    String kind,
+  ) async {
+    final res = await _client.rpc(
+      'get_profile_connections',
+      params: {
+        'p_user_id': userId,
+        'p_kind': kind,
+      },
+    );
+    if (res is List) {
+      return res
+          .whereType<Map>()
+          .map((m) => UserProfile.fromMap(Map<String, dynamic>.from(m)))
+          .toList();
+    }
+    return const [];
   }
 
   Future<void> toggleCloseFriend(String friendUserId) async {

@@ -9,6 +9,7 @@ import '../services/call_service.dart';
 import '../services/chat_service.dart';
 import '../services/feed_audio_controller.dart';
 import '../services/feed_service.dart';
+import '../services/live_stream_service.dart';
 import '../services/notification_service.dart';
 import '../services/push_service.dart';
 import '../services/support_service.dart';
@@ -45,6 +46,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   late final ChatService _chatService;
   late final CallService _callService;
   late final FeedService _feedService;
+  late final LiveStreamService _liveStreamService;
   late final FeedAudioController _feedAudioController;
   final CupertinoTabController _mobileTabController =
       CupertinoTabController(initialIndex: 0);
@@ -75,11 +77,13 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     );
     _feedService = FeedService(authService: widget.authService);
     _feedService.onSocialNotification = _showSocialBanner;
+    _liveStreamService = LiveStreamService(authService: widget.authService);
     _feedAudioController = FeedAudioController();
     _mobileTabController.addListener(_onMobileTabChanged);
     _chatService.addListener(_onStateChanged);
     _callService.addListener(_onStateChanged);
     _feedService.addListener(_onStateChanged);
+    _liveStreamService.addListener(_onStateChanged);
     _boot();
   }
 
@@ -110,6 +114,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
       unawaited(_chatService.refreshConversations());
       unawaited(_callService.refreshCallHistory());
       unawaited(_feedService.refreshFeed());
+      unawaited(_liveStreamService.refreshActiveStreams());
       unawaited(PushService.syncTokenForCurrentUser());
       if (widget.authService.currentProfile?.isModerator == true) {
         unawaited(_checkOpenModTickets());
@@ -121,6 +126,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     await _chatService.initialize();
     await _callService.initialize();
     unawaited(_feedService.initialize());
+    unawaited(_liveStreamService.initialize());
     _scheduleCallOverlaySync();
     unawaited(PushService.syncTokenForCurrentUser());
     if (widget.authService.currentProfile?.isModerator == true) {
@@ -266,10 +272,12 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     _socialBannerHideTimer?.cancel();
     _chatService.removeListener(_onStateChanged);
     _callService.removeListener(_onStateChanged);
+    _liveStreamService.removeListener(_onStateChanged);
     _feedService.removeListener(_onStateChanged);
     _mobileTabController.removeListener(_onMobileTabChanged);
     _mobileTabController.dispose();
     _feedAudioController.dispose();
+    _liveStreamService.dispose();
     _feedService.dispose();
     _callService.dispose();
     _chatService.dispose();
@@ -583,6 +591,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
           feedAudioController: _feedAudioController,
           chatService: _chatService,
           callService: _callService,
+          liveStreamService: _liveStreamService,
         );
       case 1:
         content = Row(
@@ -937,6 +946,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                   feedAudioController: _feedAudioController,
                   chatService: _chatService,
                   callService: _callService,
+                  liveStreamService: _liveStreamService,
                 );
               case 1:
                 return ChatsListScreen(

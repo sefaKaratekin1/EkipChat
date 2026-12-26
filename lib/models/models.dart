@@ -11,6 +11,7 @@ class UserProfile {
   final int? memberNumber;
   final bool isModerator;
   final String? schoolCode;
+  final bool isPrivate;
   final String identityDhPub;
   final String identitySignPub;
   final DateTime lastSeenAt;
@@ -25,6 +26,7 @@ class UserProfile {
     this.memberNumber,
     this.isModerator = false,
     this.schoolCode,
+    this.isPrivate = false,
     required this.identityDhPub,
     required this.identitySignPub,
     required this.lastSeenAt,
@@ -43,6 +45,7 @@ class UserProfile {
       memberNumber: (map['member_number'] as num?)?.toInt(),
       isModerator: map['is_moderator'] as bool? ?? false,
       schoolCode: (rawSchool != null && rawSchool.isNotEmpty) ? rawSchool : null,
+      isPrivate: map['is_private'] as bool? ?? false,
       identityDhPub: map['identity_dh_pub'] as String? ?? '',
       identitySignPub: map['identity_sign_pub'] as String? ?? '',
       lastSeenAt: DateTime.tryParse(map['last_seen_at'] as String? ?? '') ??
@@ -59,6 +62,7 @@ class UserProfile {
     int? memberNumber,
     bool? isModerator,
     String? schoolCode,
+    bool? isPrivate,
     DateTime? lastSeenAt,
   }) {
     return UserProfile(
@@ -71,6 +75,7 @@ class UserProfile {
       memberNumber: memberNumber ?? this.memberNumber,
       isModerator: isModerator ?? this.isModerator,
       schoolCode: schoolCode ?? this.schoolCode,
+      isPrivate: isPrivate ?? this.isPrivate,
       identityDhPub: identityDhPub,
       identitySignPub: identitySignPub,
       lastSeenAt: lastSeenAt ?? this.lastSeenAt,
@@ -1498,11 +1503,19 @@ class ProfileSocialStats {
   final int postCount;
   final int followerCount;
   final int followingCount;
+  final bool isPrivate;
+  final bool canViewContent;
+  final bool isRequested;
+  final int pendingRequestCount;
 
   const ProfileSocialStats({
     this.postCount = 0,
     this.followerCount = 0,
     this.followingCount = 0,
+    this.isPrivate = false,
+    this.canViewContent = true,
+    this.isRequested = false,
+    this.pendingRequestCount = 0,
   });
 
   factory ProfileSocialStats.fromMap(Map<String, dynamic> map) {
@@ -1510,6 +1523,182 @@ class ProfileSocialStats {
       postCount: (map['post_count'] as num?)?.toInt() ?? 0,
       followerCount: (map['follower_count'] as num?)?.toInt() ?? 0,
       followingCount: (map['following_count'] as num?)?.toInt() ?? 0,
+      isPrivate: map['is_private'] as bool? ?? false,
+      canViewContent: map['can_view_content'] as bool? ?? true,
+      isRequested: map['is_requested'] as bool? ?? false,
+      pendingRequestCount: (map['pending_request_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class FollowRequestItem {
+  final String requesterId;
+  final String targetId;
+  final DateTime createdAt;
+  final UserProfile? requester;
+
+  const FollowRequestItem({
+    required this.requesterId,
+    required this.targetId,
+    required this.createdAt,
+    this.requester,
+  });
+
+  factory FollowRequestItem.fromMap(Map<String, dynamic> map) {
+    final profileRaw = map['profiles'];
+    return FollowRequestItem(
+      requesterId: map['requester_id'] as String? ?? '',
+      targetId: map['target_id'] as String? ?? '',
+      createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
+          DateTime.now(),
+      requester: profileRaw is Map<String, dynamic>
+          ? UserProfile.fromMap(profileRaw)
+          : (profileRaw is Map
+              ? UserProfile.fromMap(Map<String, dynamic>.from(profileRaw))
+              : null),
+    );
+  }
+}
+
+class LiveStreamItem {
+  final String id;
+  final String hostId;
+  final String title;
+  final String visibility; // 'public' | 'followers'
+  final String schoolScope; // 'all' | 'school'
+  final String? schoolCode;
+  final String status; // 'live' | 'ended'
+  final int viewerCount;
+  final DateTime startedAt;
+  final DateTime? endedAt;
+  final UserProfile? host;
+
+  const LiveStreamItem({
+    required this.id,
+    required this.hostId,
+    required this.title,
+    required this.visibility,
+    required this.schoolScope,
+    this.schoolCode,
+    required this.status,
+    required this.viewerCount,
+    required this.startedAt,
+    this.endedAt,
+    this.host,
+  });
+
+  bool get isLive => status == 'live';
+
+  factory LiveStreamItem.fromMap(Map<String, dynamic> map) {
+    final profileRaw = map['profiles'];
+    final rawSchool = (map['school_code'] as String?)?.trim().toLowerCase();
+    return LiveStreamItem(
+      id: map['id'] as String? ?? '',
+      hostId: map['host_id'] as String? ?? '',
+      title: map['title'] as String? ?? '',
+      visibility: map['visibility'] as String? ?? 'followers',
+      schoolScope: map['school_scope'] as String? ?? 'all',
+      schoolCode: (rawSchool != null && rawSchool.isNotEmpty) ? rawSchool : null,
+      status: map['status'] as String? ?? 'live',
+      viewerCount: (map['viewer_count'] as num?)?.toInt() ?? 0,
+      startedAt: DateTime.tryParse(map['started_at'] as String? ?? '') ??
+          DateTime.now(),
+      endedAt: DateTime.tryParse(map['ended_at'] as String? ?? ''),
+      host: profileRaw is Map<String, dynamic>
+          ? UserProfile.fromMap(profileRaw)
+          : (profileRaw is Map
+              ? UserProfile.fromMap(Map<String, dynamic>.from(profileRaw))
+              : null),
+    );
+  }
+
+  LiveStreamItem copyWith({
+    String? title,
+    String? status,
+    int? viewerCount,
+    DateTime? endedAt,
+    UserProfile? host,
+  }) {
+    return LiveStreamItem(
+      id: id,
+      hostId: hostId,
+      title: title ?? this.title,
+      visibility: visibility,
+      schoolScope: schoolScope,
+      schoolCode: schoolCode,
+      status: status ?? this.status,
+      viewerCount: viewerCount ?? this.viewerCount,
+      startedAt: startedAt,
+      endedAt: endedAt ?? this.endedAt,
+      host: host ?? this.host,
+    );
+  }
+}
+
+class LiveStreamViewerItem {
+  final String streamId;
+  final String viewerId;
+  final DateTime joinedAt;
+  final DateTime lastSeenAt;
+  final UserProfile? profile;
+
+  const LiveStreamViewerItem({
+    required this.streamId,
+    required this.viewerId,
+    required this.joinedAt,
+    required this.lastSeenAt,
+    this.profile,
+  });
+
+  factory LiveStreamViewerItem.fromMap(Map<String, dynamic> map) {
+    final profileRaw = map['profiles'];
+    return LiveStreamViewerItem(
+      streamId: map['stream_id'] as String? ?? '',
+      viewerId: map['viewer_id'] as String? ?? '',
+      joinedAt: DateTime.tryParse(map['joined_at'] as String? ?? '') ??
+          DateTime.now(),
+      lastSeenAt: DateTime.tryParse(map['last_seen_at'] as String? ?? '') ??
+          DateTime.now(),
+      profile: profileRaw is Map<String, dynamic>
+          ? UserProfile.fromMap(profileRaw)
+          : (profileRaw is Map
+              ? UserProfile.fromMap(Map<String, dynamic>.from(profileRaw))
+              : null),
+    );
+  }
+}
+
+class LiveStreamMessageItem {
+  final String id;
+  final String streamId;
+  final String authorId;
+  final String body;
+  final DateTime createdAt;
+  final UserProfile? author;
+
+  const LiveStreamMessageItem({
+    required this.id,
+    required this.streamId,
+    required this.authorId,
+    required this.body,
+    required this.createdAt,
+    this.author,
+  });
+
+  factory LiveStreamMessageItem.fromMap(Map<String, dynamic> map) {
+    final profileRaw = map['profiles'];
+    return LiveStreamMessageItem(
+      id: map['id'] as String? ?? '',
+      streamId: map['stream_id'] as String? ?? '',
+      authorId: map['author_id'] as String? ?? '',
+      body: map['body'] as String? ?? '',
+      createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
+          DateTime.now(),
+      author: profileRaw is Map<String, dynamic>
+          ? UserProfile.fromMap(profileRaw)
+          : (profileRaw is Map
+              ? UserProfile.fromMap(Map<String, dynamic>.from(profileRaw))
+              : null),
     );
   }
 }

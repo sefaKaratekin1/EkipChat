@@ -1,0 +1,928 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../config/app_config.dart';
+import '../models/models.dart';
+import 'auth_service.dart';
+import 'profanity_filter_service.dart';
+
+enum LiveRole { none, broadcaster, viewer }
+
+/// Manages WebRTC 1-to-N live streaming sessions, active streams discovery,
+/// live viewers list (for the broadcaster), ephemeral SDP/ICE signaling, and live chat.
+class LiveStreamService extends ChangeNotifier {
+  final AuthService authService;
+
+  LiveStreamService({required this.authService});
+
+  static const int maxBroadcastPeers = 25;
+
+  SupabaseClient get _client => Supabase.instance.client;
+  String? get _myId => authService.currentProfile?.id;
+
+  RealtimeChannel? _streamsListChannel;
+  RealtimeChannel? _roomChannel;
+  Timer? _pollTimer;
+  Timer? _heartbeatTimer;
+
+  List<LiveStreamItem> _activeStreams = [];
+  LiveRole _role = LiveRole.none;
+  LiveStreamItem? _currentStream;
+  List<LiveStreamViewerItem> _viewers = [];
+  List<LiveStreamMessageItem> _messages = [];
+  final Map<String, UserProfile> _profileCache = {};
+
+  MediaStream? _localStream;
+  final RTCVideoRenderer localRenderer = RTCVideoRenderer();
+  final RTCVideoRenderer remoteRenderer = RTCVideoRenderer();
+  bool _localRendererReady = false;
+  bool _remoteRendererReady = false;
+
+  // Broadcaster: viewerId -> send-only peer connection
+  final Map<String, RTCPeerConnection> _viewerPcs = {};
+  final Map<String, bool> _viewerRemoteDescSet = {};
+  final Map<String, List<RTCIceCandidate>> _viewerPendingIce = {};
+
+  // Viewer: single receive-only peer connection to host
+  RTCPeerConnection? _hostPc;
+  bool _hostRemoteDescSet = false;
+  final List<RTCIceCandidate> _hostPendingIce = [];
+
+  final Set<String> _processedSignalIds = {};
+  bool _isMuted = false;
+  bool _viewerAudioMuted = false;
+  bool _isFrontCamera = true;
+  bool _hasRemoteVideo = false;
+  bool _isConnecting = false;
+  bool _streamEndedNotice = false;
+  String? _statusMessage;
+
+  List<LiveStreamItem> get activeStreams => _activeStreams;
+  LiveRole get role => _role;
+  LiveStreamItem? get currentStream => _currentStream;
+  List<LiveStreamViewerItem> get viewers => _viewers;
+  List<LiveStreamMessageItem> get messages => _messages;
+  bool get isMuted => _isMuted;
+  bool get viewerAudioMuted => _viewerAudioMuted;
+  bool get isFrontCamera => _isFrontCamera;
+  bool get hasRemoteVideo => _hasRemoteVideo;
+  bool get isConnecting => _isConnecting;
+  bool get streamEndedNotice => _streamEndedNotice;
+  String? get statusMessage => _statusMessage;
+  bool get isInStream => _role != LiveRole.none && _currentStream != null;
+
+  int get liveViewerCount => _viewers.isNotEmpty
+      ? _viewers.length
+      : (_currentStream?.viewerCount ?? 0);
+
+  Future<void> initialize() async {
+    await refreshActiveStreams();
+    _listenForActiveStreams();
+  }
+
+  void _listenForActiveStreams() {
+    _streamsListChannel?.unsubscribe();
+    final myId = _myId;
+    if (myId == null) return;
+
+    _streamsListChannel = _client.channel('ekipchat-live-streams-$myId')
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'live_streams',
+        callback: (payload) {
+          unawaited(refreshActiveStreams());
+          final rec = payload.newRecord;
+          if (_currentStream != null &&
+              rec.isNotEmpty &&
+              rec['id'] == _currentStream!.id) {
+            final nextStatus = rec['status'] as String? ?? 'live';
+            final nextCount =
+                (rec['viewer_count'] as num?)?.toInt() ?? _currentStream!.viewerCount;
+            _currentStream = _currentStream!.copyWith(
+              status: nextStatus,
+              viewerCount: nextCount,
+            );
+            if (nextStatus == 'ended' && _role == LiveRole.viewer) {
+              _streamEndedNotice = true;
+              unawaited(_teardownMediaAndRoom(keepEndedNotice: true));
+            }
+            notifyListeners();
+          }
+        },
+      )
+      ..subscribe();
+  }
+
+  Future<Map<String, UserProfile>> _hydrateProfiles(Iterable<String> ids) async {
+    final missing = ids
+        .where((id) => id.isNotEmpty && !_profileCache.containsKey(id))
+        .toSet()
+        .toList();
+    if (missing.isNotEmpty) {
+      try {
+        final rows = await _client
+            .from('profiles')
+            .select(AuthService.publicProfileColumns)
+            .inFilter('id', missing);
+        for (final raw in rows) {
+          final p = UserProfile.fromMap(Map<String, dynamic>.from(raw as Map));
+          _profileCache[p.id] = p;
+        }
+      } catch (_) {}
+    }
+    return _profileCache;
+  }
+
+  Future<void> refreshActiveStreams() async {
+    final myId = _myId;
+    if (myId == null) return;
+    try {
+      final rows = await _client
+          .from('live_streams')
+          .select()
+          .eq('status', 'live')
+          .order('started_at', ascending: false)
+          .limit(30);
+      final list = rows
+          .map((r) => Map<String, dynamic>.from(r as Map))
+          .toList();
+      final hostIds = list.map((r) => r['host_id'] as String? ?? '');
+      final profiles = await _hydrateProfiles(hostIds);
+      _activeStreams = list.map((r) {
+        final hostId = r['host_id'] as String? ?? '';
+        return LiveStreamItem.fromMap(r).copyWith(host: profiles[hostId]);
+      }).toList();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _ensureRenderersInitialized() async {
+    if (!_localRendererReady) {
+      await localRenderer.initialize();
+      _localRendererReady = true;
+    }
+    if (!_remoteRendererReady) {
+      await remoteRenderer.initialize();
+      _remoteRendererReady = true;
+    }
+  }
+
+  Future<void> _requestBroadcastPermissions() async {
+    if (kIsWeb) return;
+    final statuses = await [
+      Permission.camera,
+      Permission.microphone,
+    ].request();
+    final cam = statuses[Permission.camera];
+    final mic = statuses[Permission.microphone];
+    if (cam == PermissionStatus.permanentlyDenied ||
+        mic == PermissionStatus.permanentlyDenied) {
+      throw StateError(
+        'Canlı yayın için kamera ve mikrofon izni gerekli. Lütfen ayarlardan izin verin.',
+      );
+    }
+    if (cam != PermissionStatus.granted || mic != PermissionStatus.granted) {
+      throw StateError('Canlı yayın için kamera ve mikrofon izni verilmedi.');
+    }
+  }
+
+  Map<String, dynamic> _videoConstraints({required bool hd}) {
+    return {
+      'facingMode': _isFrontCamera ? 'user' : 'environment',
+      'width': {'ideal': hd ? 1280 : 640},
+      'height': {'ideal': hd ? 720 : 480},
+      'frameRate': {'ideal': hd ? 30 : 24, 'max': 30},
+    };
+  }
+
+  Future<void> startBroadcast({
+    required String title,
+    required String visibility,
+    required String schoolScope,
+  }) async {
+    final me = authService.currentProfile;
+    if (me == null) {
+      throw StateError('Oturum açmanız gerekiyor.');
+    }
+    final cleanTitle = title.trim();
+    if (cleanTitle.isNotEmpty) {
+      final check = ProfanityFilterService.checkBlockedContent(cleanTitle);
+      if (check.isBlocked) {
+        throw StateError(
+          check.reason ?? 'Başlık uygunsuz ifade içeriyor.',
+        );
+      }
+    }
+
+    await _teardownMediaAndRoom();
+    _isConnecting = true;
+    _statusMessage = null;
+    _streamEndedNotice = false;
+    notifyListeners();
+
+    try {
+      await _requestBroadcastPermissions();
+      await _ensureRenderersInitialized();
+
+      final audioConstraints = {
+        'echoCancellation': true,
+        'noiseSuppression': true,
+        'autoGainControl': true,
+      };
+      try {
+        _localStream = await navigator.mediaDevices.getUserMedia({
+          'audio': audioConstraints,
+          'video': _videoConstraints(hd: true),
+        });
+      } catch (_) {
+        _localStream = await navigator.mediaDevices.getUserMedia({
+          'audio': audioConstraints,
+          'video': _videoConstraints(hd: false),
+        });
+      }
+      localRenderer.srcObject = _localStream;
+      _isMuted = false;
+
+      final res = await _client.rpc(
+        'start_live_stream',
+        params: {
+          'p_title': cleanTitle,
+          'p_visibility': visibility,
+          'p_school_scope': schoolScope,
+        },
+      );
+      final map = Map<String, dynamic>.from(res as Map);
+      final stream = LiveStreamItem.fromMap(map).copyWith(host: me);
+      _role = LiveRole.broadcaster;
+      _currentStream = stream;
+      _viewers = [];
+      _messages = [];
+      _processedSignalIds.clear();
+      _isConnecting = false;
+      notifyListeners();
+
+      _subscribeToRoom(stream.id);
+      await _refreshRoomData(stream.id);
+      await refreshActiveStreams();
+    } catch (e) {
+      await _teardownMediaAndRoom();
+      rethrow;
+    }
+  }
+
+  Future<void> joinStream(LiveStreamItem stream) async {
+    final myId = _myId;
+    if (myId == null) {
+      throw StateError('Oturum açmanız gerekiyor.');
+    }
+
+    await _teardownMediaAndRoom();
+    _isConnecting = true;
+    _hasRemoteVideo = false;
+    _viewerAudioMuted = false;
+    _streamEndedNotice = false;
+    _statusMessage = null;
+    notifyListeners();
+
+    try {
+      await _ensureRenderersInitialized();
+      if (!kIsWeb) {
+        try {
+          await Helper.setSpeakerphoneOn(true);
+        } catch (_) {}
+      }
+
+      final res = await _client.rpc(
+        'join_live_stream',
+        params: {'p_stream_id': stream.id},
+      );
+      final map = Map<String, dynamic>.from(res as Map);
+      final joined = LiveStreamItem.fromMap(map).copyWith(host: stream.host);
+
+      _role = LiveRole.viewer;
+      _currentStream = joined;
+      _viewers = [];
+      _messages = [];
+      _processedSignalIds.clear();
+      notifyListeners();
+
+      _subscribeToRoom(joined.id);
+      await _refreshRoomData(joined.id);
+
+      // Signal broadcaster that this viewer is ready to receive an SDP offer
+      await _sendSignal(
+        streamId: joined.id,
+        toUserId: joined.hostId,
+        type: 'viewer_ready',
+        payload: {'ts': DateTime.now().millisecondsSinceEpoch},
+      );
+
+      _heartbeatTimer?.cancel();
+      _heartbeatTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+        if (_role == LiveRole.viewer && _currentStream != null) {
+          unawaited(_touchViewerHeartbeat(_currentStream!.id));
+        }
+      });
+    } catch (e) {
+      await _teardownMediaAndRoom();
+      rethrow;
+    }
+  }
+
+  Future<void> _touchViewerHeartbeat(String streamId) async {
+    final myId = _myId;
+    if (myId == null) return;
+    try {
+      await _client
+          .from('live_stream_viewers')
+          .update({'last_seen_at': DateTime.now().toUtc().toIso8601String()})
+          .eq('stream_id', streamId)
+          .eq('viewer_id', myId);
+    } catch (_) {}
+  }
+
+  void _subscribeToRoom(String streamId) {
+    _roomChannel?.unsubscribe();
+    final myId = _myId;
+    if (myId == null) return;
+
+    _roomChannel = _client.channel('ekipchat-live-room-$streamId-$myId')
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.insert,
+        schema: 'public',
+        table: 'live_stream_signals',
+        filter: PostgresChangeFilter(
+          type: PostgresChangeFilterType.eq,
+          column: 'to_user_id',
+          value: myId,
+        ),
+        callback: (payload) => unawaited(_handleSignalRow(payload.newRecord)),
+      )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'live_stream_viewers',
+        filter: PostgresChangeFilter(
+          type: PostgresChangeFilterType.eq,
+          column: 'stream_id',
+          value: streamId,
+        ),
+        callback: (_) => unawaited(_refreshViewers(streamId)),
+      )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.insert,
+        schema: 'public',
+        table: 'live_stream_messages',
+        filter: PostgresChangeFilter(
+          type: PostgresChangeFilterType.eq,
+          column: 'stream_id',
+          value: streamId,
+        ),
+        callback: (_) => unawaited(_refreshMessages(streamId)),
+      )
+      ..subscribe();
+
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) {
+      final active = _currentStream;
+      if (active == null || _role == LiveRole.none) return;
+      unawaited(_pollSignals(active.id));
+      if (_role == LiveRole.broadcaster) {
+        unawaited(_refreshViewers(active.id));
+      }
+    });
+  }
+
+  Future<void> _refreshRoomData(String streamId) async {
+    await Future.wait([
+      _refreshViewers(streamId),
+      _refreshMessages(streamId),
+      _pollSignals(streamId),
+    ]);
+  }
+
+  Future<void> _refreshViewers(String streamId) async {
+    if (_currentStream?.id != streamId) return;
+    if (_role != LiveRole.broadcaster &&
+        authService.currentProfile?.isModerator != true) {
+      return;
+    }
+    try {
+      final rows = await _client
+          .from('live_stream_viewers')
+          .select()
+          .eq('stream_id', streamId)
+          .isFilter('left_at', null)
+          .order('joined_at', ascending: false);
+      final list = rows
+          .map((r) => Map<String, dynamic>.from(r as Map))
+          .where((r) => r['viewer_id'] != _currentStream?.hostId)
+          .toList();
+      final profiles = await _hydrateProfiles(
+        list.map((r) => r['viewer_id'] as String? ?? ''),
+      );
+      _viewers = list.map((r) {
+        final vId = r['viewer_id'] as String? ?? '';
+        return LiveStreamViewerItem(
+          streamId: streamId,
+          viewerId: vId,
+          joinedAt: DateTime.tryParse(r['joined_at'] as String? ?? '') ??
+              DateTime.now(),
+          lastSeenAt: DateTime.tryParse(r['last_seen_at'] as String? ?? '') ??
+              DateTime.now(),
+          profile: profiles[vId],
+        );
+      }).toList();
+      if (_currentStream != null) {
+        _currentStream = _currentStream!.copyWith(viewerCount: _viewers.length);
+      }
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _refreshMessages(String streamId) async {
+    if (_currentStream?.id != streamId) return;
+    try {
+      final rows = await _client
+          .from('live_stream_messages')
+          .select()
+          .eq('stream_id', streamId)
+          .order('created_at', ascending: false)
+          .limit(60);
+      final list = rows
+          .map((r) => Map<String, dynamic>.from(r as Map))
+          .toList()
+          .reversed
+          .toList();
+      final profiles = await _hydrateProfiles(
+        list.map((r) => r['author_id'] as String? ?? ''),
+      );
+      _messages = list.map((r) {
+        final authorId = r['author_id'] as String? ?? '';
+        return LiveStreamMessageItem(
+          id: r['id'] as String? ?? '',
+          streamId: streamId,
+          authorId: authorId,
+          body: r['body'] as String? ?? '',
+          createdAt: DateTime.tryParse(r['created_at'] as String? ?? '') ??
+              DateTime.now(),
+          author: profiles[authorId],
+        );
+      }).toList();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _pollSignals(String streamId) async {
+    final myId = _myId;
+    if (myId == null) return;
+    try {
+      final rows = await _client
+          .from('live_stream_signals')
+          .select()
+          .eq('stream_id', streamId)
+          .eq('to_user_id', myId)
+          .order('created_at', ascending: true)
+          .limit(50);
+      for (final raw in rows) {
+        await _handleSignalRow(Map<String, dynamic>.from(raw as Map));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _sendSignal({
+    required String streamId,
+    required String toUserId,
+    required String type,
+    required Map<String, dynamic> payload,
+  }) async {
+    final myId = _myId;
+    if (myId == null || toUserId == myId) return;
+    try {
+      await _client.from('live_stream_signals').insert({
+        'stream_id': streamId,
+        'from_user_id': myId,
+        'to_user_id': toUserId,
+        'signal_type': type,
+        'payload': payload,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _handleSignalRow(Map<String, dynamic> row) async {
+    if (row.isEmpty) return;
+    final id = row['id'] as String? ?? '';
+    final streamId = row['stream_id'] as String? ?? '';
+    if (streamId != _currentStream?.id) return;
+    if (id.isNotEmpty && !_processedSignalIds.add(id)) return;
+
+    final fromUserId = row['from_user_id'] as String? ?? '';
+    final type = row['signal_type'] as String? ?? '';
+    final rawPayload = row['payload'];
+    final payload = rawPayload is Map
+        ? Map<String, dynamic>.from(rawPayload)
+        : const <String, dynamic>{};
+
+    if (id.isNotEmpty) {
+      unawaited(_deleteSignalSafely(id));
+    }
+
+    if (_role == LiveRole.broadcaster) {
+      await _handleBroadcasterSignal(streamId, fromUserId, type, payload);
+    } else if (_role == LiveRole.viewer) {
+      await _handleViewerSignal(streamId, fromUserId, type, payload);
+    }
+  }
+
+  Future<void> _deleteSignalSafely(String id) async {
+    try {
+      await _client.from('live_stream_signals').delete().eq('id', id);
+    } catch (_) {}
+  }
+
+  Future<void> _handleBroadcasterSignal(
+    String streamId,
+    String viewerId,
+    String type,
+    Map<String, dynamic> payload,
+  ) async {
+    if (type == 'viewer_ready') {
+      if (_viewerPcs.length >= maxBroadcastPeers &&
+          !_viewerPcs.containsKey(viewerId)) {
+        return;
+      }
+      await _createOfferForViewer(streamId, viewerId);
+      await _refreshViewers(streamId);
+    } else if (type == 'answer') {
+      final pc = _viewerPcs[viewerId];
+      final sdp = payload['sdp'] as String?;
+      if (pc != null && sdp != null) {
+        await pc.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
+        _viewerRemoteDescSet[viewerId] = true;
+        final pending = _viewerPendingIce.remove(viewerId) ?? const [];
+        for (final cand in pending) {
+          try {
+            await pc.addCandidate(cand);
+          } catch (_) {}
+        }
+      }
+    } else if (type == 'ice') {
+      final candMap = payload['candidate'];
+      if (candMap is Map) {
+        final cand = RTCIceCandidate(
+          candMap['candidate'] as String? ?? '',
+          candMap['sdpMid'] as String?,
+          (candMap['sdpMLineIndex'] as num?)?.toInt(),
+        );
+        final pc = _viewerPcs[viewerId];
+        if (pc != null && (_viewerRemoteDescSet[viewerId] == true)) {
+          try {
+            await pc.addCandidate(cand);
+          } catch (_) {}
+        } else {
+          _viewerPendingIce.putIfAbsent(viewerId, () => []).add(cand);
+        }
+      }
+    } else if (type == 'bye') {
+      await _closeViewerPc(viewerId);
+      await _refreshViewers(streamId);
+    }
+  }
+
+  Future<void> _createOfferForViewer(String streamId, String viewerId) async {
+    await _closeViewerPc(viewerId);
+    final stream = _localStream;
+    if (stream == null) return;
+
+    final pc = await createPeerConnection({
+      'iceServers': AppConfig.iceServers,
+      'sdpSemantics': 'unified-plan',
+      'iceCandidatePoolSize': 6,
+    });
+    _viewerPcs[viewerId] = pc;
+    _viewerRemoteDescSet[viewerId] = false;
+
+    for (final track in stream.getTracks()) {
+      await pc.addTrack(track, stream);
+    }
+
+    pc.onIceCandidate = (cand) {
+      if (cand.candidate == null || cand.candidate!.isEmpty) return;
+      unawaited(
+        _sendSignal(
+          streamId: streamId,
+          toUserId: viewerId,
+          type: 'ice',
+          payload: {
+            'candidate': {
+              'candidate': cand.candidate,
+              'sdpMid': cand.sdpMid,
+              'sdpMLineIndex': cand.sdpMLineIndex,
+            },
+          },
+        ),
+      );
+    };
+
+    pc.onConnectionState = (state) {
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateClosed ||
+          state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
+        unawaited(_closeViewerPc(viewerId));
+      }
+    };
+
+    final offer = await pc.createOffer({
+      'offerToReceiveAudio': false,
+      'offerToReceiveVideo': false,
+    });
+    await pc.setLocalDescription(offer);
+    await _sendSignal(
+      streamId: streamId,
+      toUserId: viewerId,
+      type: 'offer',
+      payload: {'sdp': offer.sdp},
+    );
+  }
+
+  Future<void> _closeViewerPc(String viewerId) async {
+    final pc = _viewerPcs.remove(viewerId);
+    _viewerRemoteDescSet.remove(viewerId);
+    _viewerPendingIce.remove(viewerId);
+    if (pc != null) {
+      try {
+        await pc.close();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _handleViewerSignal(
+    String streamId,
+    String hostId,
+    String type,
+    Map<String, dynamic> payload,
+  ) async {
+    if (hostId != _currentStream?.hostId) return;
+
+    if (type == 'offer') {
+      final sdp = payload['sdp'] as String?;
+      if (sdp == null) return;
+      await _closeHostPc();
+
+      final pc = await createPeerConnection({
+        'iceServers': AppConfig.iceServers,
+        'sdpSemantics': 'unified-plan',
+        'iceCandidatePoolSize': 6,
+      });
+      _hostPc = pc;
+      _hostRemoteDescSet = false;
+
+      pc.onTrack = (event) {
+        if (event.streams.isNotEmpty) {
+          remoteRenderer.srcObject = event.streams.first;
+          _applyViewerAudioMute(event.streams.first);
+          _hasRemoteVideo = true;
+          _isConnecting = false;
+          notifyListeners();
+        }
+      };
+
+      pc.onIceCandidate = (cand) {
+        if (cand.candidate == null || cand.candidate!.isEmpty) return;
+        unawaited(
+          _sendSignal(
+            streamId: streamId,
+            toUserId: hostId,
+            type: 'ice',
+            payload: {
+              'candidate': {
+                'candidate': cand.candidate,
+                'sdpMid': cand.sdpMid,
+                'sdpMLineIndex': cand.sdpMLineIndex,
+              },
+            },
+          ),
+        );
+      };
+
+      pc.onConnectionState = (state) {
+        if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+          _isConnecting = false;
+          notifyListeners();
+        }
+      };
+
+      await pc.setRemoteDescription(RTCSessionDescription(sdp, 'offer'));
+      _hostRemoteDescSet = true;
+      for (final cand in _hostPendingIce) {
+        try {
+          await pc.addCandidate(cand);
+        } catch (_) {}
+      }
+      _hostPendingIce.clear();
+
+      final answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await _sendSignal(
+        streamId: streamId,
+        toUserId: hostId,
+        type: 'answer',
+        payload: {'sdp': answer.sdp},
+      );
+    } else if (type == 'ice') {
+      final candMap = payload['candidate'];
+      if (candMap is Map) {
+        final cand = RTCIceCandidate(
+          candMap['candidate'] as String? ?? '',
+          candMap['sdpMid'] as String?,
+          (candMap['sdpMLineIndex'] as num?)?.toInt(),
+        );
+        if (_hostPc != null && _hostRemoteDescSet) {
+          try {
+            await _hostPc!.addCandidate(cand);
+          } catch (_) {}
+        } else {
+          _hostPendingIce.add(cand);
+        }
+      }
+    } else if (type == 'bye') {
+      _streamEndedNotice = true;
+      await _teardownMediaAndRoom(keepEndedNotice: true);
+    }
+  }
+
+  Future<void> _closeHostPc() async {
+    final pc = _hostPc;
+    _hostPc = null;
+    _hostRemoteDescSet = false;
+    _hostPendingIce.clear();
+    if (pc != null) {
+      try {
+        await pc.close();
+      } catch (_) {}
+    }
+  }
+
+  void _applyViewerAudioMute(MediaStream? stream) {
+    if (stream == null) return;
+    for (final track in stream.getAudioTracks()) {
+      track.enabled = !_viewerAudioMuted;
+    }
+  }
+
+  void toggleMute() {
+    if (_role != LiveRole.broadcaster) return;
+    _isMuted = !_isMuted;
+    for (final track in _localStream?.getAudioTracks() ?? const []) {
+      track.enabled = !_isMuted;
+    }
+    notifyListeners();
+  }
+
+  void toggleViewerAudioMute() {
+    if (_role != LiveRole.viewer) return;
+    _viewerAudioMuted = !_viewerAudioMuted;
+    _applyViewerAudioMute(remoteRenderer.srcObject);
+    notifyListeners();
+  }
+
+  Future<void> switchCamera() async {
+    if (_role != LiveRole.broadcaster || _localStream == null) return;
+    final videoTracks = _localStream!.getVideoTracks();
+    if (videoTracks.isEmpty) return;
+    try {
+      await Helper.switchCamera(videoTracks.first);
+      _isFrontCamera = !_isFrontCamera;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> sendMessage(String rawText) async {
+    final myId = _myId;
+    final stream = _currentStream;
+    if (myId == null || stream == null || !stream.isLive) return;
+    final clean = rawText.trim();
+    if (clean.isEmpty) return;
+    final check = ProfanityFilterService.checkBlockedContent(clean);
+    if (check.isBlocked) {
+      throw StateError(
+        check.reason ?? 'Mesaj uygunsuz ifade içeriyor.',
+      );
+    }
+    await _client.from('live_stream_messages').insert({
+      'stream_id': stream.id,
+      'author_id': myId,
+      'body': clean,
+    });
+    await _refreshMessages(stream.id);
+  }
+
+  Future<void> endBroadcast() async {
+    final stream = _currentStream;
+    if (stream != null) {
+      for (final viewerId in _viewerPcs.keys.toList()) {
+        unawaited(
+          _sendSignal(
+            streamId: stream.id,
+            toUserId: viewerId,
+            type: 'bye',
+            payload: const {},
+          ),
+        );
+      }
+      try {
+        await _client.rpc(
+          'end_live_stream',
+          params: {'p_stream_id': stream.id},
+        );
+      } catch (_) {}
+    }
+    await _teardownMediaAndRoom();
+    await refreshActiveStreams();
+  }
+
+  Future<void> leaveStream() async {
+    final stream = _currentStream;
+    if (stream != null && _role == LiveRole.viewer) {
+      unawaited(
+        _sendSignal(
+          streamId: stream.id,
+          toUserId: stream.hostId,
+          type: 'bye',
+          payload: const {},
+        ),
+      );
+      try {
+        await _client.rpc(
+          'leave_live_stream',
+          params: {'p_stream_id': stream.id},
+        );
+      } catch (_) {}
+    }
+    await _teardownMediaAndRoom();
+    await refreshActiveStreams();
+  }
+
+  Future<void> _teardownMediaAndRoom({bool keepEndedNotice = false}) async {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+    _roomChannel?.unsubscribe();
+    _roomChannel = null;
+
+    for (final vId in _viewerPcs.keys.toList()) {
+      await _closeViewerPc(vId);
+    }
+    await _closeHostPc();
+
+    final local = _localStream;
+    _localStream = null;
+    if (local != null) {
+      for (final track in local.getTracks()) {
+        try {
+          track.stop();
+        } catch (_) {}
+      }
+      try {
+        await local.dispose();
+      } catch (_) {}
+    }
+    if (_localRendererReady) {
+      localRenderer.srcObject = null;
+    }
+    if (_remoteRendererReady) {
+      remoteRenderer.srcObject = null;
+    }
+
+    _role = LiveRole.none;
+    if (!keepEndedNotice) {
+      _currentStream = null;
+      _streamEndedNotice = false;
+    }
+    _viewers = [];
+    _messages = [];
+    _hasRemoteVideo = false;
+    _isConnecting = false;
+    _isMuted = false;
+    _viewerAudioMuted = false;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _streamsListChannel?.unsubscribe();
+    unawaited(_teardownMediaAndRoom());
+    if (_localRendererReady) {
+      unawaited(localRenderer.dispose());
+    }
+    if (_remoteRendererReady) {
+      unawaited(remoteRenderer.dispose());
+    }
+    super.dispose();
+  }
+}

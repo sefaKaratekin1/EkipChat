@@ -1,0 +1,750 @@
+import 'dart:async';
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+
+import '../l10n/app_strings.dart';
+import '../services/live_stream_service.dart';
+import '../widgets/friendly_error_view.dart';
+import '../widgets/hig_avatar.dart';
+import '../widgets/hig_hover.dart';
+import '../widgets/member_tag_badge.dart';
+
+String _formatElapsed(Duration d) {
+  final total = d.inSeconds.clamp(0, 35999);
+  final m = total ~/ 60;
+  final s = total % 60;
+  return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+}
+
+/// Full-screen live broadcast & viewer interface with live chat and
+/// broadcaster Viewers List modal.
+class LiveStreamScreen extends StatefulWidget {
+  final LiveStreamService liveStreamService;
+
+  const LiveStreamScreen({
+    super.key,
+    required this.liveStreamService,
+  });
+
+  @override
+  State<LiveStreamScreen> createState() => _LiveStreamScreenState();
+}
+
+class _LiveStreamScreenState extends State<LiveStreamScreen> {
+  final TextEditingController _msgCtrl = TextEditingController();
+  final ScrollController _chatScrollCtrl = ScrollController();
+  Timer? _elapsedTimer;
+  Duration _elapsed = Duration.zero;
+  bool _sendingMsg = false;
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.liveStreamService.addListener(_onUpdate);
+    _updateElapsed();
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) _updateElapsed();
+    });
+  }
+
+  @override
+  void dispose() {
+    _elapsedTimer?.cancel();
+    widget.liveStreamService.removeListener(_onUpdate);
+    _msgCtrl.dispose();
+    _chatScrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _updateElapsed() {
+    final started = widget.liveStreamService.currentStream?.startedAt;
+    if (started == null) return;
+    final diff = DateTime.now().difference(started);
+    setState(() => _elapsed = diff.isNegative ? Duration.zero : diff);
+  }
+
+  void _onUpdate() {
+    if (!mounted) return;
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_chatScrollCtrl.hasClients) {
+        _chatScrollCtrl.jumpTo(_chatScrollCtrl.position.maxScrollExtent);
+      }
+    });
+  }
+
+  Future<void> _sendMessage() async {
+    final text = _msgCtrl.text.trim();
+    if (text.isEmpty || _sendingMsg) return;
+    setState(() => _sendingMsg = true);
+    try {
+      await widget.liveStreamService.sendMessage(text);
+      _msgCtrl.clear();
+    } catch (e) {
+      if (mounted) showFriendlyErrorDialog(context, e);
+    } finally {
+      if (mounted) setState(() => _sendingMsg = false);
+    }
+  }
+
+  Future<void> _handleClose() async {
+    if (_closing) return;
+    final svc = widget.liveStreamService;
+    final s = AppStrings.of(context);
+    if (svc.role == LiveRole.broadcaster) {
+      final confirm = await showCupertinoDialog<bool>(
+        context: context,
+        builder: (dCtx) => CupertinoAlertDialog(
+          title: Text(s.isTr ? 'Yayını Bitir' : 'End Live Stream'),
+          content: Text(
+            s.isTr
+                ? 'Canlı yayını sonlandırmak istediğine emin misin?'
+                : 'Are you sure you want to end this live stream?',
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.of(dCtx).pop(false),
+              child: Text(s.cancel),
+            ),
+            CupertinoDialogAction(
+              isDestructiveAction: true,
+              onPressed: () => Navigator.of(dCtx).pop(true),
+              child: Text(s.isTr ? 'Yayını Bitir' : 'End Stream'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted) return;
+      _closing = true;
+      await svc.endBroadcast();
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+
+    _closing = true;
+    await svc.leaveStream();
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  void _openViewersSheet() {
+    HapticFeedback.selectionClick();
+    final svc = widget.liveStreamService;
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (sheetCtx) => AnimatedBuilder(
+        animation: svc,
+        builder: (ctx, _) {
+          final s = AppStrings.of(ctx);
+          final viewers = svc.viewers;
+          final bg =
+              CupertinoColors.systemGroupedBackground.resolveFrom(ctx);
+          final cardBg = CupertinoColors.secondarySystemGroupedBackground
+              .resolveFrom(ctx);
+          final sep = CupertinoColors.separator.resolveFrom(ctx);
+          final secondary = CupertinoColors.secondaryLabel.resolveFrom(ctx);
+
+          return Container(
+            height: MediaQuery.sizeOf(ctx).height * 0.56,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(20)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  const SizedBox(height: 8),
+                  Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: sep,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          CupertinoIcons.eye_fill,
+                          size: 18,
+                          color: CupertinoColors.systemRed,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          s.isTr
+                              ? 'İzleyiciler (${viewers.length})'
+                              : 'Viewers (${viewers.length})',
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Spacer(),
+                        HigPointer(
+                          child: CupertinoButton(
+                            padding: EdgeInsets.zero,
+                            onPressed: () => Navigator.of(sheetCtx).pop(),
+                            child: Text(s.close),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(height: 0.5, color: sep),
+                  Expanded(
+                    child: viewers.isEmpty
+                        ? Center(
+                            child: Text(
+                              s.isTr
+                                  ? 'Henüz izleyici yok.'
+                                  : 'No viewers yet.',
+                              style: TextStyle(fontSize: 14, color: secondary),
+                            ),
+                          )
+                        : ListView.separated(
+                            padding: const EdgeInsets.all(14),
+                            itemCount: viewers.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 8),
+                            itemBuilder: (_, idx) {
+                              final viewer = viewers[idx];
+                              final p = viewer.profile;
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: cardBg,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  children: [
+                                    HigAvatar(
+                                      initials: p?.initials ?? '?',
+                                      colorHex: p?.avatarColor ?? '#007AFF',
+                                      avatarUrl: p?.avatarUrl,
+                                      size: 40,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  p?.displayName ??
+                                                      (s.isTr
+                                                          ? 'İzleyici'
+                                                          : 'Viewer'),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (p?.memberTag != null) ...[
+                                                const SizedBox(width: 6),
+                                                MemberTagBadge(
+                                                  tag: p!.memberTag!,
+                                                  fontSize: 9.5,
+                                                ),
+                                              ],
+                                              if (p?.isModerator == true) ...[
+                                                const SizedBox(width: 5),
+                                                const ModBadge(fontSize: 9.5),
+                                              ],
+                                            ],
+                                          ),
+                                          if (p != null)
+                                            Text(
+                                              '@${p.username}',
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                color: secondary,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const Icon(
+                                      CupertinoIcons.circle_fill,
+                                      size: 9,
+                                      color: CupertinoColors.systemGreen,
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final svc = widget.liveStreamService;
+    final s = AppStrings.of(context);
+    final stream = svc.currentStream;
+    final isHost = svc.role == LiveRole.broadcaster;
+    final host = stream?.host;
+    final messages = svc.messages;
+    final viewerCount = svc.liveViewerCount;
+
+    return CupertinoPageScaffold(
+      backgroundColor: CupertinoColors.black,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Video surface
+          if (isHost)
+            RTCVideoView(
+              svc.localRenderer,
+              mirror: svc.isFrontCamera,
+              objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+            )
+          else if (svc.hasRemoteVideo)
+            RTCVideoView(
+              svc.remoteRenderer,
+              objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+            )
+          else
+            Container(
+              color: const Color(0xFF111214),
+              child: Center(
+                child: svc.streamEndedNotice
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            CupertinoIcons.dot_radiowaves_left_right,
+                            size: 46,
+                            color: CupertinoColors.systemGrey,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            s.isTr
+                                ? 'Canlı yayın sona erdi'
+                                : 'Live stream ended',
+                            style: const TextStyle(
+                              color: CupertinoColors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          CupertinoButton.filled(
+                            onPressed: _handleClose,
+                            child: Text(s.close),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const CupertinoActivityIndicator(
+                            color: CupertinoColors.white,
+                            radius: 15,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            s.isTr
+                                ? 'Yayına bağlanılıyor...'
+                                : 'Connecting to live stream...',
+                            style: const TextStyle(
+                              color: CupertinoColors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+
+          // Top gradient scrim
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 140,
+            child: IgnorePointer(
+              child: Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xB3000000), Color(0x00000000)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // Bottom gradient scrim
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            height: 300,
+            child: IgnorePointer(
+              child: Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [Color(0xD6000000), Color(0x00000000)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // Foreground controls & live chat
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Top header bar
+                  Row(
+                    children: [
+                      if (host != null) ...[
+                        HigAvatar(
+                          initials: host.initials,
+                          colorHex: host.avatarColor,
+                          avatarUrl: host.avatarUrl,
+                          size: 38,
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              host?.displayName ?? 'EkipChat',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: CupertinoColors.white,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (stream != null && stream.title.trim().isNotEmpty)
+                              Text(
+                                stream.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xD9FFFFFF),
+                                  fontSize: 12,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.systemRed,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          s.isTr
+                              ? 'CANLI · ${_formatElapsed(_elapsed)}'
+                              : 'LIVE · ${_formatElapsed(_elapsed)}',
+                          style: const TextStyle(
+                            color: CupertinoColors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      HigPointer(
+                        enabled: isHost,
+                        child: GestureDetector(
+                          onTap: isHost ? _openViewersSheet : null,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0x8A000000),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  CupertinoIcons.eye_fill,
+                                  size: 13,
+                                  color: CupertinoColors.white,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '$viewerCount',
+                                  style: const TextStyle(
+                                    color: CupertinoColors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      HigPointer(
+                        child: CupertinoButton(
+                          padding: const EdgeInsets.all(6),
+                          minimumSize: const Size(32, 32),
+                          onPressed: _handleClose,
+                          child: const Icon(
+                            CupertinoIcons.xmark_circle_fill,
+                            color: CupertinoColors.white,
+                            size: 26,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  // Live chat messages
+                  if (messages.isNotEmpty)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 200),
+                      child: ListView.builder(
+                        controller: _chatScrollCtrl,
+                        padding: const EdgeInsets.only(bottom: 10),
+                        itemCount: messages.length,
+                        itemBuilder: (_, idx) {
+                          final msg = messages[idx];
+                          final name = msg.author?.displayName ?? 'EkipChat';
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0x80000000),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      TextSpan(
+                                        text: '$name  ',
+                                        style: const TextStyle(
+                                          color: Color(0xFF9EC5FF),
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      TextSpan(
+                                        text: msg.body,
+                                        style: const TextStyle(
+                                          color: CupertinoColors.white,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  // Input & controls row
+                  Row(
+                    children: [
+                      Expanded(
+                        child: CupertinoTextField(
+                          controller: _msgCtrl,
+                          placeholder: s.isTr
+                              ? 'Yorum yaz...'
+                              : 'Say something...',
+                          placeholderStyle:
+                              const TextStyle(color: Color(0x99FFFFFF)),
+                          style: const TextStyle(
+                            color: CupertinoColors.white,
+                            fontSize: 14,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0x73000000),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: const Color(0x4DFFFFFF),
+                              width: 0.7,
+                            ),
+                          ),
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: (_) => unawaited(_sendMessage()),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      HigPointer(
+                        child: CupertinoButton(
+                          padding: const EdgeInsets.all(8),
+                          minimumSize: const Size(38, 38),
+                          color: CupertinoColors.systemBlue,
+                          borderRadius: BorderRadius.circular(19),
+                          onPressed: _sendingMsg ? null : _sendMessage,
+                          child: _sendingMsg
+                              ? const CupertinoActivityIndicator(
+                                  color: CupertinoColors.white,
+                                  radius: 8,
+                                )
+                              : const Icon(
+                                  CupertinoIcons.arrow_up,
+                                  color: CupertinoColors.white,
+                                  size: 18,
+                                ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  // Host / Viewer action bar
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: isHost
+                        ? [
+                            _LiveToolbarPill(
+                              icon: svc.isMuted
+                                  ? CupertinoIcons.mic_slash_fill
+                                  : CupertinoIcons.mic_fill,
+                              label: svc.isMuted
+                                  ? (s.isTr ? 'Sessizde' : 'Muted')
+                                  : (s.isTr ? 'Mikrofon' : 'Mic'),
+                              active: svc.isMuted,
+                              onTap: svc.toggleMute,
+                            ),
+                            const SizedBox(width: 10),
+                            _LiveToolbarPill(
+                              icon: CupertinoIcons.switch_camera,
+                              label: s.isTr ? 'Kamera' : 'Flip',
+                              onTap: () => unawaited(svc.switchCamera()),
+                            ),
+                            const SizedBox(width: 10),
+                            _LiveToolbarPill(
+                              icon: CupertinoIcons.person_2_fill,
+                              label: s.isTr
+                                  ? 'İzleyiciler ($viewerCount)'
+                                  : 'Viewers ($viewerCount)',
+                              onTap: _openViewersSheet,
+                            ),
+                          ]
+                        : [
+                            _LiveToolbarPill(
+                              icon: svc.viewerAudioMuted
+                                  ? CupertinoIcons.speaker_slash_fill
+                                  : CupertinoIcons.speaker_2_fill,
+                              label: svc.viewerAudioMuted
+                                  ? (s.isTr ? 'Ses Kapalı' : 'Muted')
+                                  : (s.isTr ? 'Ses Açık' : 'Audio'),
+                              active: svc.viewerAudioMuted,
+                              onTap: svc.toggleViewerAudioMute,
+                            ),
+                          ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveToolbarPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _LiveToolbarPill({
+    required this.icon,
+    required this.label,
+    this.active = false,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return HigPointer(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+          decoration: BoxDecoration(
+            color: active ? CupertinoColors.systemRed : const Color(0x8A000000),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: const Color(0x40FFFFFF),
+              width: 0.7,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: CupertinoColors.white, size: 16),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: CupertinoColors.white,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

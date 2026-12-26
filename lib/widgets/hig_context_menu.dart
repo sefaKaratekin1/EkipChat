@@ -5,12 +5,14 @@ import 'hig_hover.dart';
 class HigContextMenuAction {
   final String label;
   final IconData? icon;
+  final Color? iconColor;
   final bool isDestructive;
   final VoidCallback onPressed;
 
   const HigContextMenuAction({
     required this.label,
     this.icon,
+    this.iconColor,
     this.isDestructive = false,
     required this.onPressed,
   });
@@ -170,7 +172,7 @@ class _CursorMenuRow extends StatelessWidget {
           ),
           if (action.icon != null) ...[
             const SizedBox(width: 10),
-            Icon(action.icon, size: 17, color: color),
+            Icon(action.icon, size: 17, color: action.iconColor ?? color),
           ],
         ],
       ),

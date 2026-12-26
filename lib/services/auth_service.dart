@@ -41,7 +41,7 @@ class AuthService extends ChangeNotifier {
   static const int maxAvatarBytes = 5 * 1024 * 1024;
   static const String publicProfileColumns =
       'id, username, display_name, bio, avatar_color, avatar_url, '
-      'member_number, is_moderator, school_code, identity_dh_pub, identity_sign_pub, last_seen_at, created_at';
+      'member_number, is_moderator, school_code, is_private, identity_dh_pub, identity_sign_pub, last_seen_at, created_at';
 
   String _pickRandomAvatarColor() {
     const list = HigTheme.avatarPaletteHex;
@@ -469,6 +469,19 @@ class AuthService extends ChangeNotifier {
       clearAvatar: clearAvatar,
       lastSeenAt: DateTime.now(),
     );
+    notifyListeners();
+  }
+
+  /// Switches the current user's account privacy between Private and Public.
+  /// When switching to Public, pending follow requests are auto-accepted server-side.
+  Future<void> setAccountPrivacy(bool isPrivate) async {
+    final profile = _currentProfile;
+    if (profile == null) return;
+    await _client.rpc(
+      'set_account_privacy',
+      params: {'p_is_private': isPrivate},
+    );
+    _currentProfile = profile.copyWith(isPrivate: isPrivate);
     notifyListeners();
   }
 
