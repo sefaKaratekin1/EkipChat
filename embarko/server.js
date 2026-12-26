@@ -7,12 +7,12 @@ const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 
-const APP_VERSION = '1.0.42';
+const APP_VERSION = '1.0.45';
 const DEFAULT_UPSTREAM_URL = 'https://ekipchat-one.vercel.app';
 const MAX_REDIRECTS = 3;
 const UPSTREAM_TIMEOUT_MS = 15000;
 const GITHUB_REPO = 'sefaKaratekin1/EkipChat';
-const GITHUB_CACHE_TTL_MS = 10 * 60 * 1000;
+const GITHUB_CACHE_TTL_MS = 60 * 1000;
 const GITHUB_TIMEOUT_MS = 8000;
 
 const MIME_TYPES = Object.freeze({
@@ -385,21 +385,34 @@ function fetchSameOrigin(targetUrl, upstreamOrigin, method, redirectsLeft, callb
   req.end();
 }
 
-function fetchGithubJson(apiPath) {
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+function fetchTextHttps(targetUrl, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = new URL(targetUrl);
+    } catch (err) {
+      reject(err);
+      return;
+    }
     const headers = {
       'User-Agent': `EkipChat-Embarko/${APP_VERSION}`,
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
+      'Accept-Encoding': 'identity',
+      ...extraHeaders,
     };
-    const token = String(process.env.GITHUB_TOKEN || '').trim();
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
     const req = https.request(
+      parsed,
       {
-        hostname: 'api.github.com',
-        path: apiPath,
         method: 'GET',
         headers,
         timeout: GITHUB_TIMEOUT_MS,
@@ -408,28 +421,88 @@ function fetchGithubJson(apiPath) {
         const chunks = [];
         ghRes.on('data', (chunk) => chunks.push(chunk));
         ghRes.on('end', () => {
-          const statusCode = ghRes.statusCode || 502;
-          const raw = Buffer.concat(chunks).toString('utf8');
-          if (statusCode < 200 || statusCode >= 300) {
-            reject(new Error(`GitHub API HTTP ${statusCode}`));
-            return;
-          }
-          try {
-            const data = raw ? JSON.parse(raw) : null;
-            resolve({ statusCode, headers: ghRes.headers, data });
-          } catch (err) {
-            reject(err);
-          }
+          resolve({
+            statusCode: ghRes.statusCode || 502,
+            headers: ghRes.headers,
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
         });
         ghRes.on('error', reject);
       },
     );
     req.on('timeout', () => {
-      req.destroy(new Error('GitHub API request timed out'));
+      req.destroy(new Error('GitHub request timed out'));
     });
     req.on('error', reject);
     req.end();
   });
+}
+
+function fetchGithubJson(apiPath, etag) {
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  const token = String(process.env.GITHUB_TOKEN || '').trim();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  if (etag) {
+    headers['If-None-Match'] = etag;
+  }
+  return fetchTextHttps(`https://api.github.com${apiPath}`, headers).then((res) => {
+    if (res.statusCode === 304) {
+      return { statusCode: 304, headers: res.headers, data: null };
+    }
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw new Error(`GitHub API HTTP ${res.statusCode}`);
+    }
+    return {
+      statusCode: res.statusCode,
+      headers: res.headers,
+      data: res.body ? JSON.parse(res.body) : null,
+    };
+  });
+}
+
+function parseCommitsAtom(xml) {
+  const entries = [...String(xml || '').matchAll(/<entry>([\s\S]*?)<\/entry>/g)];
+  const out = [];
+  for (const entryMatch of entries) {
+    if (out.length >= 12) break;
+    const entry = entryMatch[1];
+    const idMatch = entry.match(/<id>[\s\S]*?Grit::Commit\/([a-f0-9]{7,40})/i);
+    const linkMatch = entry.match(/<link[^>]+href="([^"]*\/commit\/([a-f0-9]{7,40})[^"]*)"/i);
+    const fullSha = (idMatch && idMatch[1]) || (linkMatch && linkMatch[2]) || '';
+    const sha = fullSha.slice(0, 7);
+    if (!sha) continue;
+    const titleMatch = entry.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const updatedMatch = entry.match(/<updated>([\s\S]*?)<\/updated>/i);
+    const authorMatch = entry.match(/<author>[\s\S]*?<name>([\s\S]*?)<\/name>/i);
+    const message = decodeXmlEntities((titleMatch && titleMatch[1]) || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const date = String((updatedMatch && updatedMatch[1]) || '').trim();
+    const author = decodeXmlEntities((authorMatch && authorMatch[1]) || 'unknown').trim();
+    const url = decodeXmlEntities(
+      (linkMatch && linkMatch[1]) || `https://github.com/${GITHUB_REPO}/commit/${fullSha}`,
+    );
+    out.push({ sha, message, date, author, url });
+  }
+  return out;
+}
+
+function parseTotalCommitsFromHtml(html) {
+  const m = String(html || '').match(/(\d[\d,]*)\s+Commits/i);
+  if (!m) return 0;
+  const parsed = Number(m[1].replace(/,/g, ''));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function parseLatestTagFromRedirect(locationHeader) {
+  const loc = String(locationHeader || '');
+  const m = loc.match(/\/releases\/tag\/([^/?#]+)/i);
+  return m ? decodeURIComponent(m[1]) : '';
 }
 
 function readGithubCacheFile(cacheFilePath) {
@@ -445,19 +518,10 @@ function readGithubCacheFile(cacheFilePath) {
   return null;
 }
 
-function parseTotalCommitsFromResponse(resp) {
-  const linkHeader = String((resp.headers && resp.headers.link) || '');
-  const match = linkHeader.match(/[?&]page=(\d+)>;\s*rel="last"/i);
-  if (match) {
-    const parsed = Number(match[1]);
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
-  }
-  return Array.isArray(resp.data) ? resp.data.length : 0;
-}
-
-function getGithubSummary(dataDir, state) {
+function getGithubSummary(dataDir, state, options = {}) {
+  const forceRefresh = Boolean(options.forceRefresh);
   const now = Date.now();
-  if (state.data && now - state.fetchedAt < GITHUB_CACHE_TTL_MS) {
+  if (!forceRefresh && state.data && now - state.fetchedAt < GITHUB_CACHE_TTL_MS) {
     return Promise.resolve(state.data);
   }
   if (state.pending) {
@@ -465,52 +529,95 @@ function getGithubSummary(dataDir, state) {
   }
 
   const cacheFilePath = path.join(dataDir, 'github-cache.json');
+  const prev = state.data || readGithubCacheFile(cacheFilePath);
+  const prevEtag = prev && prev.releasesEtag ? String(prev.releasesEtag) : '';
 
-  state.pending = Promise.all([
-    fetchGithubJson(`/repos/${GITHUB_REPO}/releases?per_page=100`),
-    fetchGithubJson(`/repos/${GITHUB_REPO}/commits?per_page=1`),
-    fetchGithubJson(`/repos/${GITHUB_REPO}/commits?per_page=12`),
+  state.pending = Promise.allSettled([
+    fetchTextHttps(`https://github.com/${GITHUB_REPO}/commits/main.atom`, {
+      Accept: 'application/atom+xml, application/xml, text/xml',
+    }),
+    fetchTextHttps(`https://github.com/${GITHUB_REPO}`, {
+      Accept: 'text/html',
+    }),
+    fetchTextHttps(`https://github.com/${GITHUB_REPO}/releases/latest`, {
+      Accept: 'text/html',
+    }),
+    fetchGithubJson(`/repos/${GITHUB_REPO}/releases?per_page=100`, prevEtag),
   ])
-    .then(([releasesResp, commitsCountResp, commitsListResp]) => {
-      const releases = Array.isArray(releasesResp.data) ? releasesResp.data : [];
-      const latestTag =
-        releases.length > 0 && releases[0] && releases[0].tag_name
-          ? String(releases[0].tag_name)
-          : `v${APP_VERSION}`;
-      const totalDownloads = releases.reduce((sum, rel) => {
-        const assets = rel && Array.isArray(rel.assets) ? rel.assets : [];
-        return (
-          sum +
-          assets.reduce((aSum, asset) => aSum + (Number(asset && asset.download_count) || 0), 0)
-        );
-      }, 0);
-      const totalCommits = parseTotalCommitsFromResponse(commitsCountResp);
-      const rawCommits = Array.isArray(commitsListResp.data) ? commitsListResp.data : [];
-      const commits = rawCommits.map((c) => {
-        const sha = String((c && c.sha) || '').slice(0, 7);
-        const fullMsg = String((c && c.commit && c.commit.message) || '');
-        const message = fullMsg.split('\n')[0].trim();
-        const date = String((c && c.commit && c.commit.author && c.commit.author.date) || '');
-        const author = String(
-          (c && c.author && c.author.login) ||
-            (c && c.commit && c.commit.author && c.commit.author.name) ||
-            'unknown',
-        );
-        const url = String(
-          (c && c.html_url) || `https://github.com/${GITHUB_REPO}/commits/main`,
-        );
-        return { sha, message, date, author, url };
-      });
+    .then(([atomRes, htmlRes, latestRes, releasesRes]) => {
+      let commits = [];
+      let commitsLive = false;
+      if (atomRes.status === 'fulfilled' && atomRes.value.statusCode === 200) {
+        const parsed = parseCommitsAtom(atomRes.value.body);
+        if (parsed.length > 0) {
+          commits = parsed;
+          commitsLive = true;
+        }
+      }
+      if (!commits.length && prev && Array.isArray(prev.commits)) {
+        commits = prev.commits;
+      }
+
+      let totalCommits = 0;
+      if (htmlRes.status === 'fulfilled' && htmlRes.value.statusCode === 200) {
+        totalCommits = parseTotalCommitsFromHtml(htmlRes.value.body);
+      }
+      if (!totalCommits && prev && Number(prev.totalCommits) > 0) {
+        totalCommits = Number(prev.totalCommits);
+      }
+      if (!totalCommits && commits.length > 0) {
+        totalCommits = commits.length;
+      }
+
+      let latestTag = '';
+      if (latestRes.status === 'fulfilled') {
+        latestTag = parseLatestTagFromRedirect(latestRes.value.headers.location);
+      }
+
+      let releaseCount = prev && Number(prev.releaseCount) > 0 ? Number(prev.releaseCount) : 33;
+      let totalDownloads =
+        prev && Number(prev.totalDownloads) >= 0 ? Number(prev.totalDownloads) : 221;
+      let releasesEtag = prevEtag;
+
+      if (releasesRes.status === 'fulfilled') {
+        const resp = releasesRes.value;
+        if (resp.headers && resp.headers.etag) {
+          releasesEtag = String(resp.headers.etag);
+        }
+        if (resp.statusCode === 200 && Array.isArray(resp.data)) {
+          releaseCount = resp.data.length;
+          totalDownloads = resp.data.reduce((sum, rel) => {
+            const assets = rel && Array.isArray(rel.assets) ? rel.assets : [];
+            return (
+              sum +
+              assets.reduce((aSum, asset) => aSum + (Number(asset && asset.download_count) || 0), 0)
+            );
+          }, 0);
+          if (!latestTag && resp.data[0] && resp.data[0].tag_name) {
+            latestTag = String(resp.data[0].tag_name);
+          }
+        }
+      }
+
+      if (!latestTag) {
+        latestTag = (prev && prev.latestTag) || `v${APP_VERSION}`;
+      }
+
+      if (!commits.length && !totalCommits) {
+        throw new Error('All live GitHub sources failed');
+      }
 
       const payload = {
         ok: true,
         repo: GITHUB_REPO,
         fetchedAt: new Date().toISOString(),
+        live: commitsLive,
         latestTag,
-        releaseCount: releases.length,
+        releaseCount,
         totalDownloads,
         totalCommits,
         commits,
+        ...(releasesEtag ? { releasesEtag } : {}),
       };
       state.data = payload;
       state.fetchedAt = Date.now();
@@ -524,14 +631,8 @@ function getGithubSummary(dataDir, state) {
       return payload;
     })
     .catch((err) => {
-      if (state.data) {
-        return { ...state.data, stale: true };
-      }
-      const diskCached = readGithubCacheFile(cacheFilePath);
-      if (diskCached) {
-        state.data = diskCached;
-        state.fetchedAt = Date.now() - GITHUB_CACHE_TTL_MS + 60000;
-        return { ...diskCached, stale: true };
+      if (prev) {
+        return { ...prev, stale: true, live: false };
       }
       throw err;
     })
@@ -595,12 +696,15 @@ function createServer(options = {}) {
     }
 
     if (pathname === '/api/github') {
-      getGithubSummary(dataDir, githubState)
+      const qIdx = String(req.url || '').indexOf('?');
+      const query = qIdx >= 0 ? String(req.url).slice(qIdx + 1) : '';
+      const forceRefresh = /(?:^|&)refresh=1(?:&|$)/.test(query);
+      getGithubSummary(dataDir, githubState, { forceRefresh })
         .then((payload) => {
           sendJson(res, 200, payload, isHead);
         })
         .catch(() => {
-          sendJson(res, 503, { ok: false, error: 'GitHub API unavailable' }, isHead);
+          sendJson(res, 503, { ok: false, error: 'GitHub unavailable' }, isHead);
         });
       return;
     }

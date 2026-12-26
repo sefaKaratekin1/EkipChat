@@ -77,6 +77,9 @@ section{padding-top:64px;padding-bottom:16px;scroll-margin-top:70px}
 .commits-head h2{margin-bottom:0}
 .commits-meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .commit-pill{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;font-weight:600;background:var(--alt);border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:4px 12px;font-variant-numeric:tabular-nums}
+.refresh-btn{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600;transition:background-color .15s,opacity .15s}
+.refresh-btn:hover{background:var(--alt)}
+.refresh-btn:disabled{opacity:.55;cursor:default}
 .commits-link{font-size:14px;font-weight:600;text-decoration:none}
 .commits-link:hover{text-decoration:underline}
 .commits{border-top:1px solid var(--line)}
@@ -118,7 +121,7 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:28px;padding
 </style>
 </head>
 <body>
-<nav><div class="wrap"><div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="28" height="28" aria-hidden="true"><rect width="1024" height="1024" fill="#EFEAE0"/><path d="M 731.2 314.6 A 295 295 0 1 0 731.2 709.4" fill="none" stroke="#111111" stroke-width="66" stroke-linecap="round"/><path d="M 380 512 L 644 512 A 132 132 0 1 0 610.1 600.3" fill="none" stroke="#111111" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>EkipChat</strong><span class="ver" id="app-ver">v1.0.42</span></div><div class="seg"><button id="btn-en" onclick="setLang('en',true)" data-en="EN" data-tr="EN">EN</button> <button id="btn-tr" onclick="setLang('tr',true)" data-en="TR" data-tr="TR">TR</button></div></div></nav>
+<nav><div class="wrap"><div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="28" height="28" aria-hidden="true"><rect width="1024" height="1024" fill="#EFEAE0"/><path d="M 731.2 314.6 A 295 295 0 1 0 731.2 709.4" fill="none" stroke="#111111" stroke-width="66" stroke-linecap="round"/><path d="M 380 512 L 644 512 A 132 132 0 1 0 610.1 600.3" fill="none" stroke="#111111" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>EkipChat</strong><span class="ver" id="app-ver">v1.0.45</span></div><div class="seg"><button id="btn-en" onclick="setLang('en',true)" data-en="EN" data-tr="EN">EN</button> <button id="btn-tr" onclick="setLang('tr',true)" data-en="TR" data-tr="TR">TR</button></div></div></nav>
 <main class="wrap">
 <div class="hero">
 <div>
@@ -126,8 +129,8 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:28px;padding
 <p class="lead" data-en="End-to-end encrypted chat, HD calls and a school feed. Built by a Turkish high-school student, for Web, Android and iOS. #DeployWithEmbarko" data-tr="Uçtan uca şifreli sohbet, HD aramalar ve okul akışı. Bir Türk lise öğrencisi tarafından Web, Android ve iOS için geliştirildi. #DeployWithEmbarko">End-to-end encrypted chat, HD calls and a school feed. Built by a Turkish high-school student, for Web, Android and iOS. #DeployWithEmbarko</p>
 <div class="row">
 <a class="btn btn-primary" href="/" data-en="Open EkipChat" data-tr="EkipChat’i aç">Open EkipChat</a>
-<a class="btn btn-secondary" id="dl-apk" href="https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.42/EkipChat.apk" data-en="Download Android APK" data-tr="Android APK indir">Download Android APK</a>
-<a class="btn btn-secondary" id="dl-ipa" href="https://github.com/sefaKaratekin1/EkipChat/releases/download/v1.0.42/EkipChat-unsigned.ipa" data-en="Download iOS IPA" data-tr="iOS IPA indir">Download iOS IPA</a>
+<a class="btn btn-secondary" id="dl-apk" href="https://github.com/sefaKaratekin1/EkipChat/releases/latest/download/EkipChat.apk" data-en="Download Android APK" data-tr="Android APK indir">Download Android APK</a>
+<a class="btn btn-secondary" id="dl-ipa" href="https://github.com/sefaKaratekin1/EkipChat/releases/latest/download/EkipChat-unsigned.ipa" data-en="Download iOS IPA" data-tr="iOS IPA indir">Download iOS IPA</a>
 </div>
 </div>
 <div class="phone">
@@ -167,7 +170,7 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:28px;padding
 </div>
 
 <div class="stats" id="stats">
-<div><span class="num" id="s-rel" data-n="42">42</span><span data-en="Releases shipped" data-tr="Yayınlanan sürüm">Releases shipped</span></div>
+<div><span class="num" id="s-rel" data-n="45">45</span><span data-en="Releases shipped" data-tr="Yayınlanan sürüm">Releases shipped</span></div>
 <div><span class="num" id="s-dl">—</span><span data-en="File downloads" data-tr="Dosya indirme">File downloads</span></div>
 <div><span class="num" id="s-com">—</span><span data-en="Commits" data-tr="Commit sayısı">Commits</span></div>
 <div><span class="num" data-n="3">3</span><span data-en="Platforms" data-tr="Platform">Platforms</span></div>
@@ -181,9 +184,9 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:28px;padding
 <h2 data-en="What’s inside" data-tr="İçinde neler var">What’s inside</h2>
 <div class="grid">
 <div><h3 data-en="Real end-to-end encryption" data-tr="Gerçek uçtan uca şifreleme">Real end-to-end encryption</h3><p data-en="X25519, Ed25519 and AES-GCM, with automatic key rotation when a member is removed." data-tr="X25519, Ed25519 ve AES-GCM; bir üye çıkarıldığında anahtar otomatik yenilenir.">X25519, Ed25519 and AES-GCM, with automatic key rotation when a member is removed.</p></div>
-<div><h3 data-en="HD voice and video" data-tr="HD sesli ve görüntülü arama">HD voice and video</h3><p data-en="One-to-one and group WebRTC calls tuned for crisp video and low-latency audio." data-tr="Net görüntü ve düşük gecikmeli ses için optimize edilmiş birebir ve grup WebRTC aramaları.">One-to-one and group WebRTC calls tuned for crisp video and low-latency audio.</p></div>
-<div><h3 data-en="School feed, quote posts &amp; profiles" data-tr="Okul akışı, alıntı gönderiler ve profiller">School feed, quote posts &amp; profiles</h3><p data-en="DBFL, TOBB and schools across 3 provinces. Twitter-style quote/reply posts, Instagram-style 3-column profile grids, @mentions, and blue #hashtags." data-tr="DBFL, TOBB ve 3 ildeki okullar. Twitter tarzı alıntı/yanıt gönderiler, Instagram tarzı 3 sütunlu profil ızgarası, @bahsetmeler ve mavi #etiketler.">DBFL, TOBB and schools across 3 provinces. Twitter-style quote/reply posts, Instagram-style 3-column profile grids, @mentions, and blue #hashtags.</p></div>
-<div><h3 data-en="Zero-knowledge media, video &amp; music" data-tr="Sıfır bilgi medya, video ve müzik">Zero-knowledge media, video &amp; music</h3><p data-en="5-photo carousels, 30s compressed .enc videos with tap-to-toggle playback controls (no auto-loop), and iTunes music clips — encrypted on-device before Google Drive." data-tr="5 fotoğraflı albümler, dokunmatik kontrollü (tekrar oynamayan) 30 sn sıkıştırılmış .enc videolar ve iTunes müzik kesitleri; Google Drive’dan önce cihazda şifrelenir.">5-photo carousels, 30s compressed .enc videos with tap-to-toggle playback controls (no auto-loop), and iTunes music clips — encrypted on-device before Google Drive.</p></div>
+<div><h3 data-en="HD voice, video &amp; screen sharing" data-tr="HD sesli, görüntülü ve ekran paylaşımı">HD voice, video &amp; screen sharing</h3><p data-en="One-to-one and group WebRTC calls with Web/PC screen sharing and crisp low-latency audio." data-tr="Web/PC ekran paylaşımlı, net görüntülü ve düşük gecikmeli birebir ve grup WebRTC aramaları.">One-to-one and group WebRTC calls with Web/PC screen sharing and crisp low-latency audio.</p></div>
+<div><h3 data-en="School feed, private profiles &amp; live" data-tr="Okul akışı, gizli profil ve canlı yayın">School feed, private profiles &amp; live</h3><p data-en="Private/public accounts with follow requests, 3-column profile grids, quote posts, @mentions, blue #hashtags, and WebRTC live streams with live viewer lists, screen share, and recorded replays." data-tr="Takip istekli gizli/açık profiller, 3 sütunlu profil ızgarası, alıntı gönderiler, @bahsetmeler, mavi #etiketler; canlı izleyici listeli, ekran paylaşımlı ve tekrar kaydedilebilen WebRTC canlı yayınlar.">Private/public accounts with follow requests, 3-column profile grids, quote posts, @mentions, blue #hashtags, and WebRTC live streams with live viewer lists, screen share, and recorded replays.</p></div>
+<div><h3 data-en="Zero-knowledge media, video &amp; music" data-tr="Sıfır bilgi medya, video ve müzik">Zero-knowledge media, video &amp; music</h3><p data-en="5-photo carousels, hover/tap-controlled encrypted .enc videos (no auto-loop), live stream replays, and iTunes music clips — encrypted on-device before Google Drive." data-tr="5 fotoğraflı albümler, hover/dokunuş kontrollü şifreli .enc videolar (tekrar oynamaz), yayın tekrarları ve iTunes müzik kesitleri; Google Drive’dan önce cihazda şifrelenir.">5-photo carousels, hover/tap-controlled encrypted .enc videos (no auto-loop), live stream replays, and iTunes music clips — encrypted on-device before Google Drive.</p></div>
 <div><h3 data-en="Community moderation &amp; safety" data-tr="Topluluk moderasyonu ve güvenlik">Community moderation &amp; safety</h3><p data-en="Profanity &amp; self-harm filter, bottom-right post reporting straight to the MOD review queue (auto-hidden at 3+ reports), plus visited-link privacy warnings (green → purple)." data-tr="Küfür ve kendine zarar filtresi, doğrudan MOD inceleme kutusuna düşen sağ-alt şikayet butonu (3+ şikayette otomatik gizlenir) ve ziyaret edilmiş bağlantı uyarısı (yeşil → mor).">Profanity &amp; self-harm filter, bottom-right post reporting straight to the MOD review queue (auto-hidden at 3+ reports), plus visited-link privacy warnings (green → purple).</p></div>
 <div><h3 data-en="Realtime &amp; closed-app notifications" data-tr="Gerçek zamanlı ve kapalıyken bildirimler">Realtime &amp; closed-app notifications</h3><p data-en="FCM and Web Push alerts for chats, calls, likes, comments, reposts, @mentions, and moderation actions — even when the app is closed." data-tr="Sohbet, arama, beğeni, yorum, yeniden paylaşım, @bahsetme ve moderasyon işlemleri için uygulama kapalıyken bile gelen FCM ve Web Push bildirimleri.">FCM and Web Push alerts for chats, calls, likes, comments, reposts, @mentions, and moderation actions — even when the app is closed.</p></div>
 <div><h3 data-en="Bilingual UI &amp; Nested eC identity" data-tr="Çift dilli arayüz ve Nested eC kimliği">Bilingual UI &amp; Nested eC identity</h3><p data-en="Automatic English &amp; Turkish localization following device language, paired with the minimalist warm-beige &amp; matte-black Nested eC brand." data-tr="Cihaz dilini otomatik takip eden Türkçe ve İngilizce arayüz; sıcak bej ve mat siyah minimalist Nested eC marka kimliği.">Automatic English &amp; Turkish localization following device language, paired with the minimalist warm-beige &amp; matte-black Nested eC brand.</p></div>
@@ -196,6 +199,7 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:28px;padding
 <h2 data-en="Live GitHub commits" data-tr="Canlı GitHub commitleri">Live GitHub commits</h2>
 <div class="commits-meta">
 <span class="commit-pill" id="commit-total">—</span>
+<button type="button" class="refresh-btn" id="gh-refresh" onclick="refreshGithubNow()" data-en="Refresh ↻" data-tr="Yenile ↻">Refresh ↻</button>
 <a class="commits-link" href="https://github.com/sefaKaratekin1/EkipChat/commits/main" target="_blank" rel="noopener noreferrer" data-en="View full history ↗" data-tr="Tüm geçmişi gör ↗">View full history ↗</a>
 </div>
 </div>
@@ -352,8 +356,8 @@ function applyReleaseLinks(tag){
   var apk=$('dl-apk');if(apk)apk.href='https://github.com/sefaKaratekin1/EkipChat/releases/download/'+encodeURIComponent(clean)+'/EkipChat.apk';
   var ipa=$('dl-ipa');if(ipa)ipa.href='https://github.com/sefaKaratekin1/EkipChat/releases/download/'+encodeURIComponent(clean)+'/EkipChat-unsigned.ipa';
 }
-var API='https://api.github.com/repos/sefaKaratekin1/EkipChat',KEY='ekipchat_gh_stats_v3';
-function get(url){return fetch(url).then(function(r){if(!r.ok)throw r.status;return r.json()})}
+var API='https://api.github.com/repos/sefaKaratekin1/EkipChat',KEY='ekipchat_gh_stats_v4';
+function get(url){return fetch(url,{cache:'no-store'}).then(function(r){if(!r.ok)throw r.status;return r.json()})}
 function releases(page,all){
   return get(API+'/releases?per_page=100&page='+page).then(function(list){
     all=all.concat(list);
@@ -361,7 +365,7 @@ function releases(page,all){
   });
 }
 function commitsCount(){
-  return fetch(API+'/commits?per_page=1').then(function(r){
+  return fetch(API+'/commits?per_page=1',{cache:'no-store'}).then(function(r){
     if(!r.ok)throw r.status;
     var m=(r.headers.get('link')||'').match(/[?&]page=(\d+)>;\s*rel="last"/i);
     return m?+m[1]:r.json().then(function(l){return l.length});
@@ -380,11 +384,13 @@ function recentCommits(){
     });
   });
 }
-function loadFromProxy(){
-  return get('/api/github').then(function(p){
+function loadFromProxy(force){
+  var url='/api/github'+(force?'?refresh=1&_='+Date.now():'?_='+Date.now());
+  return get(url).then(function(p){
     if(!p||!p.ok)throw new Error('proxy');
     return {
       ts:Date.now(),
+      fetchedAt:p.fetchedAt||new Date().toISOString(),
       rel:p.releaseCount,
       com:p.totalCommits,
       tag:p.latestTag||'',
@@ -397,6 +403,7 @@ function loadFromDirect(){
   return Promise.all([releases(1,[]),commitsCount(),recentCommits()]).then(function(r){
     return {
       ts:Date.now(),
+      fetchedAt:new Date().toISOString(),
       rel:r[0].length,
       com:r[1],
       tag:r[0][0]?r[0][0].tag_name:'',
@@ -405,26 +412,43 @@ function loadFromDirect(){
     };
   });
 }
-function load(){
-  try{
-    var c=JSON.parse(localStorage.getItem(KEY));
-    if(c&&Date.now()-c.ts<6e5&&Array.isArray(c.commits))return Promise.resolve(c);
-  }catch(e){}
-  return loadFromProxy().catch(loadFromDirect).then(function(d){
+function load(force){
+  return loadFromProxy(force).catch(loadFromDirect).then(function(d){
     try{localStorage.setItem(KEY,JSON.stringify(d))}catch(e){}
     return d;
+  }).catch(function(err){
+    try{
+      var c=JSON.parse(localStorage.getItem(KEY));
+      if(c&&Array.isArray(c.commits)&&c.commits.length)return c;
+    }catch(e){}
+    throw err;
+  });
+}
+function applyGithubData(d){
+  $('s-rel').dataset.n=d.rel;$('s-dl').dataset.n=d.dl;$('s-com').dataset.n=d.com;
+  applyReleaseLinks(d.tag);
+  renderCommits(d.commits,d.com);
+  var when=formatCommitDate(d.fetchedAt);
+  status(
+    'Live from GitHub. Latest release: '+d.tag+(when?' · Updated '+when:''),
+    'GitHub’dan canlı. Son sürüm: '+d.tag+(when?' · Güncellendi: '+when:'')
+  );
+  if(SEEN)show();
+}
+function refreshGithubNow(){
+  var btn=$('gh-refresh');
+  if(btn)btn.disabled=true;
+  load(true).then(applyGithubData).catch(function(){
+    status('GitHub is unreachable right now; showing last known values.','GitHub’a şu an ulaşılamıyor; bilinen son değerler gösteriliyor.');
+  }).finally(function(){
+    if(btn)btn.disabled=false;
   });
 }
 var saved=null;
 try{saved=localStorage.getItem('ekipchat_showcase_lang')}catch(e){}
 var nav=(navigator.languages&&navigator.languages[0])||navigator.language||'en';
 setLang(saved||(nav.toLowerCase().indexOf('tr')===0?'tr':'en'),false);
-var ready=load().then(function(d){
-  $('s-rel').dataset.n=d.rel;$('s-dl').dataset.n=d.dl;$('s-com').dataset.n=d.com;
-  applyReleaseLinks(d.tag);
-  renderCommits(d.commits,d.com);
-  status('Live from GitHub. Latest release: '+d.tag,'GitHub’dan otomatik. Son sürüm: '+d.tag);
-}).catch(function(){
+var ready=load(false).then(applyGithubData).catch(function(){
   renderCommits([],null);
   status('GitHub is unreachable right now; release count is the last known value.','GitHub’a şu an ulaşılamıyor; sürüm sayısı bilinen son değer.');
 });
