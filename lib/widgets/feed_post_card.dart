@@ -1398,11 +1398,11 @@ Future<void> showReportFeedPostSheet(
                               content: Text(
                                 result.movedToReview
                                     ? (s.isTr
-                                        ? 'Bu gönderi 3’ten fazla şikayet aldığı için otomatik olarak moderatör inceleme kutusuna alındı.'
-                                        : 'This post received more than 3 reports and was automatically moved to the moderator review queue.')
+                                        ? 'Bu gönderi 3 veya daha fazla şikayet aldığı için otomatik olarak akıştan çıkarıldı ve moderatör inceleme kutusuna alındı.'
+                                        : 'This post received 3 or more reports, was automatically removed from the feed, and moved to the moderator review queue.')
                                     : (s.isTr
-                                        ? 'Teşekkürler. Şikayetiniz kaydedildi (${result.reportCount}).'
-                                        : 'Thank you. Your report has been recorded (${result.reportCount}).'),
+                                        ? 'Teşekkürler. Şikayetiniz moderatör inceleme kutusuna iletildi (${result.reportCount}/3).'
+                                        : 'Thank you. Your report was sent to the moderator review queue (${result.reportCount}/3).'),
                               ),
                               actions: [
                                 CupertinoDialogAction(
@@ -1445,8 +1445,8 @@ Future<void> showReportFeedPostSheet(
                   children: [
                     Text(
                       s.isTr
-                          ? 'Şikayet sebebini seçin. Bir gönderi 3’ten fazla şikayet alırsa otomatik olarak inceleme kutusuna düşer.'
-                          : 'Choose a reason. Posts receiving more than 3 reports are automatically moved to the review queue.',
+                          ? 'Şikayet sebebini seçin. Şikayet edilen gönderiler inceleme kutusuna düşer; 3 veya daha fazla şikayet alan gönderiler otomatik olarak akıştan gizlenir.'
+                          : 'Choose a reason. Reported posts go to the review queue; posts with 3 or more reports are automatically hidden from the feed.',
                       style: TextStyle(
                         fontSize: 13.5,
                         color: CupertinoColors.secondaryLabel.resolveFrom(ctx),

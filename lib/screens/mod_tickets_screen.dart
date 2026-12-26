@@ -539,8 +539,8 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
               const SizedBox(height: 4),
               Text(
                 s.isTr
-                    ? '3’ten fazla şikayet alan gönderiler burada listelenir.'
-                    : 'Posts with more than 3 reports appear here.',
+                    ? 'Şikayet edilen tüm gönderiler burada listelenir. 3+ şikayet alanlar otomatik akıştan gizlenir.'
+                    : 'All reported posts appear here. Posts with 3+ reports are automatically hidden from the feed.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13.5,
@@ -566,6 +566,11 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
       itemBuilder: (ctx, i) {
         final item = _reviewPosts[i];
         final post = item.post;
+        final repCount =
+            item.reports.isNotEmpty ? item.reports.length : post.reportCount;
+        final isHidden = post.isUnderReview;
+        final statusColor =
+            isHidden ? CupertinoColors.systemRed : CupertinoColors.systemOrange;
         return Container(
           margin: const EdgeInsets.only(bottom: 16),
           padding: const EdgeInsets.all(14),
@@ -573,7 +578,7 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
             color: baseBg,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: CupertinoColors.systemOrange.withValues(alpha: 0.45),
+              color: statusColor.withValues(alpha: 0.45),
               width: 0.8,
             ),
           ),
@@ -588,17 +593,21 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: CupertinoColors.systemRed.withValues(alpha: 0.16),
+                      color: statusColor.withValues(alpha: 0.16),
                       borderRadius: BorderRadius.circular(7),
                     ),
                     child: Text(
-                      s.isTr
-                          ? '${item.reports.length} Şikayet · İncelemede'
-                          : '${item.reports.length} Reports · Under Review',
-                      style: const TextStyle(
+                      isHidden
+                          ? (s.isTr
+                              ? '$repCount Şikayet · Akıştan Gizlendi'
+                              : '$repCount Reports · Hidden from Feed')
+                          : (s.isTr
+                              ? '$repCount Şikayet · Akışta'
+                              : '$repCount Report(s) · Live in Feed'),
+                      style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
-                        color: CupertinoColors.systemRed,
+                        color: statusColor,
                       ),
                     ),
                   ),
@@ -686,9 +695,13 @@ class _ModTicketsScreenState extends State<ModTicketsScreen> {
                       baseColor: CupertinoColors.systemGreen,
                       child: Center(
                         child: Text(
-                          s.isTr
-                              ? 'Onayla ve Geri Yayınla'
-                              : 'Approve & Restore',
+                          isHidden
+                              ? (s.isTr
+                                  ? 'Onayla ve Akışa Geri Al'
+                                  : 'Approve & Restore to Feed')
+                              : (s.isTr
+                                  ? 'Onayla (Şikayetleri Kapat)'
+                                  : 'Approve (Dismiss Reports)'),
                           style: const TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w700,

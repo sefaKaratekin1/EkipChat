@@ -486,12 +486,21 @@ void main() {
       expect(report.details, equals('Tekrarlayan gönderi'));
       expect(report.reporter?.username, equals('osman'));
 
+      final firstReport = FeedReportResult.fromMap({
+        'report_count': 1,
+        'moved_to_review': false,
+        'moderation_status': 'active',
+      });
+      expect(firstReport.reportCount, equals(1));
+      expect(firstReport.movedToReview, isFalse);
+      expect(firstReport.moderationStatus, equals('active'));
+
       final result = FeedReportResult.fromMap({
-        'report_count': 4,
+        'report_count': 3,
         'moved_to_review': true,
         'moderation_status': 'under_review',
       });
-      expect(result.reportCount, equals(4));
+      expect(result.reportCount, equals(3));
       expect(result.movedToReview, isTrue);
       expect(result.moderationStatus, equals('under_review'));
 

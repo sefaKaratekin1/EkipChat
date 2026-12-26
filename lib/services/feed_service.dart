@@ -1294,7 +1294,8 @@ class FeedService extends ChangeNotifier {
     final postRows = await _client
         .from('feed_posts')
         .select(_postSelect)
-        .eq('moderation_status', 'under_review')
+        .or('moderation_status.eq.under_review,report_count.gt.0')
+        .order('report_count', ascending: false)
         .order('updated_at', ascending: false)
         .limit(100);
     if (postRows.isEmpty) return const [];
@@ -1316,6 +1317,7 @@ class FeedService extends ChangeNotifier {
           '*, profiles!feed_post_reports_reporter_id_fkey(${AuthService.publicProfileColumns})',
         )
         .inFilter('post_id', postIds)
+        .eq('status', 'open')
         .order('created_at', ascending: false);
 
     final reportsByPost = <String, List<FeedPostReport>>{};
