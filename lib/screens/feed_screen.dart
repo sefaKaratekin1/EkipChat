@@ -1676,6 +1676,7 @@ class _FeedScreenState extends State<FeedScreen> {
     final titleCtrl = TextEditingController();
     var visibility = 'followers';
     var scope = 'all';
+    var source = LiveBroadcastSource.camera;
     var starting = false;
 
     showCupertinoModalPopup<void>(
@@ -1761,6 +1762,34 @@ class _FeedScreenState extends State<FeedScreen> {
                     ),
                     const SizedBox(height: 12),
                     Text(
+                      s.isTr ? 'YAYIN KAYNAĞI' : 'STREAM SOURCE',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: secondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    CupertinoSlidingSegmentedControl<LiveBroadcastSource>(
+                      groupValue: source,
+                      onValueChanged: (v) {
+                        if (v != null) setModalState(() => source = v);
+                      },
+                      children: {
+                        LiveBroadcastSource.camera: HigSegmentLabel(
+                          s.isTr ? 'Kamera' : 'Camera',
+                        ),
+                        if (kIsWeb)
+                          LiveBroadcastSource.screen: HigSegmentLabel(
+                            s.isTr ? 'Ekran' : 'Screen',
+                          ),
+                        LiveBroadcastSource.audio: HigSegmentLabel(
+                          s.isTr ? 'Sadece Ses' : 'Audio Only',
+                        ),
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
                       s.isTr ? 'KİMLER İZLEYEBİLİR' : 'AUDIENCE',
                       style: TextStyle(
                         fontSize: 11.5,
@@ -1820,6 +1849,7 @@ class _FeedScreenState extends State<FeedScreen> {
                                   title: titleCtrl.text,
                                   visibility: visibility,
                                   schoolScope: scope,
+                                  source: source,
                                 );
                                 if (sheetCtx.mounted) {
                                   Navigator.of(sheetCtx).pop();

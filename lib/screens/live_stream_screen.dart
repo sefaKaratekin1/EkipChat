@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/models.dart';
 import '../services/live_stream_service.dart';
 import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_avatar.dart';
@@ -314,17 +315,47 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Video surface
-          if (isHost)
+          // Video / Audio stage surface
+          if (isHost && svc.hasLocalVideo)
             RTCVideoView(
               svc.localRenderer,
-              mirror: svc.isFrontCamera,
-              objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+              mirror: !svc.isScreenShare && svc.isFrontCamera,
+              objectFit: svc.isScreenShare
+                  ? RTCVideoViewObjectFit.RTCVideoViewObjectFitContain
+                  : RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+            )
+          else if (isHost && !svc.hasLocalVideo)
+            _AudioLiveStage(
+              host: host,
+              isTr: s.isTr,
+              subtitle: s.isTr ? 'Sesli Canlı Yayın' : 'Audio Live Stream',
             )
           else if (svc.hasRemoteVideo)
             RTCVideoView(
               svc.remoteRenderer,
-              objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+              objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
+            )
+          else if (svc.hasRemoteAudio)
+            Stack(
+              fit: StackFit.expand,
+              children: [
+                // Keep RTCVideoView mounted so Web <video> continues playing remote audio.
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  width: 1,
+                  height: 1,
+                  child: Opacity(
+                    opacity: 0,
+                    child: RTCVideoView(svc.remoteRenderer),
+                  ),
+                ),
+                _AudioLiveStage(
+                  host: host,
+                  isTr: s.isTr,
+                  subtitle: s.isTr ? 'Sesli Canlı Yayın' : 'Audio Live Stream',
+                ),
+              ],
             )
           else
             Container(
@@ -662,12 +693,14 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
                               active: svc.isMuted,
                               onTap: svc.toggleMute,
                             ),
-                            const SizedBox(width: 10),
-                            _LiveToolbarPill(
-                              icon: CupertinoIcons.switch_camera,
-                              label: s.isTr ? 'Kamera' : 'Flip',
-                              onTap: () => unawaited(svc.switchCamera()),
-                            ),
+                            if (svc.hasLocalVideo && !svc.isScreenShare) ...[
+                              const SizedBox(width: 10),
+                              _LiveToolbarPill(
+                                icon: CupertinoIcons.switch_camera,
+                                label: s.isTr ? 'Kamera' : 'Flip',
+                                onTap: () => unawaited(svc.switchCamera()),
+                              ),
+                            ],
                             const SizedBox(width: 10),
                             _LiveToolbarPill(
                               icon: CupertinoIcons.person_2_fill,
@@ -695,6 +728,78 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _AudioLiveStage extends StatelessWidget {
+  final UserProfile? host;
+  final bool isTr;
+  final String subtitle;
+
+  const _AudioLiveStage({
+    required this.host,
+    required this.isTr,
+    required this.subtitle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final initials = host?.initials ?? '?';
+    final colorHex = host?.avatarColor ?? '#FF3B30';
+    final avatarUrl = host?.avatarUrl;
+
+    return Container(
+      color: const Color(0xFF111214),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: CupertinoColors.systemRed,
+                  width: 3,
+                ),
+              ),
+              child: HigAvatar(
+                initials: initials,
+                colorHex: colorHex,
+                avatarUrl: avatarUrl,
+                size: 112,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: CupertinoColors.systemRed,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                isTr ? 'CANLI' : 'LIVE',
+                style: const TextStyle(
+                  color: CupertinoColors.white,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.6,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              subtitle,
+              style: const TextStyle(
+                color: Color(0xD9FFFFFF),
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

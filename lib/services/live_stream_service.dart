@@ -12,6 +12,8 @@ import 'profanity_filter_service.dart';
 
 enum LiveRole { none, broadcaster, viewer }
 
+enum LiveBroadcastSource { camera, screen, audio }
+
 /// Manages WebRTC 1-to-N live streaming sessions, active streams discovery,
 /// live viewers list (for the broadcaster), ephemeral SDP/ICE signaling, and live chat.
 class LiveStreamService extends ChangeNotifier {
@@ -37,6 +39,7 @@ class LiveStreamService extends ChangeNotifier {
   final Map<String, UserProfile> _profileCache = {};
 
   MediaStream? _localStream;
+  MediaStream? _extraMicStream;
   final RTCVideoRenderer localRenderer = RTCVideoRenderer();
   final RTCVideoRenderer remoteRenderer = RTCVideoRenderer();
   bool _localRendererReady = false;
@@ -56,7 +59,10 @@ class LiveStreamService extends ChangeNotifier {
   bool _isMuted = false;
   bool _viewerAudioMuted = false;
   bool _isFrontCamera = true;
+  bool _hasLocalVideo = false;
   bool _hasRemoteVideo = false;
+  bool _hasRemoteAudio = false;
+  LiveBroadcastSource _broadcastSource = LiveBroadcastSource.camera;
   bool _isConnecting = false;
   bool _streamEndedNotice = false;
   String? _statusMessage;
@@ -69,7 +75,12 @@ class LiveStreamService extends ChangeNotifier {
   bool get isMuted => _isMuted;
   bool get viewerAudioMuted => _viewerAudioMuted;
   bool get isFrontCamera => _isFrontCamera;
+  bool get hasLocalVideo => _hasLocalVideo;
   bool get hasRemoteVideo => _hasRemoteVideo;
+  bool get hasRemoteAudio => _hasRemoteAudio;
+  bool get isConnectedMedia => _hasRemoteVideo || _hasRemoteAudio;
+  LiveBroadcastSource get broadcastSource => _broadcastSource;
+  bool get isScreenShare => _broadcastSource == LiveBroadcastSource.screen;
   bool get isConnecting => _isConnecting;
   bool get streamEndedNotice => _streamEndedNotice;
   String? get statusMessage => _statusMessage;
@@ -172,8 +183,20 @@ class LiveStreamService extends ChangeNotifier {
     }
   }
 
-  Future<void> _requestBroadcastPermissions() async {
-    if (kIsWeb) return;
+  Future<void> _requestBroadcastPermissions(LiveBroadcastSource source) async {
+    if (kIsWeb || source == LiveBroadcastSource.screen) return;
+    if (source == LiveBroadcastSource.audio) {
+      final mic = await Permission.microphone.request();
+      if (mic == PermissionStatus.permanentlyDenied) {
+        throw StateError(
+          'Sesli canlı yayın için mikrofon izni gerekli. Lütfen ayarlardan izin verin.',
+        );
+      }
+      if (mic != PermissionStatus.granted) {
+        throw StateError('Sesli canlı yayın için mikrofon izni verilmedi.');
+      }
+      return;
+    }
     final statuses = await [
       Permission.camera,
       Permission.microphone,
@@ -192,18 +215,134 @@ class LiveStreamService extends ChangeNotifier {
   }
 
   Map<String, dynamic> _videoConstraints({required bool hd}) {
-    return {
-      'facingMode': _isFrontCamera ? 'user' : 'environment',
+    final map = <String, dynamic>{
       'width': {'ideal': hd ? 1280 : 640},
       'height': {'ideal': hd ? 720 : 480},
       'frameRate': {'ideal': hd ? 30 : 24, 'max': 30},
     };
+    if (!kIsWeb) {
+      map['facingMode'] = _isFrontCamera ? 'user' : 'environment';
+    }
+    return map;
+  }
+
+  Future<MediaStream> _captureBroadcastStream({
+    required LiveBroadcastSource source,
+    required Map<String, dynamic> audioConstraints,
+  }) async {
+    if (source == LiveBroadcastSource.screen) {
+      MediaStream displayStream;
+      try {
+        displayStream = await navigator.mediaDevices.getDisplayMedia(
+          <String, dynamic>{
+            'video': true,
+            'audio': true,
+          },
+        );
+      } catch (_) {
+        displayStream = await navigator.mediaDevices.getDisplayMedia(
+          <String, dynamic>{
+            'video': true,
+            'audio': false,
+          },
+        );
+      }
+      if (displayStream.getAudioTracks().isEmpty) {
+        try {
+          final mic = await navigator.mediaDevices.getUserMedia({
+            'audio': audioConstraints,
+            'video': false,
+          });
+          _extraMicStream = mic;
+          for (final track in mic.getAudioTracks()) {
+            await displayStream.addTrack(track);
+          }
+        } catch (_) {
+          // Screen share without microphone is still valid on PCs without a mic.
+        }
+      }
+      for (final track in displayStream.getVideoTracks()) {
+        track.onEnded = () {
+          if (_role == LiveRole.broadcaster) {
+            unawaited(endBroadcast());
+          }
+        };
+      }
+      _broadcastSource = LiveBroadcastSource.screen;
+      return displayStream;
+    }
+
+    if (source == LiveBroadcastSource.audio) {
+      try {
+        final stream = await navigator.mediaDevices.getUserMedia({
+          'audio': audioConstraints,
+          'video': false,
+        });
+        _broadcastSource = LiveBroadcastSource.audio;
+        return stream;
+      } catch (_) {
+        try {
+          final stream = await navigator.mediaDevices.getUserMedia({
+            'audio': true,
+            'video': false,
+          });
+          _broadcastSource = LiveBroadcastSource.audio;
+          return stream;
+        } catch (_) {
+          throw StateError(
+            'Mikrofon bulunamadı. Lütfen cihazınızda mikrofon bağlı ve tarayıcı izninin açık olduğundan emin olun.',
+          );
+        }
+      }
+    }
+
+    // Camera mode with resilient 4-step fallback for PCs / webcams
+    try {
+      final stream = await navigator.mediaDevices.getUserMedia({
+        'audio': audioConstraints,
+        'video': _videoConstraints(hd: true),
+      });
+      _broadcastSource = LiveBroadcastSource.camera;
+      return stream;
+    } catch (_) {}
+
+    try {
+      final stream = await navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': true,
+      });
+      _broadcastSource = LiveBroadcastSource.camera;
+      return stream;
+    } catch (_) {}
+
+    try {
+      final stream = await navigator.mediaDevices.getUserMedia({
+        'audio': false,
+        'video': true,
+      });
+      _broadcastSource = LiveBroadcastSource.camera;
+      return stream;
+    } catch (_) {}
+
+    try {
+      final stream = await navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': false,
+      });
+      _broadcastSource = LiveBroadcastSource.audio;
+      return stream;
+    } catch (_) {
+      throw StateError(
+        'Kamera veya mikrofon bulunamadı. PC\'de kamera kapalıysa veya yoksa "Ekran" ya da "Sadece Ses" seçeneğiyle yayın açabilirsiniz.',
+      );
+    }
   }
 
   Future<void> startBroadcast({
     required String title,
     required String visibility,
     required String schoolScope,
+    LiveBroadcastSource source = LiveBroadcastSource.camera,
   }) async {
     final me = authService.currentProfile;
     if (me == null) {
@@ -223,29 +362,26 @@ class LiveStreamService extends ChangeNotifier {
     _isConnecting = true;
     _statusMessage = null;
     _streamEndedNotice = false;
+    _broadcastSource = source;
     notifyListeners();
 
     try {
-      await _requestBroadcastPermissions();
+      await _requestBroadcastPermissions(source);
       await _ensureRenderersInitialized();
 
-      final audioConstraints = {
+      final audioConstraints = <String, dynamic>{
         'echoCancellation': true,
         'noiseSuppression': true,
         'autoGainControl': true,
       };
-      try {
-        _localStream = await navigator.mediaDevices.getUserMedia({
-          'audio': audioConstraints,
-          'video': _videoConstraints(hd: true),
-        });
-      } catch (_) {
-        _localStream = await navigator.mediaDevices.getUserMedia({
-          'audio': audioConstraints,
-          'video': _videoConstraints(hd: false),
-        });
+      _localStream = await _captureBroadcastStream(
+        source: source,
+        audioConstraints: audioConstraints,
+      );
+      _hasLocalVideo = _localStream?.getVideoTracks().isNotEmpty ?? false;
+      if (_localStream != null && _hasLocalVideo) {
+        localRenderer.srcObject = _localStream;
       }
-      localRenderer.srcObject = _localStream;
       _isMuted = false;
 
       final res = await _client.rpc(
@@ -683,9 +819,15 @@ class LiveStreamService extends ChangeNotifier {
 
       pc.onTrack = (event) {
         if (event.streams.isNotEmpty) {
-          remoteRenderer.srcObject = event.streams.first;
-          _applyViewerAudioMute(event.streams.first);
-          _hasRemoteVideo = true;
+          final stream = event.streams.first;
+          remoteRenderer.srcObject = stream;
+          _applyViewerAudioMute(stream);
+          if (event.track.kind == 'video' || stream.getVideoTracks().isNotEmpty) {
+            _hasRemoteVideo = true;
+          }
+          if (event.track.kind == 'audio' || stream.getAudioTracks().isNotEmpty) {
+            _hasRemoteAudio = true;
+          }
           _isConnecting = false;
           notifyListeners();
         }
@@ -780,6 +922,9 @@ class LiveStreamService extends ChangeNotifier {
     for (final track in _localStream?.getAudioTracks() ?? const []) {
       track.enabled = !_isMuted;
     }
+    for (final track in _extraMicStream?.getAudioTracks() ?? const []) {
+      track.enabled = !_isMuted;
+    }
     notifyListeners();
   }
 
@@ -791,7 +936,12 @@ class LiveStreamService extends ChangeNotifier {
   }
 
   Future<void> switchCamera() async {
-    if (_role != LiveRole.broadcaster || _localStream == null) return;
+    if (_role != LiveRole.broadcaster ||
+        _localStream == null ||
+        !_hasLocalVideo ||
+        isScreenShare) {
+      return;
+    }
     final videoTracks = _localStream!.getVideoTracks();
     if (videoTracks.isEmpty) return;
     try {
@@ -880,6 +1030,19 @@ class LiveStreamService extends ChangeNotifier {
     }
     await _closeHostPc();
 
+    final extraMic = _extraMicStream;
+    _extraMicStream = null;
+    if (extraMic != null) {
+      for (final track in extraMic.getTracks()) {
+        try {
+          track.stop();
+        } catch (_) {}
+      }
+      try {
+        await extraMic.dispose();
+      } catch (_) {}
+    }
+
     final local = _localStream;
     _localStream = null;
     if (local != null) {
@@ -906,7 +1069,10 @@ class LiveStreamService extends ChangeNotifier {
     }
     _viewers = [];
     _messages = [];
+    _hasLocalVideo = false;
     _hasRemoteVideo = false;
+    _hasRemoteAudio = false;
+    _broadcastSource = LiveBroadcastSource.camera;
     _isConnecting = false;
     _isMuted = false;
     _viewerAudioMuted = false;
