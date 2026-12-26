@@ -311,8 +311,8 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
                                 unawaited(
                                   downloadWebBytes(
                                     bytes: replay.bytes,
-                                    fileName:
-                                        'ekipchat_live_${DateTime.now().millisecondsSinceEpoch}.$ext',
+                                    fileName: replay.fileName ??
+                                        'EkipChat_Live_${DateTime.now().millisecondsSinceEpoch}.$ext',
                                     mimeType: replay.mimeType,
                                   ),
                                 );
@@ -338,6 +338,125 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
         },
       ),
     );
+  }
+
+  Future<bool> _showRecordingSavedDialog(RecordedLiveReplay replay) async {
+    if (!mounted) return false;
+    final sizeMb = (replay.bytes.length / (1024 * 1024)).toStringAsFixed(1);
+    final durationLabel =
+        _formatElapsed(Duration(milliseconds: replay.durationMs));
+    final location = replay.savedPath ??
+        replay.fileName ??
+        (kIsWeb ? 'İndirilenler / Downloads' : 'EkipChat_Kayitlar');
+    var copied = false;
+
+    final shareRequested = await showCupertinoDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final s = AppStrings.of(ctx);
+          final secondary = CupertinoColors.secondaryLabel.resolveFrom(ctx);
+          final boxBg = CupertinoColors.tertiarySystemFill.resolveFrom(ctx);
+          return CupertinoAlertDialog(
+            title: Text(
+              s.isTr
+                  ? 'Yayın Cihaza Kaydedildi'
+                  : 'Stream Saved to Device',
+            ),
+            content: Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    s.isTr
+                        ? 'Yayın otomatik olarak paylaşılmadı ($durationLabel · $sizeMb MB).'
+                        : 'The stream was not shared automatically ($durationLabel · $sizeMb MB).',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    s.isTr ? 'Dosya konumu:' : 'Saved location:',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: secondary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: boxBg,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      location,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(24, 24),
+                    onPressed: () {
+                      unawaited(Clipboard.setData(ClipboardData(text: location)));
+                      setDialogState(() => copied = true);
+                    },
+                    child: Text(
+                      copied
+                          ? (s.isTr ? 'Konum kopyalandı' : 'Path copied')
+                          : (s.isTr ? 'Konumu kopyala' : 'Copy path'),
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              if (kIsWeb)
+                CupertinoDialogAction(
+                  onPressed: () {
+                    final fallbackName = replay.fileName ??
+                        'EkipChat_Live_${DateTime.now().millisecondsSinceEpoch}.${replay.mimeType.contains('mp4') ? 'mp4' : 'webm'}';
+                    unawaited(
+                      downloadWebBytes(
+                        bytes: replay.bytes,
+                        fileName: fallbackName,
+                        mimeType: replay.mimeType,
+                      ),
+                    );
+                  },
+                  child: Text(s.isTr ? 'Tekrar İndir' : 'Download Again'),
+                ),
+              if (widget.feedService != null)
+                CupertinoDialogAction(
+                  onPressed: () => Navigator.of(dCtx).pop(true),
+                  child: Text(
+                    s.isTr
+                        ? 'Yayın Tekrarı Olarak Paylaş'
+                        : 'Share as Live Replay',
+                  ),
+                ),
+              CupertinoDialogAction(
+                isDefaultAction: true,
+                onPressed: () => Navigator.of(dCtx).pop(false),
+                child: Text(s.ok),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    return shareRequested == true;
   }
 
   Future<void> _handleClose() async {
@@ -372,8 +491,11 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
       _closing = true;
       final endedReplay = await svc.endBroadcast();
       final replay = endedReplay ?? _savedReplay;
-      if (replay != null && widget.feedService != null && mounted) {
-        await _showPublishReplaySheet(replay, initialTitle: initialTitle);
+      if (replay != null && mounted) {
+        final wantsShare = await _showRecordingSavedDialog(replay);
+        if (wantsShare && widget.feedService != null && mounted) {
+          await _showPublishReplaySheet(replay, initialTitle: initialTitle);
+        }
       }
       if (mounted) Navigator.of(context).pop();
       return;

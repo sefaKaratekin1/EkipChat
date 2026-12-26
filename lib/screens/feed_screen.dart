@@ -1859,8 +1859,8 @@ class _FeedScreenState extends State<FeedScreen> {
                                 ),
                                 Text(
                                   s.isTr
-                                      ? 'Yayın bitince tekrar olarak paylaşabilirsin'
-                                      : 'Share as a replay when the stream ends',
+                                      ? 'Otomatik paylaşılmaz; yayın bitince cihazına kaydedilir.'
+                                      : 'Not auto-shared; saved to your device when finished.',
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     color: secondary,

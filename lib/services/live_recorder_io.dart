@@ -10,31 +10,66 @@ class RecordedLiveReplay {
   final Uint8List? thumbnailBytes;
   final int durationMs;
   final String mimeType;
+  final String? savedPath;
+  final String? fileName;
 
   const RecordedLiveReplay({
     required this.bytes,
     this.thumbnailBytes,
     required this.durationMs,
     this.mimeType = 'video/mp4',
+    this.savedPath,
+    this.fileName,
   });
 }
 
-/// Mobile implementation (Android/iOS) using flutter_webrtc's native MediaRecorder.
-class LiveStreamRecorder {
-  static const int _maxReplayBytes = 25 * 1024 * 1024;
+String _buildRecordingFileName(String ext) {
+  final now = DateTime.now();
+  String p(int n) => n.toString().padLeft(2, '0');
+  return 'EkipChat_Live_${now.year}${p(now.month)}${p(now.day)}_${p(now.hour)}${p(now.minute)}${p(now.second)}.$ext';
+}
 
+/// Mobile implementation (Android/iOS) using flutter_webrtc's native MediaRecorder.
+/// Saves recordings persistently on the broadcaster's device (never auto-shared).
+class LiveStreamRecorder {
   MediaRecorder? _recorder;
   String? _filePath;
+  String? _fileName;
   DateTime? _startedAt;
   bool _isRecording = false;
 
   bool get isRecording => _isRecording;
 
+  Future<Directory> _resolveRecordingDirectory() async {
+    try {
+      final dl = await getDownloadsDirectory();
+      if (dl != null) {
+        final target = Directory('${dl.path}/EkipChat');
+        await target.create(recursive: true);
+        return target;
+      }
+    } catch (_) {}
+
+    try {
+      final ext = await getExternalStorageDirectory();
+      if (ext != null) {
+        final target = Directory('${ext.path}/EkipChat_Kayitlar');
+        await target.create(recursive: true);
+        return target;
+      }
+    } catch (_) {}
+
+    final docs = await getApplicationDocumentsDirectory();
+    final target = Directory('${docs.path}/EkipChat_Kayitlar');
+    await target.create(recursive: true);
+    return target;
+  }
+
   Future<void> start(MediaStream stream) async {
     if (_isRecording) return;
-    final dir = await getTemporaryDirectory();
-    final path =
-        '${dir.path}/ekip_live_rec_${DateTime.now().millisecondsSinceEpoch}.mp4';
+    final dir = await _resolveRecordingDirectory();
+    final name = _buildRecordingFileName('mp4');
+    final path = '${dir.path}/$name';
     final recorder = MediaRecorder();
     final videoTracks = stream.getVideoTracks();
     await recorder.start(
@@ -44,6 +79,7 @@ class LiveStreamRecorder {
     );
     _recorder = recorder;
     _filePath = path;
+    _fileName = name;
     _startedAt = DateTime.now();
     _isRecording = true;
   }
@@ -51,10 +87,12 @@ class LiveStreamRecorder {
   Future<RecordedLiveReplay?> stop() async {
     final recorder = _recorder;
     final path = _filePath;
+    final name = _fileName;
     if (!_isRecording || recorder == null || path == null) return null;
     _isRecording = false;
     _recorder = null;
     _filePath = null;
+    _fileName = null;
 
     final startedAt = _startedAt;
     _startedAt = null;
@@ -67,38 +105,13 @@ class LiveStreamRecorder {
       final recFile = File(path);
       if (!await recFile.exists()) return null;
 
-      String outputPath = path;
-      Uint8List bytes = await recFile.readAsBytes();
+      final bytes = await recFile.readAsBytes();
       if (bytes.isEmpty) return null;
-
-      if (bytes.length > _maxReplayBytes) {
-        try {
-          final task = VideoCompressor.compress(
-            path,
-            options: const CompressOptions(
-              maxShortSide: 720,
-              includeAudio: true,
-              codec: VideoCodec.h264,
-            ),
-          );
-          final compressed = await task.result;
-          if (compressed.path.isNotEmpty) {
-            final compFile = File(compressed.path);
-            if (await compFile.exists()) {
-              final compBytes = await compFile.readAsBytes();
-              if (compBytes.isNotEmpty) {
-                outputPath = compressed.path;
-                bytes = compBytes;
-              }
-            }
-          }
-        } catch (_) {}
-      }
 
       Uint8List? thumb;
       try {
         thumb = await VideoCompressor.getThumbnail(
-          outputPath,
+          path,
           position: Duration(milliseconds: elapsedMs > 1200 ? 600 : 0),
           maxSide: 640,
         );
@@ -109,16 +122,11 @@ class LiveStreamRecorder {
         thumbnailBytes: thumb,
         durationMs: elapsedMs,
         mimeType: 'video/mp4',
+        savedPath: path,
+        fileName: name,
       );
     } catch (_) {
       return null;
-    } finally {
-      try {
-        final f = File(path);
-        if (await f.exists()) {
-          await f.delete();
-        }
-      } catch (_) {}
     }
   }
 }

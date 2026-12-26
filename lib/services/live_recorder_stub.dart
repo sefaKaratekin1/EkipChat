@@ -10,13 +10,24 @@ class RecordedLiveReplay {
   final Uint8List? thumbnailBytes;
   final int durationMs;
   final String mimeType;
+  final String? savedPath;
+  final String? fileName;
 
   const RecordedLiveReplay({
     required this.bytes,
     this.thumbnailBytes,
     required this.durationMs,
     this.mimeType = 'video/webm',
+    this.savedPath,
+    this.fileName,
   });
+}
+
+String _buildWebRecordingFileName(String mimeType) {
+  final now = DateTime.now();
+  String p(int n) => n.toString().padLeft(2, '0');
+  final ext = mimeType.contains('mp4') ? 'mp4' : 'webm';
+  return 'EkipChat_Live_${now.year}${p(now.month)}${p(now.day)}_${p(now.hour)}${p(now.minute)}${p(now.second)}.$ext';
 }
 
 /// Web implementation using flutter_webrtc's MediaRecorder.startWeb().
@@ -85,11 +96,20 @@ class LiveStreamRecorder {
           }
         } catch (_) {}
 
+        final fileName = _buildWebRecordingFileName(_mimeType);
+        await downloadWebBytes(
+          bytes: bytes,
+          fileName: fileName,
+          mimeType: _mimeType,
+        );
+
         return RecordedLiveReplay(
           bytes: bytes,
           thumbnailBytes: thumb,
           durationMs: durMs,
           mimeType: _mimeType,
+          savedPath: 'İndirilenler / Downloads/$fileName',
+          fileName: fileName,
         );
       } catch (_) {
         revokeWebBlobUrl(res);
