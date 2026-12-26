@@ -1841,7 +1841,7 @@ class _FeedScreenState extends State<FeedScreen> {
                       child: Row(
                         children: [
                           const Icon(
-                            CupertinoIcons.record_circle,
+                            CupertinoIcons.circle_fill,
                             size: 18,
                             color: CupertinoColors.systemRed,
                           ),

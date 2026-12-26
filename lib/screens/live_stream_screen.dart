@@ -15,8 +15,8 @@ import '../services/web_bridge.dart';
 import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
+import '../widgets/hig_skeleton.dart';
 import '../widgets/member_tag_badge.dart';
-import '../widgets/school_selector.dart';
 
 String _formatElapsed(Duration d) {
   final total = d.inSeconds.clamp(0, 35999);
@@ -1130,7 +1130,7 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
                               _LiveToolbarPill(
                                 icon: svc.isRecording
                                     ? CupertinoIcons.stop_circle_fill
-                                    : CupertinoIcons.record_circle,
+                                    : CupertinoIcons.circle_fill,
                                 label: svc.isRecording
                                     ? (s.isTr ? 'Kaydı Durdur' : 'Stop REC')
                                     : (s.isTr ? 'Kaydet' : 'Record'),
