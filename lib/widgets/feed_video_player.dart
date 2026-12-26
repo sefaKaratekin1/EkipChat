@@ -19,10 +19,15 @@ String _formatVideoDuration(int ms) {
   return '$m:${s.toString().padLeft(2, '0')}';
 }
 
+bool _isMouseLikeEvent(PointerEvent event) {
+  final name = event.kind.name;
+  return name == 'mouse' || name == 'trackpad';
+}
+
 /// Renders an encrypted Feed video post with a lightweight decrypted JPEG thumbnail first,
 /// lazy-downloads/decrypts the MP4 on tap, plays once (no auto-loop), and exposes clean
-/// tap-to-toggle controls (play/pause/replay, draggable scrubber, time, mute, fullscreen)
-/// with no 10s skip buttons.
+/// mouse-hover / tap-to-toggle controls (play/pause/replay, draggable scrubber, time, mute,
+/// fullscreen) with no 10s skip buttons.
 class EncryptedFeedVideoCard extends StatefulWidget {
   final FeedPost post;
   final FeedService feedService;
@@ -49,8 +54,11 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
   bool _isPlaying = false;
   bool _isFinished = false;
   bool _isMuted = false;
+  bool _isHovering = false;
   bool _showControls = false;
   bool _isScrubbing = false;
+  bool _isFullscreen = false;
+  int _playerEpoch = 0;
   double _scrubFraction = 0.0;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
@@ -90,12 +98,27 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
 
   void _scheduleControlsHide() {
     _controlsHideTimer?.cancel();
-    if (!_isPlaying || _isFinished || _isScrubbing) return;
+    if (!_isPlaying || _isFinished || _isScrubbing || _isHovering) return;
     _controlsHideTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && _isPlaying && !_isFinished && !_isScrubbing) {
+      if (mounted &&
+          _isPlaying &&
+          !_isFinished &&
+          !_isScrubbing &&
+          !_isHovering) {
         setState(() => _showControls = false);
       }
     });
+  }
+
+  void _setHovering(bool active) {
+    if (_isHovering == active || !mounted) return;
+    setState(() {
+      _isHovering = active;
+      if (!active) {
+        _showControls = false;
+      }
+    });
+    _controlsHideTimer?.cancel();
   }
 
   void _onVideoStateChanged() {
@@ -108,6 +131,7 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
         pos >= dur - const Duration(milliseconds: 200) &&
         !val.isPlaying;
     final playing = val.isPlaying;
+    final wasPlaying = _isPlaying;
 
     if (finished && !_isFinished) {
       _controlsHideTimer?.cancel();
@@ -121,9 +145,9 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
       return;
     }
 
-    final shouldUpdatePos = !_isScrubbing &&
-        (pos != _position || dur != _duration);
-    if (playing != _isPlaying || shouldUpdatePos) {
+    final shouldUpdatePos =
+        !_isScrubbing && (pos != _position || dur != _duration);
+    if (playing != wasPlaying || shouldUpdatePos) {
       setState(() {
         _isPlaying = playing;
         if (playing) {
@@ -134,8 +158,10 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
         }
         _duration = dur;
       });
-      if (playing && _showControls) {
-        _scheduleControlsHide();
+      if (!wasPlaying && playing) {
+        if (_showControls && !_isHovering) {
+          _scheduleControlsHide();
+        }
       } else if (!playing) {
         _controlsHideTimer?.cancel();
       }
@@ -221,9 +247,13 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
     }
   }
 
-  void _toggleControls() {
+  void _onSurfaceTap() {
     if (_playback == null) {
       unawaited(_startPlayback());
+      return;
+    }
+    if (_isHovering) {
+      unawaited(_togglePlayPauseOrReplay());
       return;
     }
     setState(() => _showControls = !_showControls);
@@ -286,7 +316,7 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
     if (ctrl != null) {
       await ctrl.setVolume(nextMuted ? 0.0 : 1.0);
     }
-    if (_isPlaying) _scheduleControlsHide();
+    if (_isPlaying && !_isHovering) _scheduleControlsHide();
   }
 
   Future<void> _seekToFraction(double fraction) async {
@@ -296,7 +326,8 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
         : (ctrl?.value.duration ?? Duration.zero);
     if (ctrl == null || dur <= Duration.zero) return;
     final clamped = fraction.clamp(0.0, 1.0);
-    final target = Duration(milliseconds: (dur.inMilliseconds * clamped).round());
+    final target =
+        Duration(milliseconds: (dur.inMilliseconds * clamped).round());
     await ctrl.seekTo(target);
     if (mounted) {
       setState(() {
@@ -305,36 +336,78 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
           _isFinished = false;
         }
       });
-      if (_isPlaying) _scheduleControlsHide();
+      if (_isPlaying && !_isHovering) _scheduleControlsHide();
     }
   }
 
   Future<void> _openFullscreen() async {
     final handle = _playback;
-    if (handle == null) return;
+    if (handle == null || _isFullscreen) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
     _controlsHideTimer?.cancel();
-    await showCupertinoModalPopup<void>(
-      context: context,
-      builder: (_) => _FullscreenFeedVideoModal(
-        controller: handle.controller,
-        initialMuted: _isMuted,
-        onMutedChanged: (muted) {
-          if (mounted) setState(() => _isMuted = muted);
-        },
-      ),
-    );
-    if (mounted) {
-      final val = handle.controller.value;
-      setState(() {
-        _isPlaying = val.isPlaying;
-        _position = val.position;
-        _duration = val.duration;
-        _isFinished = val.duration > Duration.zero &&
+    setState(() {
+      _isFullscreen = true;
+      _isHovering = false;
+      _showControls = false;
+    });
+    // Ensure the card's VideoPlayer / Web HtmlElementView is fully unmounted
+    // before the fullscreen route mounts its own VideoPlayer on the same controller.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || _playback != handle) return;
+    try {
+      await navigator.push(
+        PageRouteBuilder<void>(
+          opaque: true,
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (_, __, ___) => _FullscreenFeedVideoModal(
+            controller: handle.controller,
+            initialMuted: _isMuted,
+            onMutedChanged: (muted) {
+              if (mounted) setState(() => _isMuted = muted);
+            },
+          ),
+        ),
+      );
+    } finally {
+      // Wait for the fullscreen VideoPlayer / HtmlElementView to fully detach
+      // before remounting the card's VideoPlayer so Web/native surfaces stay live.
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted && _playback == handle) {
+        final val = handle.controller.value;
+        final finished = val.duration > Duration.zero &&
             val.position >= val.duration - const Duration(milliseconds: 200) &&
             !val.isPlaying;
-        _showControls = true;
-      });
-      if (_isPlaying) _scheduleControlsHide();
+        setState(() {
+          _isPlaying = val.isPlaying;
+          _position = val.position;
+          _duration = val.duration;
+          _isFinished = finished;
+          _playerEpoch++;
+          _isFullscreen = false;
+          _isHovering = false;
+          _showControls = !val.isPlaying || finished;
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              _playback != handle ||
+              !handle.controller.value.isInitialized) {
+            return;
+          }
+          if (handle.controller.value.isPlaying) {
+            unawaited(handle.controller.play());
+          } else {
+            unawaited(
+              handle.controller.seekTo(handle.controller.value.position),
+            );
+          }
+        });
+      } else if (mounted) {
+        setState(() {
+          _isFullscreen = false;
+          _isHovering = false;
+        });
+      }
     }
   }
 
@@ -342,8 +415,13 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
   Widget build(BuildContext context) {
     final durationMs = widget.post.mediaDurationMs;
     final handle = _playback;
-    final controlsVisible =
-        handle != null && (_showControls || !_isPlaying || _isFinished);
+    final controlsVisible = handle != null &&
+        !_isFullscreen &&
+        (_isHovering ||
+            _showControls ||
+            !_isPlaying ||
+            _isFinished ||
+            _isScrubbing);
     final effectiveDuration = _duration.inMilliseconds > 0
         ? _duration
         : Duration(milliseconds: (durationMs ?? 0).clamp(0, 600000));
@@ -369,35 +447,41 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
           aspectRatio: handle != null && handle.controller.value.aspectRatio > 0
               ? handle.controller.value.aspectRatio.clamp(0.56, 2.0)
               : 16 / 9,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (handle != null && handle.controller.value.isInitialized)
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _toggleControls,
-                  child: VideoPlayer(handle.controller),
-                )
-              else if (_thumbBytes != null)
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => unawaited(_startPlayback()),
-                  child: Image.memory(
+          child: MouseRegion(
+            onEnter: (event) {
+              if (_isMouseLikeEvent(event)) _setHovering(true);
+            },
+            onHover: (event) {
+              if (!_isHovering && _isMouseLikeEvent(event)) _setHovering(true);
+            },
+            onExit: (_) {
+              if (_isHovering) _setHovering(false);
+            },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (handle != null &&
+                    !_isFullscreen &&
+                    handle.controller.value.isInitialized)
+                  IgnorePointer(
+                    child: VideoPlayer(
+                      handle.controller,
+                      key: ValueKey('${widget.post.id}_$_playerEpoch'),
+                    ),
+                  )
+                else if (_thumbBytes != null)
+                  Image.memory(
                     _thumbBytes!,
                     fit: BoxFit.cover,
-                  ),
-                )
-              else if (_loadingThumb)
-                const HigSkeletonBox(
-                  width: double.infinity,
-                  height: double.infinity,
-                  borderRadius: 0,
-                )
-              else
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => unawaited(_startPlayback()),
-                  child: Container(
+                  )
+                else if (_loadingThumb)
+                  const HigSkeletonBox(
+                    width: double.infinity,
+                    height: double.infinity,
+                    borderRadius: 0,
+                  )
+                else
+                  Container(
                     color: const Color(0xFF1C1C1E),
                     child: const Center(
                       child: Icon(
@@ -407,157 +491,174 @@ class _EncryptedFeedVideoCardState extends State<EncryptedFeedVideoCard> {
                       ),
                     ),
                   ),
-                ),
-              // Initial unloaded play button overlay
-              if (handle == null)
-                HigPointer(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => unawaited(_startPlayback()),
-                    child: Container(
-                      color: CupertinoColors.black.withValues(alpha: 0.28),
-                      child: Center(
-                        child: _loadingVideo
-                            ? Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const CupertinoActivityIndicator(
-                                    color: CupertinoColors.white,
-                                    radius: 14,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    AppStrings.of(context).isTr
-                                        ? 'Şifreli video çözülüyor...'
-                                        : 'Decrypting video...',
-                                    style: const TextStyle(
+                // Always-active hit surface above VideoPlayer so Web <video>
+                // never steals hover, click, or tap events.
+                if (handle != null && !_isFullscreen)
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _onSurfaceTap,
+                    ),
+                  ),
+                // Initial unloaded play button overlay
+                if (handle == null)
+                  HigPointer(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => unawaited(_startPlayback()),
+                      child: Container(
+                        color: CupertinoColors.black.withValues(alpha: 0.28),
+                        child: Center(
+                          child: _loadingVideo
+                              ? Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const CupertinoActivityIndicator(
                                       color: CupertinoColors.white,
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
+                                      radius: 14,
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      AppStrings.of(context).isTr
+                                          ? 'Şifreli video çözülüyor...'
+                                          : 'Decrypting video...',
+                                      style: const TextStyle(
+                                        color: CupertinoColors.white,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : Container(
+                                  width: 58,
+                                  height: 58,
+                                  decoration: BoxDecoration(
+                                    color: CupertinoColors.black
+                                        .withValues(alpha: 0.58),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: CupertinoColors.white
+                                          .withValues(alpha: 0.75),
+                                      width: 1.5,
                                     ),
                                   ),
-                                ],
-                              )
-                            : Container(
-                                width: 58,
-                                height: 58,
-                                decoration: BoxDecoration(
-                                  color: CupertinoColors.black
-                                      .withValues(alpha: 0.58),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: CupertinoColors.white
-                                        .withValues(alpha: 0.75),
-                                    width: 1.5,
+                                  child: const Icon(
+                                    CupertinoIcons.play_fill,
+                                    color: CupertinoColors.white,
+                                    size: 28,
                                   ),
                                 ),
-                                child: const Icon(
-                                  CupertinoIcons.play_fill,
-                                  color: CupertinoColors.white,
-                                  size: 28,
-                                ),
-                              ),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              // Top-right duration badge before playback starts
-              if (handle == null && durationMs != null && durationMs > 0)
-                Positioned(
-                  right: 10,
-                  top: 10,
-                  child: IgnorePointer(
+                // Top-right duration badge before playback starts
+                if (handle == null && durationMs != null && durationMs > 0)
+                  Positioned(
+                    right: 10,
+                    top: 10,
+                    child: IgnorePointer(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _formatVideoDuration(durationMs),
+                          style: const TextStyle(
+                            color: CupertinoColors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                // Hover / tap-to-toggle playback controls overlay (NO 10s skip buttons)
+                if (handle != null && !_isFullscreen)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      ignoring: !controlsVisible,
+                      child: AnimatedOpacity(
+                        opacity: controlsVisible ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 180),
+                        child: _FeedVideoControlsOverlay(
+                          isPlaying: _isPlaying,
+                          isFinished: _isFinished,
+                          isMuted: _isMuted,
+                          isFullscreen: false,
+                          progress: progress,
+                          elapsedLabel:
+                              _formatVideoDuration(displayPos.inMilliseconds),
+                          totalLabel: _formatVideoDuration(
+                            effectiveDuration.inMilliseconds,
+                          ),
+                          onBackgroundTap: _onSurfaceTap,
+                          onPlayPauseReplay: () =>
+                              unawaited(_togglePlayPauseOrReplay()),
+                          onToggleMute: () => unawaited(_toggleMute()),
+                          onFullscreen: () => unawaited(_openFullscreen()),
+                          onScrubStart: (f) {
+                            _controlsHideTimer?.cancel();
+                            setState(() {
+                              _isScrubbing = true;
+                              _scrubFraction = f;
+                            });
+                          },
+                          onScrubUpdate: (f) {
+                            setState(() => _scrubFraction = f);
+                          },
+                          onScrubEnd: (f) {
+                            final target = f ?? _scrubFraction;
+                            setState(() => _isScrubbing = false);
+                            unawaited(_seekToFraction(target));
+                          },
+                          onScrubCancel: () {
+                            setState(() => _isScrubbing = false);
+                            if (_isPlaying && !_isHovering) {
+                              _scheduleControlsHide();
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                if (_videoFailed)
+                  Positioned(
+                    left: 10,
+                    right: 10,
+                    bottom: 10,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
+                        horizontal: 10,
+                        vertical: 6,
                       ),
                       decoration: BoxDecoration(
-                        color: CupertinoColors.black.withValues(alpha: 0.65),
+                        color: CupertinoColors.systemRed.withValues(alpha: 0.88),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        _formatVideoDuration(durationMs),
+                        _videoError ??
+                            (AppStrings.of(context).isTr
+                                ? 'Video yüklenemedi.'
+                                : 'Failed to load video.'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: CupertinoColors.white,
                           fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: [FontFeature.tabularFigures()],
                         ),
                       ),
                     ),
                   ),
-                ),
-              // Tap-to-toggle playback controls overlay (NO 10s skip buttons)
-              if (handle != null)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    ignoring: !controlsVisible,
-                    child: AnimatedOpacity(
-                      opacity: controlsVisible ? 1.0 : 0.0,
-                      duration: const Duration(milliseconds: 200),
-                      child: _FeedVideoControlsOverlay(
-                        isPlaying: _isPlaying,
-                        isFinished: _isFinished,
-                        isMuted: _isMuted,
-                        progress: progress,
-                        elapsedLabel:
-                            _formatVideoDuration(displayPos.inMilliseconds),
-                        totalLabel: _formatVideoDuration(
-                          effectiveDuration.inMilliseconds,
-                        ),
-                        onBackgroundTap: _toggleControls,
-                        onPlayPauseReplay: () =>
-                            unawaited(_togglePlayPauseOrReplay()),
-                        onToggleMute: () => unawaited(_toggleMute()),
-                        onFullscreen: () => unawaited(_openFullscreen()),
-                        onScrubStart: (f) {
-                          _controlsHideTimer?.cancel();
-                          setState(() {
-                            _isScrubbing = true;
-                            _scrubFraction = f;
-                          });
-                        },
-                        onScrubUpdate: (f) {
-                          setState(() => _scrubFraction = f);
-                        },
-                        onScrubEnd: (f) {
-                          setState(() => _isScrubbing = false);
-                          unawaited(_seekToFraction(f));
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-              if (_videoFailed)
-                Positioned(
-                  left: 10,
-                  right: 10,
-                  bottom: 10,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: CupertinoColors.systemRed.withValues(alpha: 0.88),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      _videoError ??
-                          (AppStrings.of(context).isTr
-                              ? 'Video yüklenemedi.'
-                              : 'Failed to load video.'),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: CupertinoColors.white,
-                        fontSize: 11.5,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -569,6 +670,7 @@ class _FeedVideoControlsOverlay extends StatelessWidget {
   final bool isPlaying;
   final bool isFinished;
   final bool isMuted;
+  final bool isFullscreen;
   final double progress;
   final String elapsedLabel;
   final String totalLabel;
@@ -578,12 +680,14 @@ class _FeedVideoControlsOverlay extends StatelessWidget {
   final VoidCallback? onFullscreen;
   final ValueChanged<double> onScrubStart;
   final ValueChanged<double> onScrubUpdate;
-  final ValueChanged<double> onScrubEnd;
+  final ValueChanged<double?> onScrubEnd;
+  final VoidCallback onScrubCancel;
 
   const _FeedVideoControlsOverlay({
     required this.isPlaying,
     required this.isFinished,
     required this.isMuted,
+    this.isFullscreen = false,
     required this.progress,
     required this.elapsedLabel,
     required this.totalLabel,
@@ -594,6 +698,7 @@ class _FeedVideoControlsOverlay extends StatelessWidget {
     required this.onScrubStart,
     required this.onScrubUpdate,
     required this.onScrubEnd,
+    required this.onScrubCancel,
   });
 
   @override
@@ -608,10 +713,11 @@ class _FeedVideoControlsOverlay extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Container(color: const Color(0x38000000)),
+          Container(color: const Color(0x2B000000)),
           Center(
             child: HigPointer(
               child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
                 onTap: onPlayPauseReplay,
                 child: Container(
                   width: 56,
@@ -672,55 +778,65 @@ class _FeedVideoControlsOverlay extends StatelessWidget {
                               : constraints.maxWidth;
                           double fracFromDx(double dx) =>
                               (dx / width).clamp(0.0, 1.0);
-                          return GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTapDown: (d) {
-                              final f = fracFromDx(d.localPosition.dx);
-                              onScrubStart(f);
-                              onScrubEnd(f);
-                            },
-                            onHorizontalDragStart: (d) =>
-                                onScrubStart(fracFromDx(d.localPosition.dx)),
-                            onHorizontalDragUpdate: (d) =>
-                                onScrubUpdate(fracFromDx(d.localPosition.dx)),
-                            onHorizontalDragEnd: (_) => onScrubEnd(progress),
-                            child: SizedBox(
-                              height: 24,
-                              child: Center(
-                                child: Stack(
-                                  alignment: Alignment.centerLeft,
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    Container(
-                                      height: 3.5,
-                                      width: width,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0x66FFFFFF),
-                                        borderRadius: BorderRadius.circular(2),
-                                      ),
-                                    ),
-                                    Container(
-                                      height: 3.5,
-                                      width: width * progress.clamp(0.0, 1.0),
-                                      decoration: BoxDecoration(
-                                        color: CupertinoColors.white,
-                                        borderRadius: BorderRadius.circular(2),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      left: (width * progress.clamp(0.0, 1.0) -
-                                              6)
-                                          .clamp(0.0, (width - 12).clamp(0.0, width)),
-                                      child: Container(
-                                        width: 12,
-                                        height: 12,
-                                        decoration: const BoxDecoration(
-                                          color: CupertinoColors.white,
-                                          shape: BoxShape.circle,
+                          return HigPointer(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTapDown: (d) =>
+                                  onScrubStart(fracFromDx(d.localPosition.dx)),
+                              onTapUp: (d) =>
+                                  onScrubEnd(fracFromDx(d.localPosition.dx)),
+                              onTapCancel: onScrubCancel,
+                              onHorizontalDragStart: (d) =>
+                                  onScrubStart(fracFromDx(d.localPosition.dx)),
+                              onHorizontalDragUpdate: (d) =>
+                                  onScrubUpdate(fracFromDx(d.localPosition.dx)),
+                              onHorizontalDragEnd: (_) => onScrubEnd(null),
+                              onHorizontalDragCancel: () => onScrubEnd(null),
+                              child: SizedBox(
+                                height: 32,
+                                child: Center(
+                                  child: Stack(
+                                    alignment: Alignment.centerLeft,
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      Container(
+                                        height: 3.5,
+                                        width: width,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0x66FFFFFF),
+                                          borderRadius:
+                                              BorderRadius.circular(2),
                                         ),
                                       ),
-                                    ),
-                                  ],
+                                      Container(
+                                        height: 3.5,
+                                        width:
+                                            width * progress.clamp(0.0, 1.0),
+                                        decoration: BoxDecoration(
+                                          color: CupertinoColors.white,
+                                          borderRadius:
+                                              BorderRadius.circular(2),
+                                        ),
+                                      ),
+                                      Positioned(
+                                        left: (width *
+                                                    progress.clamp(0.0, 1.0) -
+                                                6)
+                                            .clamp(
+                                          0.0,
+                                          (width - 12).clamp(0.0, width),
+                                        ),
+                                        child: Container(
+                                          width: 12,
+                                          height: 12,
+                                          decoration: const BoxDecoration(
+                                            color: CupertinoColors.white,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -742,7 +858,7 @@ class _FeedVideoControlsOverlay extends StatelessWidget {
                     HigPointer(
                       child: CupertinoButton(
                         padding: const EdgeInsets.all(6),
-                        minimumSize: const Size(28, 28),
+                        minimumSize: const Size(34, 34),
                         onPressed: onToggleMute,
                         child: Icon(
                           isMuted
@@ -757,10 +873,12 @@ class _FeedVideoControlsOverlay extends StatelessWidget {
                       HigPointer(
                         child: CupertinoButton(
                           padding: const EdgeInsets.all(6),
-                          minimumSize: const Size(28, 28),
+                          minimumSize: const Size(34, 34),
                           onPressed: onFullscreen,
-                          child: const Icon(
-                            CupertinoIcons.arrow_up_left_arrow_down_right,
+                          child: Icon(
+                            isFullscreen
+                                ? CupertinoIcons.arrow_down_right_arrow_up_left
+                                : CupertinoIcons.arrow_up_left_arrow_down_right,
                             color: CupertinoColors.white,
                             size: 16,
                           ),
@@ -797,6 +915,7 @@ class _FullscreenFeedVideoModalState extends State<_FullscreenFeedVideoModal> {
   bool _isPlaying = false;
   bool _isFinished = false;
   bool _isMuted = false;
+  bool _isHovering = false;
   bool _showControls = true;
   bool _isScrubbing = false;
   double _scrubFraction = 0.0;
@@ -828,12 +947,27 @@ class _FullscreenFeedVideoModalState extends State<_FullscreenFeedVideoModal> {
 
   void _scheduleHide() {
     _hideTimer?.cancel();
-    if (!_isPlaying || _isFinished || _isScrubbing) return;
+    if (!_isPlaying || _isFinished || _isScrubbing || _isHovering) return;
     _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && _isPlaying && !_isFinished && !_isScrubbing) {
+      if (mounted &&
+          _isPlaying &&
+          !_isFinished &&
+          !_isScrubbing &&
+          !_isHovering) {
         setState(() => _showControls = false);
       }
     });
+  }
+
+  void _setHovering(bool active) {
+    if (_isHovering == active || !mounted) return;
+    setState(() {
+      _isHovering = active;
+      if (!active) {
+        _showControls = false;
+      }
+    });
+    _hideTimer?.cancel();
   }
 
   void _onChanged() {
@@ -842,6 +976,7 @@ class _FullscreenFeedVideoModalState extends State<_FullscreenFeedVideoModal> {
     final finished = val.duration > Duration.zero &&
         val.position >= val.duration - const Duration(milliseconds: 200) &&
         !val.isPlaying;
+    final wasPlaying = _isPlaying;
     setState(() {
       _isPlaying = val.isPlaying;
       _isFinished = finished;
@@ -849,12 +984,20 @@ class _FullscreenFeedVideoModalState extends State<_FullscreenFeedVideoModal> {
       _duration = val.duration;
       if (finished) _showControls = true;
     });
-    if (finished || !_isPlaying) {
+    if (!wasPlaying && val.isPlaying) {
+      if (_showControls && !_isHovering) {
+        _scheduleHide();
+      }
+    } else if (finished || !val.isPlaying) {
       _hideTimer?.cancel();
     }
   }
 
-  void _toggleControls() {
+  void _onSurfaceTap() {
+    if (_isHovering) {
+      unawaited(_togglePlayPauseReplay());
+      return;
+    }
     setState(() => _showControls = !_showControls);
     if (_showControls && _isPlaying && !_isFinished) {
       _scheduleHide();
@@ -871,6 +1014,7 @@ class _FullscreenFeedVideoModalState extends State<_FullscreenFeedVideoModal> {
         setState(() {
           _isFinished = false;
           _isPlaying = true;
+          _position = Duration.zero;
         });
         _scheduleHide();
       }
@@ -899,7 +1043,7 @@ class _FullscreenFeedVideoModalState extends State<_FullscreenFeedVideoModal> {
     setState(() => _isMuted = next);
     widget.onMutedChanged(next);
     await widget.controller.setVolume(next ? 0.0 : 1.0);
-    if (_isPlaying) _scheduleHide();
+    if (_isPlaying && !_isHovering) _scheduleHide();
   }
 
   Future<void> _seekToFraction(double fraction) async {
@@ -913,13 +1057,14 @@ class _FullscreenFeedVideoModalState extends State<_FullscreenFeedVideoModal> {
         _position = target;
         if (clamped < 0.99) _isFinished = false;
       });
-      if (_isPlaying) _scheduleHide();
+      if (_isPlaying && !_isHovering) _scheduleHide();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final controlsVisible = _showControls || !_isPlaying || _isFinished;
+    final controlsVisible =
+        _isHovering || _showControls || !_isPlaying || _isFinished || _isScrubbing;
     final displayPos = _isScrubbing
         ? Duration(
             milliseconds: (_duration.inMilliseconds * _scrubFraction).round(),
@@ -936,49 +1081,68 @@ class _FullscreenFeedVideoModalState extends State<_FullscreenFeedVideoModal> {
       backgroundColor: CupertinoColors.black,
       navigationBar: CupertinoNavigationBar(
         backgroundColor: CupertinoColors.black,
-        leading: CupertinoButton(
-          padding: EdgeInsets.zero,
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Icon(
-            CupertinoIcons.xmark,
-            color: CupertinoColors.white,
+        leading: HigPointer(
+          child: CupertinoButton(
+            padding: EdgeInsets.zero,
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Icon(
+              CupertinoIcons.xmark,
+              color: CupertinoColors.white,
+            ),
           ),
         ),
       ),
       child: SafeArea(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Center(
-              child: AspectRatio(
-                aspectRatio: widget.controller.value.aspectRatio > 0
-                    ? widget.controller.value.aspectRatio
-                    : 16 / 9,
-                child: VideoPlayer(widget.controller),
+        child: MouseRegion(
+          onEnter: (event) {
+            if (_isMouseLikeEvent(event)) _setHovering(true);
+          },
+          onHover: (event) {
+            if (!_isHovering && _isMouseLikeEvent(event)) _setHovering(true);
+          },
+          onExit: (_) {
+            if (_isHovering) _setHovering(false);
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Center(
+                child: AspectRatio(
+                  aspectRatio: widget.controller.value.aspectRatio > 0
+                      ? widget.controller.value.aspectRatio
+                      : 16 / 9,
+                  child: IgnorePointer(
+                    child: VideoPlayer(widget.controller),
+                  ),
+                ),
               ),
-            ),
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _toggleControls,
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _onSurfaceTap,
+                ),
+              ),
+              Positioned.fill(
                 child: IgnorePointer(
                   ignoring: !controlsVisible,
                   child: AnimatedOpacity(
                     opacity: controlsVisible ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 200),
+                    duration: const Duration(milliseconds: 180),
                     child: _FeedVideoControlsOverlay(
                       isPlaying: _isPlaying,
                       isFinished: _isFinished,
                       isMuted: _isMuted,
+                      isFullscreen: true,
                       progress: progress,
                       elapsedLabel:
                           _formatVideoDuration(displayPos.inMilliseconds),
                       totalLabel:
                           _formatVideoDuration(_duration.inMilliseconds),
-                      onBackgroundTap: _toggleControls,
+                      onBackgroundTap: _onSurfaceTap,
                       onPlayPauseReplay: () =>
                           unawaited(_togglePlayPauseReplay()),
                       onToggleMute: () => unawaited(_toggleMute()),
+                      onFullscreen: () => Navigator.of(context).pop(),
                       onScrubStart: (f) {
                         _hideTimer?.cancel();
                         setState(() {
@@ -988,15 +1152,22 @@ class _FullscreenFeedVideoModalState extends State<_FullscreenFeedVideoModal> {
                       },
                       onScrubUpdate: (f) => setState(() => _scrubFraction = f),
                       onScrubEnd: (f) {
+                        final target = f ?? _scrubFraction;
                         setState(() => _isScrubbing = false);
-                        unawaited(_seekToFraction(f));
+                        unawaited(_seekToFraction(target));
+                      },
+                      onScrubCancel: () {
+                        setState(() => _isScrubbing = false);
+                        if (_isPlaying && !_isHovering) {
+                          _scheduleHide();
+                        }
                       },
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
