@@ -15,9 +15,16 @@ void main() {
     });
 
     test('detects newer version or newer build number', () {
-      const newerVer = UpdateInfo(
-        latestVersion: '1.0.43',
-        buildNumber: 42,
+      final parts = AppConfig.appVersion
+          .split('.')
+          .map((p) => int.tryParse(p) ?? 0)
+          .toList();
+      final nextPatch =
+          '${parts[0]}.${parts.length > 1 ? parts[1] : 0}.${(parts.length > 2 ? parts[2] : 0) + 1}';
+
+      final newerVer = UpdateInfo(
+        latestVersion: nextPatch,
+        buildNumber: AppConfig.appBuildNumber,
         isCritical: true,
         title: 'Kritik',
         message: 'Güncelleyin',
@@ -26,8 +33,8 @@ void main() {
       expect(UpdateService.isNewerThanCurrent(newerVer), isTrue);
 
       const sameVerNewBuild = UpdateInfo(
-        latestVersion: '1.0.42',
-        buildNumber: 43,
+        latestVersion: AppConfig.appVersion,
+        buildNumber: AppConfig.appBuildNumber + 1,
         isCritical: false,
         title: 'Opsiyonel',
         message: 'Yeni build',
@@ -36,8 +43,8 @@ void main() {
       expect(UpdateService.isNewerThanCurrent(sameVerNewBuild), isTrue);
 
       const sameCurrent = UpdateInfo(
-        latestVersion: '1.0.42',
-        buildNumber: 42,
+        latestVersion: AppConfig.appVersion,
+        buildNumber: AppConfig.appBuildNumber,
         isCritical: false,
         title: 'Aynı',
         message: 'Aynı',

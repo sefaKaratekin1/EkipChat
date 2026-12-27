@@ -1113,10 +1113,75 @@ class LiveStreamService extends ChangeNotifier {
     };
 
     final gatheringDone = Completer<void>();
+    final srflxReady = Completer<void>();
+    final pendingTrickle = <RTCIceCandidate>[];
+    String? iceUfrag;
+    String? icePwd;
+
+    Future<void> sendTrickleCandidate(RTCIceCandidate cand) async {
+      final url = _whepResourceUrl;
+      final rawCand = cand.candidate;
+      if (url == null || url.isEmpty || rawCand == null || rawCand.isEmpty) {
+        return;
+      }
+      final mid = (cand.sdpMid != null && cand.sdpMid!.isNotEmpty)
+          ? cand.sdpMid!
+          : '0';
+      final mediaType = mid == '1' ? 'audio' : 'video';
+      final fragLines = <String>[
+        if (iceUfrag != null && iceUfrag!.isNotEmpty) 'a=ice-ufrag:$iceUfrag',
+        if (icePwd != null && icePwd!.isNotEmpty) 'a=ice-pwd:$icePwd',
+        'm=$mediaType 9 RTP/AVP 0',
+        'a=mid:$mid',
+        'a=$rawCand',
+      ];
+      try {
+        await http.patch(
+          Uri.parse(url),
+          headers: const {'Content-Type': 'application/trickle-ice-sdpfrag'},
+          body: '${fragLines.join('\r\n')}\r\n',
+        );
+      } catch (_) {}
+    }
+
+    pc.onIceCandidate = (cand) {
+      final raw = cand.candidate;
+      if (raw == null || raw.isEmpty) return;
+      if (raw.contains('typ srflx') && !srflxReady.isCompleted) {
+        srflxReady.complete();
+      }
+      if (_whepResourceUrl != null) {
+        unawaited(sendTrickleCandidate(cand));
+      } else {
+        pendingTrickle.add(cand);
+      }
+    };
+
     pc.onIceGatheringState = (state) {
       if (state == RTCIceGatheringState.RTCIceGatheringStateComplete &&
           !gatheringDone.isCompleted) {
         gatheringDone.complete();
+      }
+    };
+
+    pc.onIceConnectionState = (state) {
+      if (state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+        _isConnecting = false;
+        _statusMessage = 'OBS yayın bağlantısı kurulamadı. Ağınızı kontrol edin.';
+        notifyListeners();
+      } else if (state ==
+              RTCIceConnectionState.RTCIceConnectionStateConnected ||
+          state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+        _statusMessage = null;
+        notifyListeners();
+      }
+    };
+
+    pc.onConnectionState = (state) {
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
+        _isConnecting = false;
+        _statusMessage = 'OBS yayın bağlantısı kesildi.';
+        notifyListeners();
       }
     };
 
@@ -1127,11 +1192,25 @@ class LiveStreamService extends ChangeNotifier {
     await pc.setLocalDescription(offer);
 
     try {
-      await gatheringDone.future.timeout(const Duration(milliseconds: 1200));
+      await Future.any<void>([
+        gatheringDone.future,
+        srflxReady.future.then(
+          (_) => Future<void>.delayed(const Duration(milliseconds: 250)),
+        ),
+      ]).timeout(const Duration(milliseconds: 2500));
     } catch (_) {}
 
     final localDesc = await pc.getLocalDescription();
     final offerSdp = localDesc?.sdp ?? offer.sdp ?? '';
+    iceUfrag = RegExp(r'^a=ice-ufrag:([^\r\n]+)', multiLine: true)
+        .firstMatch(offerSdp)
+        ?.group(1)
+        ?.trim();
+    icePwd = RegExp(r'^a=ice-pwd:([^\r\n]+)', multiLine: true)
+        .firstMatch(offerSdp)
+        ?.group(1)
+        ?.trim();
+
     final baseUri = Uri.parse(rawUrl);
     final whepUri = baseUri.replace(
       queryParameters: {
@@ -1160,6 +1239,14 @@ class LiveStreamService extends ChangeNotifier {
 
     await pc.setRemoteDescription(RTCSessionDescription(resp.body, 'answer'));
     _hostRemoteDescSet = true;
+
+    if (_whepResourceUrl != null && pendingTrickle.isNotEmpty) {
+      final toFlush = List<RTCIceCandidate>.of(pendingTrickle);
+      pendingTrickle.clear();
+      for (final cand in toFlush) {
+        unawaited(sendTrickleCandidate(cand));
+      }
+    }
   }
 
   Future<void> _deleteWhepResource(String url) async {
