@@ -9,7 +9,7 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const OBS_MEDIA_ORIGIN = "https://dbflsmp.duckdns.org:8443";
 
-const SLUG_PATH_RE = /^\/?live\/([a-z0-9_.]{3,24})$/;
+const SLUG_PATH_RE = /^\/?(?:live|rtc)\/([a-z0-9_.]{3,24})$/;
 
 const corsHeaders: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -196,6 +196,28 @@ Deno.serve(async (req: Request) => {
     const slug = extractSlug(path);
     if (!slug) {
       return jsonResponse({ error: "Invalid stream path" }, 403);
+    }
+
+    // Internal loopback ffmpeg transcoder (reads live/<slug>, publishes rtc/<slug>)
+    const clientIp = String(body.ip ?? "").trim();
+    const internalSecret = (params.get("internal_secret") ?? (String(body.user ?? "").trim() === "internal" ? password : "")).trim();
+    if (
+      internalSecret &&
+      (clientIp === "127.0.0.1" || clientIp === "::1") &&
+      ((action === "read" && /^\/?live\//.test(path)) ||
+        (action === "publish" && /^\/?rtc\//.test(path)))
+    ) {
+      const secRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/obs_server_secrets?id=eq.default&select=webhook_secret&limit=1`,
+        { headers: serviceHeaders() },
+      );
+      if (secRes.ok) {
+        const secRows = (await secRes.json()) as Array<{ webhook_secret?: string }>;
+        if (timingSafeEqual(internalSecret, secRows[0]?.webhook_secret ?? "")) {
+          return jsonResponse({ ok: true }, 200);
+        }
+      }
+      return jsonResponse({ error: "Unauthorized internal client" }, 401);
     }
 
     if (action === "publish") {
