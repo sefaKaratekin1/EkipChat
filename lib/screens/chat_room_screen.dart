@@ -14,6 +14,7 @@ import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
+import '../services/poll_service.dart';
 import '../services/web_bridge.dart';
 import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_avatar.dart';
@@ -21,6 +22,7 @@ import '../widgets/hig_context_menu.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/member_tag_badge.dart';
 import '../widgets/message_bubble.dart';
+import '../widgets/poll_widgets.dart';
 import '../widgets/typing_indicator_bubble.dart';
 import 'chat_info_screen.dart';
 
@@ -154,6 +156,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
   Future<void> _loadInitialMessages() async {
     try {
       await widget.chatService.loadMessages(widget.conversationId);
+      final pollIds = widget.chatService
+          .messagesFor(widget.conversationId)
+          .where((m) => m.messageType == 'poll' && m.payload?.pollId != null)
+          .map((m) => m.payload!.pollId!)
+          .toSet();
+      if (pollIds.isNotEmpty) {
+        unawaited(PollService.instance.fetchPolls(pollIds));
+      }
       _scrollToBottom();
     } finally {
       if (mounted) setState(() => _loadingMessages = false);
@@ -392,6 +402,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
             },
             child: Text(s.sendFile),
           ),
+          if (_conv?.isGroup == true)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                unawaited(_openCreateGroupPollSheet());
+              },
+              child: Text(s.isTr ? 'Anket Oluştur' : 'Create Poll'),
+            ),
         ],
         cancelButton: CupertinoActionSheetAction(
           isDefaultAction: true,
@@ -400,6 +418,43 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
         ),
       ),
     );
+  }
+
+  Future<void> _openCreateGroupPollSheet() async {
+    final draft = await showPollComposerSheet(
+      context: context,
+      isFeed: false,
+    );
+    if (draft == null || !mounted) return;
+    setState(() => _sending = true);
+    try {
+      final poll = await PollService.instance.createPoll(
+        contextType: 'group',
+        conversationId: widget.conversationId,
+        question: draft.question,
+        options: draft.options,
+        showVoters: draft.showVoters,
+        allowMultiple: draft.allowMultiple,
+        closesAt: draft.closesAt,
+      );
+      final penalty = await widget.chatService.sendPollMessage(
+        conversationId: widget.conversationId,
+        pollId: poll.id,
+        question: poll.question,
+        replyToId: _replyingTo?.id,
+      );
+      if (mounted) {
+        setState(() => _replyingTo = null);
+        _scrollToBottom();
+        if (penalty != null && penalty.action != 'none') {
+          _showPenaltyDialog(penalty);
+        }
+      }
+    } catch (e) {
+      if (mounted) _showError(e);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   Future<void> _pickImage(ImageSource source) async {
@@ -1683,6 +1738,14 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                               ? null
                               : () => _activateReply(msg),
                           onReactionsTap: () => _showReactionsSheet(msg),
+                          onDoubleTapHeart: (isMuted ||
+                                  isBanned ||
+                                  isDmBlocked ||
+                                  msg.isDeleted ||
+                                  msg.messageType == 'system' ||
+                                  msg.messageType == 'call')
+                              ? null
+                              : () => unawaited(_toggleReaction(msg, '❤️')),
                         );
                       },
                     )),

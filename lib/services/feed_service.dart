@@ -13,6 +13,7 @@ import 'crypto_service.dart';
 import 'image_metadata_stripper.dart';
 import 'link_history_service.dart';
 import 'notification_service.dart';
+import 'poll_service.dart';
 import 'profanity_filter_service.dart';
 import 'video_helper.dart';
 
@@ -109,6 +110,7 @@ class FeedService extends ChangeNotifier {
     final noun = switch (mediaType.trim().toLowerCase()) {
       'video' => 'Videonuz',
       'image' => 'Fotoğrafınız',
+      'poll' => 'Anketiniz',
       _ => 'Gönderiniz',
     };
     return '$noun akıştan şikayetler üzerine $cleanMod tarafından kaldırıldı';
@@ -753,6 +755,14 @@ class FeedService extends ChangeNotifier {
   Future<List<FeedPost>> _hydrateQuotedPosts(List<FeedPost> posts) async {
     final myId = _myId;
     if (posts.isEmpty || myId == null) return posts;
+    final pollIds = posts
+        .map((p) => p.pollId)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    if (pollIds.isNotEmpty) {
+      unawaited(PollService.instance.fetchPolls(pollIds));
+    }
     final quotedIds = posts
         .map((p) => p.quotedPostId)
         .whereType<String>()
@@ -781,6 +791,118 @@ class FeedService extends ChangeNotifier {
       }).toList();
     } catch (_) {
       return posts;
+    }
+  }
+
+  Future<void> createPollPost({
+    required String question,
+    required List<String> options,
+    required bool showVoters,
+    required bool allowMultiple,
+    DateTime? closesAt,
+    String caption = '',
+    required PostVisibility visibility,
+    String schoolScope = 'all',
+  }) async {
+    final myProfile = authService.currentProfile;
+    if (myProfile == null) {
+      throw StateError('Oturum açık değil.');
+    }
+
+    final cleanScope = schoolScope == 'school' ? 'school' : 'all';
+    if (cleanScope == 'school' &&
+        (myProfile.schoolCode == null || myProfile.schoolCode!.isEmpty)) {
+      throw ArgumentError(
+        'Okulum kapsamında paylaşım yapmak için önce okulunuzu seçmelisiniz.',
+      );
+    }
+
+    final cleanCaption = caption.trim();
+    if (cleanCaption.length > 2000) {
+      throw ArgumentError('Açıklama en fazla 2000 karakter olabilir.');
+    }
+    if (cleanCaption.isNotEmpty) {
+      final cCheck = ProfanityFilterService.checkBlockedContent(cleanCaption);
+      if (cCheck.isBlocked) {
+        throw ArgumentError(
+          cCheck.reason ?? 'Uygunsuz ifadeler içeren gönderi paylaşılamaz.',
+        );
+      }
+    }
+
+    final cleanQuestion = question.trim();
+    if (cleanQuestion.isEmpty || cleanQuestion.length > 200) {
+      throw ArgumentError('Anket sorusu 1-200 karakter arasında olmalıdır.');
+    }
+    final qCheck = ProfanityFilterService.checkBlockedContent(cleanQuestion);
+    if (qCheck.isBlocked) {
+      throw ArgumentError(
+        qCheck.reason ?? 'Uygunsuz ifadeler içeren anket oluşturulamaz.',
+      );
+    }
+
+    final cleanOptions = <String>[];
+    for (final rawOpt in options) {
+      final opt = rawOpt.trim();
+      if (opt.isEmpty) continue;
+      if (opt.length > 80) {
+        throw ArgumentError('Her seçenek en fazla 80 karakter olabilir.');
+      }
+      final oCheck = ProfanityFilterService.checkBlockedContent(opt);
+      if (oCheck.isBlocked) {
+        throw ArgumentError(
+          oCheck.reason ?? 'Uygunsuz ifadeler içeren seçenek eklenemez.',
+        );
+      }
+      cleanOptions.add(opt);
+    }
+    if (cleanOptions.length < 2) {
+      throw ArgumentError('En az 2 seçenek eklemelisiniz.');
+    }
+    if (cleanOptions.length > 6) {
+      throw ArgumentError('En fazla 6 seçenek ekleyebilirsiniz.');
+    }
+
+    final insertMap = <String, dynamic>{
+      'author_id': myProfile.id,
+      'visibility': visibility.dbValue,
+      'school_scope': cleanScope,
+      if (cleanScope == 'school') 'school_code': myProfile.schoolCode,
+      'media_type': 'poll',
+      'body': cleanCaption,
+      'encryption_version': 0,
+    };
+
+    final inserted = await _client
+        .from('feed_posts')
+        .insert(insertMap)
+        .select(_postSelect)
+        .single();
+
+    final created = FeedPost.fromMap(
+      Map<String, dynamic>.from(inserted as Map),
+      myUserId: myProfile.id,
+    );
+
+    try {
+      final poll = await PollService.instance.createPoll(
+        contextType: 'feed',
+        feedPostId: created.id,
+        question: cleanQuestion,
+        options: cleanOptions,
+        showVoters: showVoters,
+        allowMultiple: allowMultiple,
+        closesAt: closesAt,
+      );
+      if (cleanScope == _activeScope) {
+        _posts = [created.copyWith(pollId: poll.id), ..._posts];
+      }
+      notifyListeners();
+    } catch (_) {
+      try {
+        await _client.from('feed_posts').delete().eq('id', created.id);
+      } catch (_) {}
+      rethrow;
     }
   }
 

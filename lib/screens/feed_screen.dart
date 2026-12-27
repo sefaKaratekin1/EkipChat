@@ -25,6 +25,7 @@ import '../widgets/hig_context_menu.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/hig_skeleton.dart';
 import '../widgets/member_tag_badge.dart';
+import '../widgets/poll_widgets.dart';
 import '../widgets/school_selector.dart';
 import 'live_stream_screen.dart';
 import 'user_profile_screen.dart';
@@ -1653,6 +1654,12 @@ class _FeedScreenState extends State<FeedScreen> {
             onPressed: () => _openCreatePostSheet(),
           ),
           HigContextMenuAction(
+            label: s.isTr ? 'Anket' : 'Poll',
+            icon: CupertinoIcons.chart_bar_fill,
+            iconColor: CupertinoColors.systemBlue,
+            onPressed: () => unawaited(_openCreatePollSheet()),
+          ),
+          HigContextMenuAction(
             label: s.isTr ? 'Canlı Yayın' : 'Go Live',
             icon: CupertinoIcons.dot_radiowaves_left_right,
             iconColor: CupertinoColors.systemRed,
@@ -1661,6 +1668,30 @@ class _FeedScreenState extends State<FeedScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _openCreatePollSheet() async {
+    final draft = await showPollComposerSheet(
+      context: context,
+      isFeed: true,
+      userSchoolCode: widget.authService.currentProfile?.schoolCode,
+    );
+    if (draft == null || !mounted) return;
+    try {
+      await widget.feedService.createPollPost(
+        question: draft.question,
+        options: draft.options,
+        showVoters: draft.showVoters,
+        allowMultiple: draft.allowMultiple,
+        closesAt: draft.closesAt,
+        caption: draft.caption,
+        visibility: draft.visibility,
+        schoolScope: draft.schoolScope,
+      );
+      HapticFeedback.mediumImpact();
+    } catch (e) {
+      if (mounted) _showError(e);
+    }
   }
 
   void _openStartLiveSheet() {

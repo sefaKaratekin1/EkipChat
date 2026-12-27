@@ -230,6 +230,7 @@ class DecryptedPayload {
   final bool? callIsVideo;
   final String? callStatus;
   final int? callDurationSec;
+  final String? pollId;
 
   const DecryptedPayload({
     this.text = '',
@@ -243,6 +244,7 @@ class DecryptedPayload {
     this.callIsVideo,
     this.callStatus,
     this.callDurationSec,
+    this.pollId,
   });
 
   Map<String, dynamic> toJson() {
@@ -257,6 +259,7 @@ class DecryptedPayload {
     if (callIsVideo != null) map['call_is_video'] = callIsVideo;
     if (callStatus != null) map['call_status'] = callStatus;
     if (callDurationSec != null) map['call_duration_sec'] = callDurationSec;
+    if (pollId != null) map['poll_id'] = pollId;
     return map;
   }
 
@@ -273,6 +276,7 @@ class DecryptedPayload {
       callIsVideo: json['call_is_video'] as bool?,
       callStatus: json['call_status'] as String?,
       callDurationSec: (json['call_duration_sec'] as num?)?.toInt(),
+      pollId: json['poll_id'] as String?,
     );
   }
 }
@@ -1084,6 +1088,7 @@ class FeedPost {
   final PostMusic? music;
   final String? quotedPostId;
   final FeedPost? quotedPost;
+  final String? pollId;
   final List<String> hashtags;
   final List<String> mentionedUserIds;
   final String moderationStatus;
@@ -1117,6 +1122,7 @@ class FeedPost {
     this.music,
     this.quotedPostId,
     this.quotedPost,
+    this.pollId,
     this.hashtags = const [],
     this.mentionedUserIds = const [],
     this.moderationStatus = 'active',
@@ -1191,6 +1197,7 @@ class FeedPost {
     final rawSchoolScope = (map['school_scope'] as String? ?? 'all').trim();
     final rawSchoolCode = (map['school_code'] as String?)?.trim().toLowerCase();
     final rawQuotedId = (map['quoted_post_id'] as String?)?.trim();
+    final rawPollId = (map['poll_id'] as String?)?.trim();
     final rawHashtags = map['hashtags'];
     final parsedHashtags = rawHashtags is List
         ? rawHashtags
@@ -1236,6 +1243,7 @@ class FeedPost {
               myUserId: myUserId,
             )
           : null,
+      pollId: (rawPollId != null && rawPollId.isNotEmpty) ? rawPollId : null,
       hashtags: parsedHashtags,
       mentionedUserIds: parsedMentionedIds,
       moderationStatus: rawModStatus.isNotEmpty ? rawModStatus : 'active',
@@ -1259,6 +1267,7 @@ class FeedPost {
     String? body,
     FeedPost? quotedPost,
     bool clearQuotedPost = false,
+    String? pollId,
     List<String>? hashtags,
     List<String>? mentionedUserIds,
     String? moderationStatus,
@@ -1289,6 +1298,7 @@ class FeedPost {
       music: music,
       quotedPostId: quotedPostId,
       quotedPost: clearQuotedPost ? null : (quotedPost ?? this.quotedPost),
+      pollId: pollId ?? this.pollId,
       hashtags: hashtags ?? this.hashtags,
       mentionedUserIds: mentionedUserIds ?? this.mentionedUserIds,
       moderationStatus: moderationStatus ?? this.moderationStatus,
@@ -1304,6 +1314,8 @@ class FeedPost {
   }
 
   bool get isUnderReview => moderationStatus == 'under_review';
+
+  bool get hasPoll => pollId != null && pollId!.isNotEmpty;
 
   bool get isQuotePost => quotedPostId != null && quotedPostId!.isNotEmpty;
 
@@ -1732,5 +1744,211 @@ class ModReviewPostItem {
   const ModReviewPostItem({
     required this.post,
     this.reports = const [],
+  });
+}
+
+class PollOptionItem {
+  final String id;
+  final int optionIndex;
+  final String label;
+  final int voteCount;
+
+  const PollOptionItem({
+    required this.id,
+    required this.optionIndex,
+    required this.label,
+    required this.voteCount,
+  });
+
+  factory PollOptionItem.fromMap(Map<String, dynamic> map) {
+    return PollOptionItem(
+      id: map['id'] as String? ?? '',
+      optionIndex: (map['option_index'] as num?)?.toInt() ?? 0,
+      label: map['label'] as String? ?? '',
+      voteCount: (map['vote_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class PollItem {
+  final String id;
+  final String creatorId;
+  final String contextType; // 'feed' | 'group'
+  final String? feedPostId;
+  final String? conversationId;
+  final String question;
+  final bool showVoters;
+  final bool allowMultiple;
+  final DateTime? closesAt;
+  final DateTime createdAt;
+  final bool isClosed;
+  final int totalVoters;
+  final int totalVotes;
+  final Set<String> myOptionIds;
+  final List<PollOptionItem> options;
+
+  const PollItem({
+    required this.id,
+    required this.creatorId,
+    required this.contextType,
+    this.feedPostId,
+    this.conversationId,
+    required this.question,
+    required this.showVoters,
+    required this.allowMultiple,
+    this.closesAt,
+    required this.createdAt,
+    required this.isClosed,
+    required this.totalVoters,
+    required this.totalVotes,
+    required this.myOptionIds,
+    required this.options,
+  });
+
+  bool get isEffectivelyClosed =>
+      isClosed ||
+      (closesAt != null && !DateTime.now().toUtc().isBefore(closesAt!.toUtc()));
+
+  bool get hasVoted => myOptionIds.isNotEmpty;
+
+  factory PollItem.fromMap(Map<String, dynamic> map) {
+    final rawOptions = map['options'];
+    final parsedOptions = <PollOptionItem>[];
+    if (rawOptions is List) {
+      for (final raw in rawOptions) {
+        if (raw is Map) {
+          parsedOptions.add(
+            PollOptionItem.fromMap(Map<String, dynamic>.from(raw)),
+          );
+        }
+      }
+      parsedOptions.sort((a, b) => a.optionIndex.compareTo(b.optionIndex));
+    }
+
+    final rawMyIds = map['my_option_ids'];
+    final myIds = <String>{};
+    if (rawMyIds is List) {
+      for (final id in rawMyIds) {
+        final s = id.toString().trim();
+        if (s.isNotEmpty) myIds.add(s);
+      }
+    }
+
+    final rawClosesAt = map['closes_at'] as String?;
+    return PollItem(
+      id: map['id'] as String? ?? '',
+      creatorId: map['creator_id'] as String? ?? '',
+      contextType: map['context_type'] as String? ?? 'feed',
+      feedPostId: map['feed_post_id'] as String?,
+      conversationId: map['conversation_id'] as String?,
+      question: map['question'] as String? ?? '',
+      showVoters: map['show_voters'] as bool? ?? false,
+      allowMultiple: map['allow_multiple'] as bool? ?? false,
+      closesAt: rawClosesAt != null ? DateTime.tryParse(rawClosesAt) : null,
+      createdAt: DateTime.tryParse(map['created_at'] as String? ?? '') ??
+          DateTime.now(),
+      isClosed: map['is_closed'] as bool? ?? false,
+      totalVoters: (map['total_voters'] as num?)?.toInt() ?? 0,
+      totalVotes: (map['total_votes'] as num?)?.toInt() ?? 0,
+      myOptionIds: myIds,
+      options: parsedOptions,
+    );
+  }
+}
+
+class PollVoterProfile {
+  final String id;
+  final String username;
+  final String displayName;
+  final String? avatarUrl;
+  final String avatarColor;
+  final int? memberNumber;
+
+  const PollVoterProfile({
+    required this.id,
+    required this.username,
+    required this.displayName,
+    this.avatarUrl,
+    required this.avatarColor,
+    this.memberNumber,
+  });
+
+  String get initials {
+    final trimmed = displayName.trim();
+    if (trimmed.isEmpty) {
+      return username.isNotEmpty ? username[0].toUpperCase() : '?';
+    }
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.length >= 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
+      return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+    }
+    return trimmed[0].toUpperCase();
+  }
+
+  factory PollVoterProfile.fromMap(Map<String, dynamic> map) {
+    return PollVoterProfile(
+      id: map['id'] as String? ?? '',
+      username: map['username'] as String? ?? '',
+      displayName: map['display_name'] as String? ?? '',
+      avatarUrl: map['avatar_url'] as String?,
+      avatarColor: map['avatar_color'] as String? ?? '#007AFF',
+      memberNumber: (map['member_number'] as num?)?.toInt(),
+    );
+  }
+}
+
+class PollOptionVoters {
+  final String optionId;
+  final int optionIndex;
+  final String label;
+  final List<PollVoterProfile> voters;
+
+  const PollOptionVoters({
+    required this.optionId,
+    required this.optionIndex,
+    required this.label,
+    required this.voters,
+  });
+
+  factory PollOptionVoters.fromMap(Map<String, dynamic> map) {
+    final rawVoters = map['voters'];
+    final parsed = <PollVoterProfile>[];
+    if (rawVoters is List) {
+      for (final raw in rawVoters) {
+        if (raw is Map) {
+          parsed.add(
+            PollVoterProfile.fromMap(Map<String, dynamic>.from(raw)),
+          );
+        }
+      }
+    }
+    return PollOptionVoters(
+      optionId: map['option_id'] as String? ?? '',
+      optionIndex: (map['option_index'] as num?)?.toInt() ?? 0,
+      label: map['label'] as String? ?? '',
+      voters: parsed,
+    );
+  }
+}
+
+class PollDraft {
+  final String question;
+  final List<String> options;
+  final bool showVoters;
+  final bool allowMultiple;
+  final DateTime? closesAt;
+  final String caption;
+  final PostVisibility visibility;
+  final String schoolScope;
+
+  const PollDraft({
+    required this.question,
+    required this.options,
+    required this.showVoters,
+    required this.allowMultiple,
+    this.closesAt,
+    this.caption = '',
+    this.visibility = PostVisibility.public,
+    this.schoolScope = 'all',
   });
 }

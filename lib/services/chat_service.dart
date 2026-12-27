@@ -946,6 +946,7 @@ class ChatService extends ChangeNotifier {
             callIsVideo: payload.callIsVideo,
             callStatus: payload.callStatus,
             callDurationSec: payload.callDurationSec,
+            pollId: payload.pollId,
           );
         }
       }
@@ -1064,6 +1065,25 @@ class ChatService extends ChangeNotifier {
     return result.toList();
   }
 
+  Future<ModerationPenaltyResult?> sendPollMessage({
+    required String conversationId,
+    required String pollId,
+    required String question,
+    String? replyToId,
+  }) {
+    final preview = '📊 ${question.trim()}';
+    return sendMessage(
+      conversationId: conversationId,
+      messageType: 'poll',
+      text: preview,
+      replyToId: replyToId,
+      customPayload: DecryptedPayload(
+        text: preview,
+        pollId: pollId,
+      ),
+    );
+  }
+
   Future<ModerationPenaltyResult?> sendMessage({
     required String conversationId,
     required String text,
@@ -1128,6 +1148,7 @@ class ChatService extends ChangeNotifier {
           callIsVideo: payload.callIsVideo,
           callStatus: payload.callStatus,
           callDurationSec: payload.callDurationSec,
+          pollId: payload.pollId,
         );
       }
     }

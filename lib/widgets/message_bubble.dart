@@ -14,6 +14,7 @@ import '../theme/hig_theme.dart';
 import 'hig_hover.dart';
 import 'hig_skeleton.dart';
 import 'linkified_text.dart';
+import 'poll_widgets.dart';
 import 'voice_note_player.dart';
 
 /// Displays message delivery/read state using flat 2D circles:
@@ -93,6 +94,7 @@ class MessageBubble extends StatefulWidget {
   final ValueChanged<Offset>? onSecondaryTapPosition;
   final VoidCallback? onSwipeReply;
   final VoidCallback? onReactionsTap;
+  final VoidCallback? onDoubleTapHeart;
 
   /// Sanitizes an untrusted attachment file name against path traversal and control chars.
   static String sanitizeFileName(String? rawName) {
@@ -125,6 +127,7 @@ class MessageBubble extends StatefulWidget {
     this.onSecondaryTapPosition,
     this.onSwipeReply,
     this.onReactionsTap,
+    this.onDoubleTapHeart,
   });
 
   @override
@@ -132,7 +135,7 @@ class MessageBubble extends StatefulWidget {
 }
 
 class _MessageBubbleState extends State<MessageBubble>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const double _swipeThreshold = 52.0;
   static const double _maxSwipeOffset = 76.0;
 
@@ -142,6 +145,8 @@ class _MessageBubbleState extends State<MessageBubble>
   String? _savedInfo;
 
   late final AnimationController _resetController;
+  late final AnimationController _heartController;
+  bool _showHeartBurst = false;
   double _dragOffset = 0.0;
   double _resetStartOffset = 0.0;
   bool _swipeTriggered = false;
@@ -158,6 +163,14 @@ class _MessageBubbleState extends State<MessageBubble>
           _dragOffset = _resetStartOffset * (1.0 - t);
         });
       });
+    _heartController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 560),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() => _showHeartBurst = false);
+        }
+      });
     if (!widget.message.isDeleted &&
         widget.message.messageType == 'image' &&
         widget.message.payload?.storagePath != null) {
@@ -168,7 +181,17 @@ class _MessageBubbleState extends State<MessageBubble>
   @override
   void dispose() {
     _resetController.dispose();
+    _heartController.dispose();
     super.dispose();
+  }
+
+  void _handleDoubleTap() {
+    final cb = widget.onDoubleTapHeart;
+    if (cb == null || widget.message.isDeleted) return;
+    HapticFeedback.lightImpact();
+    setState(() => _showHeartBurst = true);
+    _heartController.forward(from: 0.0);
+    cb();
   }
 
   void _handleDragUpdate(DragUpdateDetails details) {
@@ -603,6 +626,18 @@ class _MessageBubbleState extends State<MessageBubble>
                       style: TextStyle(fontSize: 11, color: metaColor),
                     ),
                   ],
+                ] else if (msg.messageType == 'poll' &&
+                    msg.payload?.pollId != null) ...[
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minWidth: 230,
+                      maxWidth: 280,
+                    ),
+                    child: PollCardWidget(
+                      pollId: msg.payload!.pollId!,
+                      onColoredBubble: widget.isOutgoing,
+                    ),
+                  ),
                 ] else
                   _buildMessageText(
                     context,
@@ -672,6 +707,60 @@ class _MessageBubbleState extends State<MessageBubble>
           ),
         );
 
+    final bubbleWithHeart = Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.center,
+      children: [
+        bubbleCard,
+        if (_showHeartBurst)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Center(
+                child: AnimatedBuilder(
+                  animation: _heartController,
+                  builder: (_, __) {
+                    final t = _heartController.value;
+                    final double scale;
+                    if (t < 0.25) {
+                      scale = 0.2 + (t / 0.25) * 1.15;
+                    } else if (t < 0.5) {
+                      scale = 1.35 - ((t - 0.25) / 0.25) * 0.25;
+                    } else {
+                      scale = 1.1 - ((t - 0.5) / 0.5) * 0.2;
+                    }
+                    final opacity = t < 0.6
+                        ? 1.0
+                        : (1.0 - (t - 0.6) / 0.4).clamp(0.0, 1.0);
+                    final dy = -18.0 * Curves.easeOut.transform(t);
+                    return Transform.translate(
+                      offset: Offset(0, dy),
+                      child: Opacity(
+                        opacity: opacity,
+                        child: Transform.scale(
+                          scale: scale,
+                          child: const Icon(
+                            CupertinoIcons.heart_fill,
+                            size: 52,
+                            color: Color(0xFFFF2D55),
+                            shadows: [
+                              Shadow(
+                                color: Color(0x55000000),
+                                blurRadius: 12,
+                                offset: Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+
     final columnContent = Column(
       crossAxisAlignment:
           widget.isOutgoing ? CrossAxisAlignment.end : CrossAxisAlignment.start,
@@ -680,7 +769,7 @@ class _MessageBubbleState extends State<MessageBubble>
         Align(
           alignment:
               widget.isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
-          child: bubbleCard,
+          child: bubbleWithHeart,
         ),
         if (!msg.isDeleted && widget.reactions.isNotEmpty)
           _buildReactionsRow(context),
@@ -691,6 +780,11 @@ class _MessageBubbleState extends State<MessageBubble>
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
+      onDoubleTap: (widget.onDoubleTapHeart != null &&
+              !msg.isDeleted &&
+              msg.messageType != 'poll')
+          ? _handleDoubleTap
+          : null,
       onLongPress: isDesktopWeb ? null : widget.onLongPress,
       onSecondaryTapUp: kIsWeb
           ? (details) {

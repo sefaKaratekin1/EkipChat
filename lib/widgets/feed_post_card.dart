@@ -18,6 +18,7 @@ import 'hig_hover.dart';
 import 'hig_skeleton.dart';
 import 'linkified_text.dart';
 import 'member_tag_badge.dart';
+import 'poll_widgets.dart';
 
 String formatFeedRelativeTime(DateTime dt, {bool isTr = true}) {
   final local = dt.toLocal();
@@ -1261,6 +1262,10 @@ class FeedPostCard extends StatelessWidget {
               onMentionTap: onMentionTap,
               onHashtagTap: onHashtagTap,
             ),
+          ],
+          if (post.hasPoll) ...[
+            const SizedBox(height: 10),
+            PollCardWidget(pollId: post.pollId!),
           ],
           if (post.isQuotePost) ...[
             const SizedBox(height: 10),
