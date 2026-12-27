@@ -1780,10 +1780,9 @@ class _FeedScreenState extends State<FeedScreen> {
                         LiveBroadcastSource.camera: HigSegmentLabel(
                           s.isTr ? 'Kamera' : 'Camera',
                         ),
-                        if (kIsWeb)
-                          LiveBroadcastSource.screen: HigSegmentLabel(
-                            s.isTr ? 'Ekran' : 'Screen',
-                          ),
+                        LiveBroadcastSource.screen: HigSegmentLabel(
+                          s.isTr ? 'Ekran' : 'Screen',
+                        ),
                         LiveBroadcastSource.audio: HigSegmentLabel(
                           s.isTr ? 'Sadece Ses' : 'Audio Only',
                         ),

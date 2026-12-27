@@ -1435,17 +1435,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       trailing: CupertinoSwitch(
                         value: _notificationsEnabled,
                         onChanged: (val) async {
-                          await NotificationService.setEnabled(val);
                           if (kIsWeb) {
                             if (val) {
-                              await NotificationService.requestWebPermission();
-                              await PushService.syncTokenForCurrentUser();
+                              await PushService.enableWebPushFromUserGesture();
                             } else {
+                              await NotificationService.setEnabled(false);
                               await PushService.clearTokenOnSignOut();
                             }
-                          } else if (val &&
-                              defaultTargetPlatform == TargetPlatform.android) {
-                            await PushService.syncTokenForCurrentUser();
+                          } else {
+                            await NotificationService.setEnabled(val);
+                            if (val &&
+                                defaultTargetPlatform ==
+                                    TargetPlatform.android) {
+                              await PushService.syncTokenForCurrentUser();
+                            }
                           }
                           if (mounted) {
                             setState(() => _notificationsEnabled = val);
@@ -1454,9 +1457,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       onTap: kIsWeb
                           ? () async {
-                              if (_notificationsEnabled) {
-                                await NotificationService.requestWebPermission();
-                                await PushService.syncTokenForCurrentUser();
+                              await PushService.enableWebPushFromUserGesture();
+                              if (mounted) {
+                                setState(
+                                  () => _notificationsEnabled =
+                                      NotificationService.enabled,
+                                );
                               }
                             }
                           : (defaultTargetPlatform == TargetPlatform.android

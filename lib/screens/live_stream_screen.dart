@@ -116,6 +116,22 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
     }
   }
 
+  Future<void> _toggleCamera() async {
+    try {
+      await widget.liveStreamService.toggleCamera();
+    } catch (e) {
+      if (mounted) showFriendlyErrorDialog(context, e);
+    }
+  }
+
+  Future<void> _toggleScreenShare() async {
+    try {
+      await widget.liveStreamService.toggleScreenShare();
+    } catch (e) {
+      if (mounted) showFriendlyErrorDialog(context, e);
+    }
+  }
+
   Future<void> _showPublishReplaySheet(
     RecordedLiveReplay replay, {
     required String initialTitle,
@@ -692,13 +708,19 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
         fit: StackFit.expand,
         children: [
           // Video / Audio stage surface
-          if (isHost && svc.hasLocalVideo)
+          if (isHost && svc.hasLocalVideo && !svc.isCameraOff)
             RTCVideoView(
               svc.localRenderer,
               mirror: !svc.isScreenShare && svc.isFrontCamera,
               objectFit: svc.isScreenShare
                   ? RTCVideoViewObjectFit.RTCVideoViewObjectFitContain
                   : RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+            )
+          else if (isHost && svc.hasLocalVideo && svc.isCameraOff && !svc.isScreenShare)
+            _AudioLiveStage(
+              host: host,
+              isTr: s.isTr,
+              subtitle: s.isTr ? 'Kamera kapalı' : 'Camera off',
             )
           else if (isHost && !svc.hasLocalVideo)
             _AudioLiveStage(
@@ -1103,29 +1125,41 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
                                 active: svc.isMuted,
                                 onTap: svc.toggleMute,
                               ),
-                              if (svc.hasLocalVideo && !svc.isScreenShare) ...[
+                              if (!svc.isScreenShare) ...[
                                 const SizedBox(width: 8),
                                 _LiveToolbarPill(
-                                  icon: CupertinoIcons.switch_camera,
-                                  label: s.isTr ? 'Kamera' : 'Flip',
+                                  icon: svc.isCameraOff || !svc.hasLocalVideo
+                                      ? CupertinoIcons.video_camera
+                                      : CupertinoIcons.video_camera_solid,
+                                  label: svc.isCameraOff || !svc.hasLocalVideo
+                                      ? (s.isTr ? 'Kamera Kapalı' : 'Cam Off')
+                                      : (s.isTr ? 'Kamera' : 'Cam'),
+                                  active: svc.isCameraOff,
+                                  onTap: () => unawaited(_toggleCamera()),
+                                ),
+                              ],
+                              if (svc.hasLocalVideo &&
+                                  !svc.isScreenShare &&
+                                  !svc.isCameraOff) ...[
+                                const SizedBox(width: 8),
+                                _LiveToolbarPill(
+                                  icon: CupertinoIcons.camera_rotate_fill,
+                                  label: s.isTr ? 'Çevir' : 'Flip',
                                   onTap: () => unawaited(svc.switchCamera()),
                                 ),
                               ],
-                              if (kIsWeb) ...[
-                                const SizedBox(width: 8),
-                                _LiveToolbarPill(
-                                  icon: svc.isScreenShare
-                                      ? CupertinoIcons.videocam_fill
-                                      : CupertinoIcons.rectangle_on_rectangle,
-                                  label: svc.isScreenShare
-                                      ? (s.isTr ? 'Kameraya Dön' : 'Camera')
-                                      : (s.isTr ? 'Ekran' : 'Screen'),
-                                  active: svc.isScreenShare,
-                                  activeColor: CupertinoColors.systemBlue,
-                                  onTap: () =>
-                                      unawaited(svc.toggleScreenShare()),
-                                ),
-                              ],
+                              const SizedBox(width: 8),
+                              _LiveToolbarPill(
+                                icon: svc.isScreenShare
+                                    ? CupertinoIcons.videocam_fill
+                                    : CupertinoIcons.rectangle_on_rectangle,
+                                label: svc.isScreenShare
+                                    ? (s.isTr ? 'Kameraya Dön' : 'Camera')
+                                    : (s.isTr ? 'Ekran' : 'Screen'),
+                                active: svc.isScreenShare,
+                                activeColor: CupertinoColors.systemBlue,
+                                onTap: () => unawaited(_toggleScreenShare()),
+                              ),
                               const SizedBox(width: 8),
                               _LiveToolbarPill(
                                 icon: svc.isRecording

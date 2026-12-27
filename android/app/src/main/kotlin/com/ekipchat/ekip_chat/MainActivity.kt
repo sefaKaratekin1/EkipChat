@@ -40,6 +40,23 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.ekipchat/screen_capture"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "startScreenCaptureService" -> {
+                    EkipChatScreenCaptureService.start(this)
+                    result.success(true)
+                }
+                "stopScreenCaptureService" -> {
+                    EkipChatScreenCaptureService.stop(this)
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         val channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.ekipchat/push"

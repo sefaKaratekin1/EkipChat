@@ -21,13 +21,53 @@ class PushService {
   static bool _handlerAttached = false;
   static bool _syncedSuccessfully = false;
   static Timer? _retryTimer;
+  static Timer? _webRetryTimer;
   static String? _cachedToken;
   static String? _cachedWebEndpoint;
+  static bool _webRetriedOnce = false;
 
   static bool get isAndroidNative =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   static bool get isSupported => kIsWeb || isAndroidNative;
+
+  /// True on Desktop/Android/iOS-standalone Web when notification permission
+  /// has not yet been requested (needs a user gesture to show the prompt).
+  static bool get needsWebPushPrompt =>
+      kIsWeb &&
+      NotificationService.enabled &&
+      getWebPushSupport() == 'supported' &&
+      NotificationService.webPermissionStatus == 'default' &&
+      !(isWebIosSafari() && !isWebStandalonePwa());
+
+  /// True on iOS Safari browser tab where background Web Push requires
+  /// installing to the Home Screen first (iOS 16.4+).
+  static bool get needsIosPwaInstallHint =>
+      kIsWeb &&
+      NotificationService.enabled &&
+      isWebIosSafari() &&
+      !isWebStandalonePwa();
+
+  /// Must be called from a direct tap/click gesture so browsers allow
+  /// showing the notification permission dialog.
+  static Future<void> enableWebPushFromUserGesture() async {
+    if (!kIsWeb) return;
+    await NotificationService.setEnabled(true);
+    if (isWebIosSafari() && !isWebStandalonePwa()) {
+      statusNotifier.value =
+          'iOS arka plan bildirimi için Ana Ekrana Ekle gerekli';
+      return;
+    }
+    final perm = await NotificationService.requestWebPermission();
+    if (perm == 'granted') {
+      _webRetriedOnce = false;
+      await _syncWebPushForCurrentUser();
+    } else if (perm == 'denied') {
+      statusNotifier.value = 'Tarayıcı bildirim izni engellendi';
+    } else {
+      statusNotifier.value = 'Arka plan bildirimi için bildirim iznini açın';
+    }
+  }
 
   /// Validates an FCM registration token before sending it to the server.
   static bool isValidToken(String? token) {
@@ -181,6 +221,22 @@ class PushService {
         return;
       }
 
+      if (decoded['ok'] == false) {
+        final err = (decoded['error'] as String? ?? 'unknown').trim();
+        statusNotifier.value = 'Web Push hatası: $err';
+        final transient = err.contains('sw_not_active') ||
+            err.contains('no active Service Worker') ||
+            err.contains('ServiceWorker');
+        if (transient && !_webRetriedOnce) {
+          _webRetriedOnce = true;
+          _webRetryTimer?.cancel();
+          _webRetryTimer = Timer(const Duration(seconds: 4), () {
+            unawaited(_syncWebPushForCurrentUser());
+          });
+        }
+        return;
+      }
+
       final endpoint = (decoded['endpoint'] as String? ?? '').trim();
       final p256dh = (decoded['p256dh'] as String? ?? '').trim();
       final auth = (decoded['auth'] as String? ?? '').trim();
@@ -208,9 +264,12 @@ class PushService {
 
       _cachedWebEndpoint = endpoint;
       _syncedSuccessfully = true;
+      _webRetriedOnce = false;
+      _webRetryTimer?.cancel();
+      _webRetryTimer = null;
       statusNotifier.value = 'Arka plan Web Push aktif';
-    } catch (_) {
-      statusNotifier.value = 'Web Push kaydı başarısız (tekrar deneyin)';
+    } catch (e) {
+      statusNotifier.value = 'Web Push kaydı başarısız: $e';
     }
   }
 
@@ -252,6 +311,9 @@ class PushService {
   static Future<void> clearTokenOnSignOut() async {
     _retryTimer?.cancel();
     _retryTimer = null;
+    _webRetryTimer?.cancel();
+    _webRetryTimer = null;
+    _webRetriedOnce = false;
     _syncedSuccessfully = false;
     statusNotifier.value = '';
 

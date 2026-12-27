@@ -153,18 +153,76 @@
         return 'supported';
       };
 
+      function waitForActiveServiceWorker(reg) {
+        if (!reg) return Promise.resolve(null);
+        if (reg.active && reg.active.state === 'activated') {
+          return Promise.resolve(reg);
+        }
+        return new Promise(function (resolve) {
+          let settled = false;
+          function done(result) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(result);
+          }
+          const timer = setTimeout(function () {
+            done(reg.active ? reg : null);
+          }, 8000);
+
+          if (navigator.serviceWorker.ready) {
+            navigator.serviceWorker.ready
+              .then(function (readyReg) {
+                if (readyReg && readyReg.active) done(readyReg);
+              })
+              .catch(function () {});
+          }
+
+          const worker = reg.installing || reg.waiting;
+          if (!worker) {
+            done(reg.active ? reg : null);
+            return;
+          }
+          worker.addEventListener('statechange', function () {
+            if (worker.state === 'activated') {
+              done(reg);
+            } else if (worker.state === 'redundant') {
+              done(reg.active ? reg : null);
+            }
+          });
+        });
+      }
+
       window.ekipSubscribeWebPush = async function (vapidPublicKey) {
         try {
-          if (window.ekipGetWebPushSupport() !== 'supported') return null;
-          if (Notification.permission !== 'granted') return null;
+          const support = window.ekipGetWebPushSupport();
+          if (support !== 'supported') {
+            return JSON.stringify({ ok: false, error: support });
+          }
+          if (Notification.permission !== 'granted') {
+            return JSON.stringify({
+              ok: false,
+              error: 'permission_' + (Notification.permission || 'default'),
+            });
+          }
           const cleanKey = String(vapidPublicKey || '').trim();
-          if (!cleanKey) return null;
+          if (!cleanKey) {
+            return JSON.stringify({ ok: false, error: 'missing_vapid_key' });
+          }
 
           let reg = swRegPromise ? await swRegPromise : null;
-          if (!reg && navigator.serviceWorker.ready) {
-            reg = await navigator.serviceWorker.ready;
+          if (!reg && navigator.serviceWorker.getRegistration) {
+            reg = await navigator.serviceWorker.getRegistration().catch(function () {
+              return null;
+            });
           }
-          if (!reg || !reg.pushManager) return null;
+          if (!reg) {
+            reg = await navigator.serviceWorker.register('ekip_sw.js');
+          }
+          reg = await waitForActiveServiceWorker(reg);
+          if (!reg || !reg.pushManager) {
+            return JSON.stringify({ ok: false, error: 'sw_not_active' });
+          }
 
           const appServerKey = urlBase64ToUint8Array(cleanKey);
           let sub = await reg.pushManager.getSubscription();
@@ -181,20 +239,26 @@
               applicationServerKey: appServerKey,
             });
           }
-          if (!sub) return null;
+          if (!sub) {
+            return JSON.stringify({ ok: false, error: 'empty_subscription' });
+          }
           const json = typeof sub.toJSON === 'function' ? sub.toJSON() : {};
           const keys = json.keys || {};
           const p256dh = keys.p256dh || arrayBufferToBase64Url(sub.getKey && sub.getKey('p256dh'));
           const auth = keys.auth || arrayBufferToBase64Url(sub.getKey && sub.getKey('auth'));
-          if (!sub.endpoint || !p256dh || !auth) return null;
+          if (!sub.endpoint || !p256dh || !auth) {
+            return JSON.stringify({ ok: false, error: 'missing_subscription_keys' });
+          }
           return JSON.stringify({
+            ok: true,
             endpoint: sub.endpoint,
             p256dh: p256dh,
             auth: auth,
             userAgent: navigator.userAgent || '',
           });
-        } catch (_) {
-          return null;
+        } catch (err) {
+          const msg = err && (err.message || err.name) ? String(err.message || err.name) : 'subscribe_error';
+          return JSON.stringify({ ok: false, error: msg });
         }
       };
 
@@ -271,7 +335,8 @@
           const ua = navigator.userAgent || '';
           const isIos = /iPad|iPhone|iPod/.test(ua) ||
             (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-          return isIos && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua);
+          const isOtherIosBrowser = /CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
+          return isIos && !isOtherIosBrowser;
         } catch (_) {
           return false;
         }

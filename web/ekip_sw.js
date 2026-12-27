@@ -22,16 +22,36 @@ self.addEventListener('push', (event) => {
   const title = String(payload.title || 'EkipChat');
   const body = String(payload.body || 'Yeni bildiriminiz var');
   const tag = String(payload.tag || 'ekipchat');
+  const isCall = payload.type === 'call';
 
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      icon: 'icons/Icon-192.png',
-      badge: 'icons/Icon-192.png',
+      icon: '/icons/Icon-192.png',
+      badge: '/icons/Icon-192.png',
       tag,
       renotify: true,
+      vibrate: [200, 100, 200],
+      requireInteraction: isCall,
       data: payload,
     }),
+  );
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const oldSub = event.oldSubscription;
+        const appServerKey =
+          oldSub && oldSub.options && oldSub.options.applicationServerKey;
+        if (!appServerKey || !self.registration.pushManager) return;
+        await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey,
+        });
+      } catch (_) {}
+    })(),
   );
 });
 

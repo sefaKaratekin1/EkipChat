@@ -18,8 +18,10 @@
   const EC_LOGO_SVG =
     '<svg class="ec-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" aria-hidden="true">' +
     '<rect width="1024" height="1024" fill="#EFEAE0"/>' +
-    '<path d="M 731.2 314.6 A 295 295 0 1 0 731.2 709.4" fill="none" stroke="#111111" stroke-width="66" stroke-linecap="round"/>' +
-    '<path d="M 380 512 L 644 512 A 132 132 0 1 0 610.1 600.3" fill="none" stroke="#111111" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<g transform="rotate(-45 300 582)">' +
+    '<path d="M 152 582 L 448 582 A 148 148 0 1 0 410 681" fill="none" stroke="#111111" stroke-width="68" stroke-linecap="round" stroke-linejoin="round"/>' +
+    "</g>" +
+    '<path d="M 555 730 L 715 298 L 875 730 M 605 595 L 825 595" fill="none" stroke="#111111" stroke-width="68" stroke-linecap="round" stroke-linejoin="round"/>' +
     "</svg>";
 
   function normalizeUsername(username) {

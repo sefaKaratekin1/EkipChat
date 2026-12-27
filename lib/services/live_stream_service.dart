@@ -10,6 +10,7 @@ import '../models/models.dart';
 import 'auth_service.dart';
 import 'live_recorder.dart';
 import 'profanity_filter_service.dart';
+import 'screen_share_helper.dart';
 
 enum LiveRole { none, broadcaster, viewer }
 
@@ -61,6 +62,7 @@ class LiveStreamService extends ChangeNotifier {
   bool _isMuted = false;
   bool _viewerAudioMuted = false;
   bool _isFrontCamera = true;
+  bool _isCameraOff = false;
   bool _hasLocalVideo = false;
   bool _hasRemoteVideo = false;
   bool _hasRemoteAudio = false;
@@ -77,6 +79,7 @@ class LiveStreamService extends ChangeNotifier {
   bool get isMuted => _isMuted;
   bool get viewerAudioMuted => _viewerAudioMuted;
   bool get isFrontCamera => _isFrontCamera;
+  bool get isCameraOff => _isCameraOff;
   bool get hasLocalVideo => _hasLocalVideo;
   bool get hasRemoteVideo => _hasRemoteVideo;
   bool get hasRemoteAudio => _hasRemoteAudio;
@@ -234,22 +237,9 @@ class LiveStreamService extends ChangeNotifier {
     required Map<String, dynamic> audioConstraints,
   }) async {
     if (source == LiveBroadcastSource.screen) {
-      MediaStream displayStream;
-      try {
-        displayStream = await navigator.mediaDevices.getDisplayMedia(
-          <String, dynamic>{
-            'video': true,
-            'audio': true,
-          },
-        );
-      } catch (_) {
-        displayStream = await navigator.mediaDevices.getDisplayMedia(
-          <String, dynamic>{
-            'video': true,
-            'audio': false,
-          },
-        );
-      }
+      final displayStream = await ScreenShareHelper.captureDisplayMedia(
+        withAudio: kIsWeb,
+      );
       if (displayStream.getAudioTracks().isEmpty) {
         try {
           final mic = await navigator.mediaDevices.getUserMedia({
@@ -387,6 +377,7 @@ class LiveStreamService extends ChangeNotifier {
         localRenderer.srcObject = _localStream;
       }
       _isMuted = false;
+      _isCameraOff = false;
 
       final res = await _client.rpc(
         'start_live_stream',
@@ -946,20 +937,168 @@ class LiveStreamService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> toggleCamera() async {
+    if (_role != LiveRole.broadcaster || isScreenShare) return;
+    final stream = _currentStream;
+    if (stream == null) return;
+
+    final existingVideo = _localStream?.getVideoTracks() ?? const [];
+    if (_hasLocalVideo && existingVideo.isNotEmpty) {
+      _isCameraOff = !_isCameraOff;
+      for (final track in existingVideo) {
+        track.enabled = !_isCameraOff;
+      }
+      notifyListeners();
+      return;
+    }
+
+    // Started as audio-only: open camera and attach video track to active peers.
+    MediaStream? camStream;
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        'audio': false,
+        'video': _videoConstraints(hd: true),
+      });
+    } catch (_) {
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({
+          'audio': false,
+          'video': true,
+        });
+      } catch (_) {}
+    }
+    if (camStream == null || camStream.getVideoTracks().isEmpty) {
+      throw StateError(
+        'Kamera açılamadı. Kamera iznini kontrol edin.',
+      );
+    }
+    final newTrack = camStream.getVideoTracks().first;
+    if (_localStream != null) {
+      await _localStream!.addTrack(newTrack);
+    } else {
+      _localStream = camStream;
+    }
+    _broadcastSource = LiveBroadcastSource.camera;
+    _hasLocalVideo = true;
+    _isCameraOff = false;
+    localRenderer.srcObject = _localStream;
+    await _replaceOrAddBroadcastVideoTrack(stream.id, newTrack);
+    notifyListeners();
+  }
+
   Future<void> switchCamera() async {
     if (_role != LiveRole.broadcaster ||
         _localStream == null ||
         !_hasLocalVideo ||
-        isScreenShare) {
+        isScreenShare ||
+        _isCameraOff) {
       return;
     }
+    final stream = _currentStream;
+    if (stream == null) return;
     final videoTracks = _localStream!.getVideoTracks();
     if (videoTracks.isEmpty) return;
+
+    if (!kIsWeb) {
+      try {
+        final switched = await Helper.switchCamera(videoTracks.first);
+        _isFrontCamera = switched;
+        notifyListeners();
+        return;
+      } catch (_) {
+        // Fall through to full track swap if native switch fails.
+      }
+    }
+
+    final prevFront = _isFrontCamera;
+    final nextFront = !prevFront;
+    final targetFacing = nextFront ? 'user' : 'environment';
+    String? prevDeviceId;
     try {
-      await Helper.switchCamera(videoTracks.first);
-      _isFrontCamera = !_isFrontCamera;
-      notifyListeners();
+      final settings = videoTracks.first.getSettings();
+      prevDeviceId = settings['deviceId']?.toString();
     } catch (_) {}
+
+    // Stop & release old camera track first so mobile browsers unlock hardware.
+    for (final oldVideo in _localStream!.getVideoTracks().toList()) {
+      try {
+        oldVideo.stop();
+      } catch (_) {}
+      try {
+        await _localStream!.removeTrack(oldVideo);
+      } catch (_) {}
+    }
+
+    MediaStream? nextStream;
+    try {
+      nextStream = await navigator.mediaDevices.getUserMedia({
+        'audio': false,
+        'video': {
+          'facingMode': {'exact': targetFacing},
+          'width': {'ideal': 1280},
+          'height': {'ideal': 720},
+        },
+      });
+    } catch (_) {}
+
+    if (nextStream == null) {
+      try {
+        nextStream = await navigator.mediaDevices.getUserMedia({
+          'audio': false,
+          'video': {'facingMode': targetFacing},
+        });
+      } catch (_) {}
+    }
+
+    if (nextStream == null) {
+      try {
+        final devices = await navigator.mediaDevices.enumerateDevices();
+        final videoInputs =
+            devices.where((d) => d.kind == 'videoinput').toList();
+        if (videoInputs.length > 1) {
+          final currentIdx = prevDeviceId == null
+              ? -1
+              : videoInputs.indexWhere((d) => d.deviceId == prevDeviceId);
+          final nextDevice =
+              videoInputs[(currentIdx + 1) % videoInputs.length];
+          nextStream = await navigator.mediaDevices.getUserMedia({
+            'audio': false,
+            'video': {
+              'deviceId': {'exact': nextDevice.deviceId},
+            },
+          });
+        }
+      } catch (_) {}
+    }
+
+    if (nextStream != null && nextStream.getVideoTracks().isNotEmpty) {
+      final newTrack = nextStream.getVideoTracks().first;
+      newTrack.enabled = !_isCameraOff;
+      await _localStream!.addTrack(newTrack);
+      _isFrontCamera = nextFront;
+      localRenderer.srcObject = _localStream;
+      await _replaceOrAddBroadcastVideoTrack(stream.id, newTrack);
+      notifyListeners();
+      return;
+    }
+
+    // Restore previous camera if switching was unsupported on this device.
+    try {
+      final fallbackStream = await navigator.mediaDevices.getUserMedia({
+        'audio': false,
+        'video': {
+          'facingMode': prevFront ? 'user' : 'environment',
+        },
+      });
+      if (fallbackStream.getVideoTracks().isNotEmpty) {
+        final restoredTrack = fallbackStream.getVideoTracks().first;
+        restoredTrack.enabled = !_isCameraOff;
+        await _localStream!.addTrack(restoredTrack);
+        localRenderer.srcObject = _localStream;
+        await _replaceOrAddBroadcastVideoTrack(stream.id, restoredTrack);
+      }
+    } catch (_) {}
+    notifyListeners();
   }
 
   Future<void> sendMessage(String rawText) async {
@@ -985,9 +1124,10 @@ class LiveStreamService extends ChangeNotifier {
   Future<void> toggleScreenShare() async {
     if (_role != LiveRole.broadcaster) return;
     final stream = _currentStream;
-    if (stream == null || !kIsWeb) return;
+    if (stream == null) return;
 
     if (isScreenShare) {
+      await ScreenShareHelper.stopAndroidForegroundService();
       // Switch back from screen share to camera
       MediaStream? camStream;
       try {
@@ -1003,10 +1143,6 @@ class LiveStreamService extends ChangeNotifier {
           });
         } catch (_) {}
       }
-      if (camStream == null || camStream.getVideoTracks().isEmpty) {
-        return;
-      }
-      final newTrack = camStream.getVideoTracks().first;
       final existingAudio = _localStream?.getAudioTracks() ?? const [];
       for (final oldVideo in _localStream?.getVideoTracks() ?? const []) {
         try {
@@ -1016,6 +1152,15 @@ class LiveStreamService extends ChangeNotifier {
           await _localStream?.removeTrack(oldVideo);
         } catch (_) {}
       }
+      if (camStream == null || camStream.getVideoTracks().isEmpty) {
+        _broadcastSource = LiveBroadcastSource.audio;
+        _hasLocalVideo = false;
+        _isCameraOff = false;
+        localRenderer.srcObject = null;
+        notifyListeners();
+        return;
+      }
+      final newTrack = camStream.getVideoTracks().first;
       if (_localStream != null) {
         await _localStream!.addTrack(newTrack);
       } else {
@@ -1026,6 +1171,7 @@ class LiveStreamService extends ChangeNotifier {
       }
       _broadcastSource = LiveBroadcastSource.camera;
       _hasLocalVideo = true;
+      _isCameraOff = false;
       localRenderer.srcObject = _localStream;
       await _replaceOrAddBroadcastVideoTrack(stream.id, newTrack);
       notifyListeners();
@@ -1034,15 +1180,13 @@ class LiveStreamService extends ChangeNotifier {
 
     // Switch from camera / audio-only to screen share
     try {
-      final display = await navigator.mediaDevices.getDisplayMedia(
-        <String, dynamic>{
-          'video': true,
-          'audio': false,
-        },
+      final display = await ScreenShareHelper.captureDisplayMedia(
+        withAudio: false,
       );
       final newTracks = display.getVideoTracks();
       if (newTracks.isEmpty) {
         await display.dispose();
+        await ScreenShareHelper.stopAndroidForegroundService();
         return;
       }
       final screenTrack = newTracks.first;
@@ -1067,10 +1211,14 @@ class LiveStreamService extends ChangeNotifier {
       }
       _broadcastSource = LiveBroadcastSource.screen;
       _hasLocalVideo = true;
+      _isCameraOff = false;
       localRenderer.srcObject = _localStream;
       await _replaceOrAddBroadcastVideoTrack(stream.id, screenTrack);
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      await ScreenShareHelper.stopAndroidForegroundService();
+      rethrow;
+    }
   }
 
   Future<void> _replaceOrAddBroadcastVideoTrack(
@@ -1238,7 +1386,9 @@ class LiveStreamService extends ChangeNotifier {
     _broadcastSource = LiveBroadcastSource.camera;
     _isConnecting = false;
     _isMuted = false;
+    _isCameraOff = false;
     _viewerAudioMuted = false;
+    unawaited(ScreenShareHelper.stopAndroidForegroundService());
     notifyListeners();
   }
 

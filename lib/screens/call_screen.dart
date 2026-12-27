@@ -596,25 +596,24 @@ class CallScreen extends StatelessWidget {
                           callService.switchCamera();
                         },
                       ),
-                    if (kIsWeb)
-                      _RoundCallButton(
-                        icon: callService.isScreenSharing
-                            ? CupertinoIcons.stop_circle_fill
-                            : CupertinoIcons.rectangle_on_rectangle,
-                        label: callService.isScreenSharing
-                            ? (s.isTr ? 'Paylaşımı Kes' : 'Stop Share')
-                            : (s.isTr ? 'Ekran' : 'Screen'),
-                        color: callService.isScreenSharing
-                            ? CupertinoColors.white
-                            : const Color(0xFF3A3A3C),
-                        iconColor: callService.isScreenSharing
-                            ? CupertinoColors.systemBlue
-                            : CupertinoColors.white,
-                        onPressed: () {
-                          HapticFeedback.selectionClick();
-                          callService.toggleScreenShare();
-                        },
-                      ),
+                    _RoundCallButton(
+                      icon: callService.isScreenSharing
+                          ? CupertinoIcons.stop_circle_fill
+                          : CupertinoIcons.rectangle_on_rectangle,
+                      label: callService.isScreenSharing
+                          ? (s.isTr ? 'Paylaşımı Kes' : 'Stop Share')
+                          : (s.isTr ? 'Ekran' : 'Screen'),
+                      color: callService.isScreenSharing
+                          ? CupertinoColors.white
+                          : const Color(0xFF3A3A3C),
+                      iconColor: callService.isScreenSharing
+                          ? CupertinoColors.systemBlue
+                          : CupertinoColors.white,
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        callService.toggleScreenShare();
+                      },
+                    ),
                     if (!kIsWeb)
                       _RoundCallButton(
                         icon: callService.isSpeakerOn

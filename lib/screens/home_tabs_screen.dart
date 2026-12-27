@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 
 import '../l10n/app_strings.dart';
 import '../services/app_state.dart';
@@ -54,6 +55,8 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
   int _desktopNavIndex = 0; // 0=Feed, 1=Chats, 2=Calls, 3=Support, 4=Mod, 5=Settings
   bool _appBackgrounded = false;
   bool _lastDesktopMode = false;
+  bool _webPushBannerDismissed = false;
+  bool _webPushEnabling = false;
 
   Timer? _modTicketTimer;
   Timer? _modBannerHideTimer;
@@ -551,6 +554,136 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
                                   _socialBannerHideTimer?.cancel();
                                   setState(() => _socialBannerText = null);
                                 },
+                                child: Icon(
+                                  CupertinoIcons.xmark_circle_fill,
+                                  size: 18,
+                                  color: CupertinoColors.secondaryLabel
+                                      .resolveFrom(context),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (kIsWeb &&
+                !_webPushBannerDismissed &&
+                _callService.phase == CallPhase.idle &&
+                (PushService.needsWebPushPrompt ||
+                    PushService.needsIosPwaInstallHint))
+              Positioned(
+                bottom: isDesktop ? 20 : 88,
+                left: 16,
+                right: 16,
+                child: SafeArea(
+                  top: false,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.secondarySystemGroupedBackground
+                              .resolveFrom(context),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: CupertinoColors.systemBlue
+                                .withValues(alpha: 0.45),
+                            width: 1,
+                          ),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x24000000),
+                              blurRadius: 14,
+                              offset: Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              CupertinoIcons.bell_fill,
+                              color: CupertinoColors.systemBlue,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                PushService.needsIosPwaInstallHint
+                                    ? (s.isTr
+                                        ? 'iPhone\'da kapalı bildirim için: Paylaş → Ana Ekrana Ekle yapıp oradan açın.'
+                                        : 'For closed-app notifications on iPhone: Share → Add to Home Screen.')
+                                    : (s.isTr
+                                        ? 'Kapalıyken bildirim almak için arka plan bildirimlerini açın.'
+                                        : 'Enable background push notifications for closed-app alerts.'),
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (PushService.needsWebPushPrompt) ...[
+                              const SizedBox(width: 8),
+                              HigPointer(
+                                child: CupertinoButton(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  minimumSize: const Size(30, 30),
+                                  color: CupertinoColors.systemBlue,
+                                  borderRadius: BorderRadius.circular(8),
+                                  onPressed: _webPushEnabling
+                                      ? null
+                                      : () async {
+                                          setState(
+                                            () => _webPushEnabling = true,
+                                          );
+                                          try {
+                                            await PushService
+                                                .enableWebPushFromUserGesture();
+                                          } finally {
+                                            if (mounted) {
+                                              setState(() {
+                                                _webPushEnabling = false;
+                                                if (NotificationService
+                                                        .webPermissionStatus ==
+                                                    'granted') {
+                                                  _webPushBannerDismissed =
+                                                      true;
+                                                }
+                                              });
+                                            }
+                                          }
+                                        },
+                                  child: _webPushEnabling
+                                      ? const CupertinoActivityIndicator(
+                                          color: CupertinoColors.white,
+                                          radius: 7,
+                                        )
+                                      : Text(
+                                          s.isTr ? 'Aç' : 'Enable',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: CupertinoColors.white,
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 6),
+                            HigPointer(
+                              child: GestureDetector(
+                                onTap: () => setState(
+                                  () => _webPushBannerDismissed = true,
+                                ),
                                 child: Icon(
                                   CupertinoIcons.xmark_circle_fill,
                                   size: 18,

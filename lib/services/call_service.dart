@@ -10,6 +10,7 @@ import '../models/models.dart';
 import 'auth_service.dart';
 import 'chat_service.dart';
 import 'notification_service.dart';
+import 'screen_share_helper.dart';
 
 enum CallPhase { idle, outgoing, incoming, active, ended }
 
@@ -1233,23 +1234,15 @@ class CallService extends ChangeNotifier {
 
   Future<void> startScreenShare() async {
     if (_isScreenSharing) return;
-    if (!kIsWeb) {
-      _callStatusNote =
-          'Ekran paylaşımı şimdilik Web/PC sürümünde desteklenmektedir.';
-      notifyListeners();
-      return;
-    }
 
     try {
-      final screenStream = await navigator.mediaDevices.getDisplayMedia(
-        <String, dynamic>{
-          'video': true,
-          'audio': false,
-        },
+      final screenStream = await ScreenShareHelper.captureDisplayMedia(
+        withAudio: false,
       );
       final videoTracks = screenStream.getVideoTracks();
       if (videoTracks.isEmpty) {
         await screenStream.dispose();
+        await ScreenShareHelper.stopAndroidForegroundService();
         return;
       }
       final screenTrack = videoTracks.first;
@@ -1296,6 +1289,7 @@ class CallService extends ChangeNotifier {
       }
       notifyListeners();
     } catch (_) {
+      await ScreenShareHelper.stopAndroidForegroundService();
       _callStatusNote = 'Ekran paylaşımı başlatılamadı veya iptal edildi.';
       notifyListeners();
     }
@@ -1303,6 +1297,7 @@ class CallService extends ChangeNotifier {
 
   Future<void> stopScreenShare() async {
     if (!_isScreenSharing) return;
+    await ScreenShareHelper.stopAndroidForegroundService();
     final oldScreen = _screenStream;
     _screenStream = null;
     _isScreenSharing = false;
@@ -1522,6 +1517,7 @@ class CallService extends ChangeNotifier {
     }
     _isScreenSharing = false;
     _cameraWasOnBeforeScreenShare = false;
+    unawaited(ScreenShareHelper.stopAndroidForegroundService());
 
     if (_localStream != null) {
       for (final t in _localStream!.getTracks()) {
