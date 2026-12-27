@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:http/http.dart' as http;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -52,10 +53,11 @@ class LiveStreamService extends ChangeNotifier {
   final Map<String, bool> _viewerRemoteDescSet = {};
   final Map<String, List<RTCIceCandidate>> _viewerPendingIce = {};
 
-  // Viewer: single receive-only peer connection to host
+  // Viewer / OBS WHEP: single receive-only peer connection
   RTCPeerConnection? _hostPc;
   bool _hostRemoteDescSet = false;
   final List<RTCIceCandidate> _hostPendingIce = [];
+  String? _whepResourceUrl;
 
   final Set<String> _processedSignalIds = {};
   final LiveStreamRecorder _recorder = LiveStreamRecorder();
@@ -91,6 +93,65 @@ class LiveStreamService extends ChangeNotifier {
   bool get streamEndedNotice => _streamEndedNotice;
   String? get statusMessage => _statusMessage;
   bool get isInStream => _role != LiveRole.none && _currentStream != null;
+  bool get isObsStream => _currentStream?.isObs == true;
+
+  /// Fetches the current user's OBS RTMP/WHEP config (never returns plaintext key).
+  Future<Map<String, dynamic>> getMyObsConfig() async {
+    final res = await _client.rpc<dynamic>('get_my_obs_stream_config');
+    if (res is Map) return Map<String, dynamic>.from(res);
+    return const <String, dynamic>{};
+  }
+
+  /// Generates or rotates the user's OBS stream key (plaintext returned once).
+  Future<Map<String, dynamic>> rotateMyObsStreamKey({
+    String? title,
+    String? visibility,
+    String? schoolScope,
+  }) async {
+    final cleanTitle = title?.trim();
+    if (cleanTitle != null && cleanTitle.isNotEmpty) {
+      final check = ProfanityFilterService.checkBlockedContent(cleanTitle);
+      if (check.isBlocked) {
+        throw StateError(check.reason ?? 'Başlık uygunsuz ifade içeriyor.');
+      }
+    }
+    final res = await _client.rpc<dynamic>(
+      'rotate_my_obs_stream_key',
+      params: {
+        'p_title': cleanTitle,
+        'p_visibility': visibility,
+        'p_school_scope': schoolScope,
+      },
+    );
+    if (res is Map) return Map<String, dynamic>.from(res);
+    throw StateError('OBS yayın anahtarı oluşturulamadı.');
+  }
+
+  /// Updates default OBS title/visibility/scope (and active OBS stream if live).
+  Future<Map<String, dynamic>> updateMyObsSettings({
+    required String title,
+    required String visibility,
+    required String schoolScope,
+  }) async {
+    final cleanTitle = title.trim();
+    if (cleanTitle.isNotEmpty) {
+      final check = ProfanityFilterService.checkBlockedContent(cleanTitle);
+      if (check.isBlocked) {
+        throw StateError(check.reason ?? 'Başlık uygunsuz ifade içeriyor.');
+      }
+    }
+    final res = await _client.rpc<dynamic>(
+      'update_my_obs_stream_settings',
+      params: {
+        'p_title': cleanTitle,
+        'p_visibility': visibility,
+        'p_school_scope': schoolScope,
+      },
+    );
+    await refreshActiveStreams();
+    if (res is Map) return Map<String, dynamic>.from(res);
+    return const <String, dynamic>{};
+  }
 
   int get liveViewerCount => _viewers.isNotEmpty
       ? _viewers.length
@@ -433,6 +494,40 @@ class LiveStreamService extends ChangeNotifier {
         try {
           await Helper.setSpeakerphoneOn(true);
         } catch (_) {}
+      }
+
+      if (stream.isObs) {
+        final isHost = stream.hostId == myId;
+        LiveStreamItem joined = stream;
+        if (!isHost) {
+          final res = await _client.rpc(
+            'join_live_stream',
+            params: {'p_stream_id': stream.id},
+          );
+          final map = Map<String, dynamic>.from(res as Map);
+          joined = LiveStreamItem.fromMap(map).copyWith(host: stream.host);
+        }
+
+        _role = isHost ? LiveRole.broadcaster : LiveRole.viewer;
+        _currentStream = joined;
+        _viewers = [];
+        _messages = [];
+        _processedSignalIds.clear();
+        notifyListeners();
+
+        _subscribeToRoom(joined.id);
+        await _refreshRoomData(joined.id);
+        await _connectObsWhep(joined);
+
+        if (!isHost) {
+          _heartbeatTimer?.cancel();
+          _heartbeatTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+            if (_role == LiveRole.viewer && _currentStream != null) {
+              unawaited(_touchViewerHeartbeat(_currentStream!.id));
+            }
+          });
+        }
+        return;
       }
 
       final res = await _client.rpc(
@@ -899,7 +994,115 @@ class LiveStreamService extends ChangeNotifier {
     }
   }
 
+  Future<void> _connectObsWhep(LiveStreamItem stream) async {
+    final rawUrl = stream.playbackUrl;
+    if (rawUrl == null || rawUrl.isEmpty) {
+      throw StateError('OBS yayın adresi bulunamadı.');
+    }
+    final accessToken = _client.auth.currentSession?.accessToken;
+    if (accessToken == null || accessToken.isEmpty) {
+      throw StateError('Oturum belirteci bulunamadı.');
+    }
+
+    await _closeHostPc();
+    final pc = await createPeerConnection({
+      'iceServers': AppConfig.iceServers,
+      'sdpSemantics': 'unified-plan',
+      'iceCandidatePoolSize': 4,
+    });
+    _hostPc = pc;
+    _hostRemoteDescSet = false;
+
+    await pc.addTransceiver(
+      kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+      init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
+    );
+    await pc.addTransceiver(
+      kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
+      init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
+    );
+
+    pc.onTrack = (event) {
+      if (event.streams.isNotEmpty) {
+        final remote = event.streams.first;
+        remoteRenderer.srcObject = remote;
+        _applyViewerAudioMute(remote);
+        if (event.track.kind == 'video' || remote.getVideoTracks().isNotEmpty) {
+          _hasRemoteVideo = true;
+        }
+        if (event.track.kind == 'audio' || remote.getAudioTracks().isNotEmpty) {
+          _hasRemoteAudio = true;
+        }
+      } else {
+        if (event.track.kind == 'video') _hasRemoteVideo = true;
+        if (event.track.kind == 'audio') _hasRemoteAudio = true;
+      }
+      _isConnecting = false;
+      notifyListeners();
+    };
+
+    final gatheringDone = Completer<void>();
+    pc.onIceGatheringState = (state) {
+      if (state == RTCIceGatheringState.RTCIceGatheringStateComplete &&
+          !gatheringDone.isCompleted) {
+        gatheringDone.complete();
+      }
+    };
+
+    final offer = await pc.createOffer({
+      'offerToReceiveAudio': true,
+      'offerToReceiveVideo': true,
+    });
+    await pc.setLocalDescription(offer);
+
+    try {
+      await gatheringDone.future.timeout(const Duration(milliseconds: 1200));
+    } catch (_) {}
+
+    final localDesc = await pc.getLocalDescription();
+    final offerSdp = localDesc?.sdp ?? offer.sdp ?? '';
+    final baseUri = Uri.parse(rawUrl);
+    final whepUri = baseUri.replace(
+      queryParameters: {
+        ...baseUri.queryParameters,
+        'token': accessToken,
+      },
+    );
+
+    final resp = await http.post(
+      whepUri,
+      headers: const {'Content-Type': 'application/sdp'},
+      body: offerSdp,
+    );
+
+    if (resp.statusCode != 200 && resp.statusCode != 201) {
+      await _closeHostPc();
+      throw StateError(
+        'OBS yayınına bağlanılamadı (HTTP ${resp.statusCode}). Yayın sunucusunun açık olduğundan emin olun.',
+      );
+    }
+
+    final loc = resp.headers['location'];
+    if (loc != null && loc.trim().isNotEmpty) {
+      _whepResourceUrl = whepUri.resolve(loc.trim()).toString();
+    }
+
+    await pc.setRemoteDescription(RTCSessionDescription(resp.body, 'answer'));
+    _hostRemoteDescSet = true;
+  }
+
+  Future<void> _deleteWhepResource(String url) async {
+    try {
+      await http.delete(Uri.parse(url));
+    } catch (_) {}
+  }
+
   Future<void> _closeHostPc() async {
+    final whepUrl = _whepResourceUrl;
+    _whepResourceUrl = null;
+    if (whepUrl != null && whepUrl.isNotEmpty) {
+      unawaited(_deleteWhepResource(whepUrl));
+    }
     final pc = _hostPc;
     _hostPc = null;
     _hostRemoteDescSet = false;
@@ -931,7 +1134,7 @@ class LiveStreamService extends ChangeNotifier {
   }
 
   void toggleViewerAudioMute() {
-    if (_role != LiveRole.viewer) return;
+    if (_role != LiveRole.viewer && !isObsStream) return;
     _viewerAudioMuted = !_viewerAudioMuted;
     _applyViewerAudioMute(remoteRenderer.srcObject);
     notifyListeners();

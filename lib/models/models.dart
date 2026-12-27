@@ -1572,6 +1572,9 @@ class LiveStreamItem {
   final String schoolScope; // 'all' | 'school'
   final String? schoolCode;
   final String status; // 'live' | 'ended'
+  final String sourceType; // 'webrtc' | 'obs'
+  final String? playbackUrl;
+  final String? hlsUrl;
   final int viewerCount;
   final DateTime startedAt;
   final DateTime? endedAt;
@@ -1585,6 +1588,9 @@ class LiveStreamItem {
     required this.schoolScope,
     this.schoolCode,
     required this.status,
+    this.sourceType = 'webrtc',
+    this.playbackUrl,
+    this.hlsUrl,
     required this.viewerCount,
     required this.startedAt,
     this.endedAt,
@@ -1592,10 +1598,13 @@ class LiveStreamItem {
   });
 
   bool get isLive => status == 'live';
+  bool get isObs => sourceType == 'obs' && (playbackUrl?.isNotEmpty ?? false);
 
   factory LiveStreamItem.fromMap(Map<String, dynamic> map) {
     final profileRaw = map['profiles'];
     final rawSchool = (map['school_code'] as String?)?.trim().toLowerCase();
+    final rawPlayback = (map['playback_url'] as String?)?.trim();
+    final rawHls = (map['hls_url'] as String?)?.trim();
     return LiveStreamItem(
       id: map['id'] as String? ?? '',
       hostId: map['host_id'] as String? ?? '',
@@ -1604,6 +1613,9 @@ class LiveStreamItem {
       schoolScope: map['school_scope'] as String? ?? 'all',
       schoolCode: (rawSchool != null && rawSchool.isNotEmpty) ? rawSchool : null,
       status: map['status'] as String? ?? 'live',
+      sourceType: (map['source_type'] as String?)?.trim().toLowerCase() ?? 'webrtc',
+      playbackUrl: (rawPlayback != null && rawPlayback.isNotEmpty) ? rawPlayback : null,
+      hlsUrl: (rawHls != null && rawHls.isNotEmpty) ? rawHls : null,
       viewerCount: (map['viewer_count'] as num?)?.toInt() ?? 0,
       startedAt: DateTime.tryParse(map['started_at'] as String? ?? '') ??
           DateTime.now(),
@@ -1619,6 +1631,9 @@ class LiveStreamItem {
   LiveStreamItem copyWith({
     String? title,
     String? status,
+    String? sourceType,
+    String? playbackUrl,
+    String? hlsUrl,
     int? viewerCount,
     DateTime? endedAt,
     UserProfile? host,
@@ -1631,6 +1646,9 @@ class LiveStreamItem {
       schoolScope: schoolScope,
       schoolCode: schoolCode,
       status: status ?? this.status,
+      sourceType: sourceType ?? this.sourceType,
+      playbackUrl: playbackUrl ?? this.playbackUrl,
+      hlsUrl: hlsUrl ?? this.hlsUrl,
       viewerCount: viewerCount ?? this.viewerCount,
       startedAt: startedAt,
       endedAt: endedAt ?? this.endedAt,

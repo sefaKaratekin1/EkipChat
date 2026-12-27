@@ -708,7 +708,10 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
         fit: StackFit.expand,
         children: [
           // Video / Audio stage surface
-          if (isHost && svc.hasLocalVideo && !svc.isCameraOff)
+          if (!svc.isObsStream &&
+              isHost &&
+              svc.hasLocalVideo &&
+              !svc.isCameraOff)
             RTCVideoView(
               svc.localRenderer,
               mirror: !svc.isScreenShare && svc.isFrontCamera,
@@ -716,13 +719,17 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
                   ? RTCVideoViewObjectFit.RTCVideoViewObjectFitContain
                   : RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
             )
-          else if (isHost && svc.hasLocalVideo && svc.isCameraOff && !svc.isScreenShare)
+          else if (!svc.isObsStream &&
+              isHost &&
+              svc.hasLocalVideo &&
+              svc.isCameraOff &&
+              !svc.isScreenShare)
             _AudioLiveStage(
               host: host,
               isTr: s.isTr,
               subtitle: s.isTr ? 'Kamera kapalı' : 'Camera off',
             )
-          else if (isHost && !svc.hasLocalVideo)
+          else if (!svc.isObsStream && isHost && !svc.hasLocalVideo)
             _AudioLiveStage(
               host: host,
               isTr: s.isTr,
@@ -927,6 +934,28 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
                         ),
                         const SizedBox(width: 6),
                       ],
+                      if (svc.isObsStream) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: CupertinoColors.systemIndigo,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text(
+                            'OBS',
+                            style: TextStyle(
+                              color: CupertinoColors.white,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 8,
@@ -1114,72 +1143,100 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: isHost
-                          ? [
-                              _LiveToolbarPill(
-                                icon: svc.isMuted
-                                    ? CupertinoIcons.mic_slash_fill
-                                    : CupertinoIcons.mic_fill,
-                                label: svc.isMuted
-                                    ? (s.isTr ? 'Sessizde' : 'Muted')
-                                    : (s.isTr ? 'Mikrofon' : 'Mic'),
-                                active: svc.isMuted,
-                                onTap: svc.toggleMute,
-                              ),
-                              if (!svc.isScreenShare) ...[
-                                const SizedBox(width: 8),
-                                _LiveToolbarPill(
-                                  icon: svc.isCameraOff || !svc.hasLocalVideo
-                                      ? CupertinoIcons.video_camera
-                                      : CupertinoIcons.video_camera_solid,
-                                  label: svc.isCameraOff || !svc.hasLocalVideo
-                                      ? (s.isTr ? 'Kamera Kapalı' : 'Cam Off')
-                                      : (s.isTr ? 'Kamera' : 'Cam'),
-                                  active: svc.isCameraOff,
-                                  onTap: () => unawaited(_toggleCamera()),
-                                ),
-                              ],
-                              if (svc.hasLocalVideo &&
-                                  !svc.isScreenShare &&
-                                  !svc.isCameraOff) ...[
-                                const SizedBox(width: 8),
-                                _LiveToolbarPill(
-                                  icon: CupertinoIcons.camera_rotate_fill,
-                                  label: s.isTr ? 'Çevir' : 'Flip',
-                                  onTap: () => unawaited(svc.switchCamera()),
-                                ),
-                              ],
-                              const SizedBox(width: 8),
-                              _LiveToolbarPill(
-                                icon: svc.isScreenShare
-                                    ? CupertinoIcons.videocam_fill
-                                    : CupertinoIcons.rectangle_on_rectangle,
-                                label: svc.isScreenShare
-                                    ? (s.isTr ? 'Kameraya Dön' : 'Camera')
-                                    : (s.isTr ? 'Ekran' : 'Screen'),
-                                active: svc.isScreenShare,
-                                activeColor: CupertinoColors.systemBlue,
-                                onTap: () => unawaited(_toggleScreenShare()),
-                              ),
-                              const SizedBox(width: 8),
-                              _LiveToolbarPill(
-                                icon: svc.isRecording
-                                    ? CupertinoIcons.stop_circle_fill
-                                    : CupertinoIcons.circle_fill,
-                                label: svc.isRecording
-                                    ? (s.isTr ? 'Kaydı Durdur' : 'Stop REC')
-                                    : (s.isTr ? 'Kaydet' : 'Record'),
-                                active: svc.isRecording,
-                                onTap: () => unawaited(_toggleRecording()),
-                              ),
-                              const SizedBox(width: 8),
-                              _LiveToolbarPill(
-                                icon: CupertinoIcons.person_2_fill,
-                                label: s.isTr
-                                    ? 'İzleyiciler ($viewerCount)'
-                                    : 'Viewers ($viewerCount)',
-                                onTap: _openViewersSheet,
-                              ),
-                            ]
+                          ? (svc.isObsStream
+                              ? [
+                                  _LiveToolbarPill(
+                                    icon: svc.viewerAudioMuted
+                                        ? CupertinoIcons.speaker_slash_fill
+                                        : CupertinoIcons.speaker_2_fill,
+                                    label: svc.viewerAudioMuted
+                                        ? (s.isTr ? 'Ses Kapalı' : 'Muted')
+                                        : (s.isTr ? 'Ses Açık' : 'Audio'),
+                                    active: svc.viewerAudioMuted,
+                                    onTap: svc.toggleViewerAudioMute,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  _LiveToolbarPill(
+                                    icon: CupertinoIcons.person_2_fill,
+                                    label: s.isTr
+                                        ? 'İzleyiciler ($viewerCount)'
+                                        : 'Viewers ($viewerCount)',
+                                    onTap: _openViewersSheet,
+                                  ),
+                                ]
+                              : [
+                                  _LiveToolbarPill(
+                                    icon: svc.isMuted
+                                        ? CupertinoIcons.mic_slash_fill
+                                        : CupertinoIcons.mic_fill,
+                                    label: svc.isMuted
+                                        ? (s.isTr ? 'Sessizde' : 'Muted')
+                                        : (s.isTr ? 'Mikrofon' : 'Mic'),
+                                    active: svc.isMuted,
+                                    onTap: svc.toggleMute,
+                                  ),
+                                  if (!svc.isScreenShare) ...[
+                                    const SizedBox(width: 8),
+                                    _LiveToolbarPill(
+                                      icon: svc.isCameraOff || !svc.hasLocalVideo
+                                          ? CupertinoIcons.video_camera
+                                          : CupertinoIcons.video_camera_solid,
+                                      label:
+                                          svc.isCameraOff || !svc.hasLocalVideo
+                                              ? (s.isTr
+                                                  ? 'Kamera Kapalı'
+                                                  : 'Cam Off')
+                                              : (s.isTr ? 'Kamera' : 'Cam'),
+                                      active: svc.isCameraOff,
+                                      onTap: () => unawaited(_toggleCamera()),
+                                    ),
+                                  ],
+                                  if (svc.hasLocalVideo &&
+                                      !svc.isScreenShare &&
+                                      !svc.isCameraOff) ...[
+                                    const SizedBox(width: 8),
+                                    _LiveToolbarPill(
+                                      icon: CupertinoIcons.camera_rotate_fill,
+                                      label: s.isTr ? 'Çevir' : 'Flip',
+                                      onTap: () =>
+                                          unawaited(svc.switchCamera()),
+                                    ),
+                                  ],
+                                  const SizedBox(width: 8),
+                                  _LiveToolbarPill(
+                                    icon: svc.isScreenShare
+                                        ? CupertinoIcons.videocam_fill
+                                        : CupertinoIcons.rectangle_on_rectangle,
+                                    label: svc.isScreenShare
+                                        ? (s.isTr ? 'Kameraya Dön' : 'Camera')
+                                        : (s.isTr ? 'Ekran' : 'Screen'),
+                                    active: svc.isScreenShare,
+                                    activeColor: CupertinoColors.systemBlue,
+                                    onTap: () =>
+                                        unawaited(_toggleScreenShare()),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  _LiveToolbarPill(
+                                    icon: svc.isRecording
+                                        ? CupertinoIcons.stop_circle_fill
+                                        : CupertinoIcons.circle_fill,
+                                    label: svc.isRecording
+                                        ? (s.isTr
+                                            ? 'Kaydı Durdur'
+                                            : 'Stop REC')
+                                        : (s.isTr ? 'Kaydet' : 'Record'),
+                                    active: svc.isRecording,
+                                    onTap: () => unawaited(_toggleRecording()),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  _LiveToolbarPill(
+                                    icon: CupertinoIcons.person_2_fill,
+                                    label: s.isTr
+                                        ? 'İzleyiciler ($viewerCount)'
+                                        : 'Viewers ($viewerCount)',
+                                    onTap: _openViewersSheet,
+                                  ),
+                                ])
                           : [
                               _LiveToolbarPill(
                                 icon: svc.viewerAudioMuted

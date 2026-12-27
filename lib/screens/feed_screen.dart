@@ -1948,8 +1948,525 @@ class _FeedScreenState extends State<FeedScreen> {
                               ],
                             ),
                     ),
+                    const SizedBox(height: 8),
+                    HigPointer(
+                      child: CupertinoButton(
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        color: CupertinoColors.tertiarySystemFill
+                            .resolveFrom(ctx),
+                        borderRadius: BorderRadius.circular(12),
+                        onPressed: starting
+                            ? null
+                            : () {
+                                Navigator.of(sheetCtx).pop();
+                                _openObsSetupSheet(live);
+                              },
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              CupertinoIcons.desktopcomputer,
+                              size: 17,
+                              color: CupertinoColors.systemIndigo,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              s.isTr
+                                  ? 'OBS Studio ile Yayın Aç'
+                                  : 'Stream with OBS Studio',
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: CupertinoColors.systemIndigo,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ],
                 ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openObsSetupSheet(LiveStreamService live) {
+    final titleCtrl = TextEditingController();
+    var visibility = 'followers';
+    var scope = 'all';
+    var started = false;
+    var loading = true;
+    var busy = false;
+    var hasKey = false;
+    var rtmpServer = 'rtmp://dbflsmp.duckdns.org:1935/live';
+    var keyPrefix = '';
+    var slug = '';
+    String? freshObsKey;
+    String? copiedHint;
+    String? errorMsg;
+
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          Future<void> loadConfig() async {
+            if (!ctx.mounted) return;
+            setModalState(() {
+              loading = true;
+              errorMsg = null;
+            });
+            try {
+              final cfg = await live.getMyObsConfig();
+              if (!ctx.mounted) return;
+              hasKey = cfg['has_key'] == true;
+              rtmpServer = (cfg['rtmp_server'] as String?) ?? rtmpServer;
+              keyPrefix = (cfg['key_prefix'] as String?) ?? '';
+              slug = (cfg['stream_slug'] as String?) ?? '';
+              titleCtrl.text = (cfg['default_title'] as String?) ?? '';
+              visibility =
+                  (cfg['default_visibility'] as String?) ?? 'followers';
+              scope = (cfg['default_school_scope'] as String?) ?? 'all';
+              setModalState(() => loading = false);
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setModalState(() {
+                errorMsg = e.toString();
+                loading = false;
+              });
+            }
+          }
+
+          Future<void> copyValue(String value, String tag) async {
+            await Clipboard.setData(ClipboardData(text: value));
+            HapticFeedback.selectionClick();
+            if (!ctx.mounted) return;
+            setModalState(() => copiedHint = tag);
+            Future<void>.delayed(const Duration(seconds: 2), () {
+              if (ctx.mounted && copiedHint == tag) {
+                setModalState(() => copiedHint = null);
+              }
+            });
+          }
+
+          Future<void> rotateKey() async {
+            if (busy) return;
+            setModalState(() {
+              busy = true;
+              errorMsg = null;
+            });
+            try {
+              final res = await live.rotateMyObsStreamKey(
+                title: titleCtrl.text,
+                visibility: visibility,
+                schoolScope: scope,
+              );
+              if (!ctx.mounted) return;
+              hasKey = true;
+              slug = (res['stream_slug'] as String?) ?? slug;
+              keyPrefix = (res['key_prefix'] as String?) ?? keyPrefix;
+              rtmpServer = (res['rtmp_server'] as String?) ?? rtmpServer;
+              freshObsKey = (res['obs_stream_key'] as String?) ?? '';
+              setModalState(() => busy = false);
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setModalState(() {
+                errorMsg = e.toString();
+                busy = false;
+              });
+            }
+          }
+
+          Future<void> saveSettings() async {
+            if (busy || !hasKey) return;
+            final sLocal = AppStrings.of(ctx);
+            setModalState(() {
+              busy = true;
+              errorMsg = null;
+            });
+            try {
+              await live.updateMyObsSettings(
+                title: titleCtrl.text,
+                visibility: visibility,
+                schoolScope: scope,
+              );
+              if (!ctx.mounted) return;
+              setModalState(() {
+                busy = false;
+                copiedHint = sLocal.isTr ? 'saved_tr' : 'saved_en';
+              });
+              Future<void>.delayed(const Duration(seconds: 2), () {
+                if (ctx.mounted) setModalState(() => copiedHint = null);
+              });
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setModalState(() {
+                errorMsg = e.toString();
+                busy = false;
+              });
+            }
+          }
+
+          if (!started) {
+            started = true;
+            Future<void>.microtask(loadConfig);
+          }
+
+          final s = AppStrings.of(ctx);
+          final bg = CupertinoColors.systemGroupedBackground.resolveFrom(ctx);
+          final cardBg = CupertinoColors.secondarySystemGroupedBackground
+              .resolveFrom(ctx);
+          final sep = CupertinoColors.separator.resolveFrom(ctx);
+          final secondary = CupertinoColors.secondaryLabel.resolveFrom(ctx);
+
+          return Container(
+            height: MediaQuery.sizeOf(ctx).height * 0.82,
+            padding: EdgeInsets.fromLTRB(
+              18,
+              12,
+              18,
+              18 + MediaQuery.viewInsetsOf(ctx).bottom,
+            ),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(20)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: sep,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      const Icon(
+                        CupertinoIcons.desktopcomputer,
+                        color: CupertinoColors.systemIndigo,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          s.isTr
+                              ? 'OBS Studio ile Yayın'
+                              : 'Stream via OBS Studio',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        onPressed: () => Navigator.of(sheetCtx).pop(),
+                        child: Text(s.close),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: loading
+                        ? const Center(child: CupertinoActivityIndicator())
+                        : SingleChildScrollView(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (errorMsg != null) ...[
+                                  Container(
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: CupertinoColors.systemRed
+                                          .withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      errorMsg!,
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        color: CupertinoColors.systemRed,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                ],
+                                Text(
+                                  s.isTr ? 'YAYIN SUNUCUSU (RTMP)' : 'RTMP SERVER',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: secondary,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: cardBg,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          rtmpServer,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                      CupertinoButton(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                        minimumSize: const Size(28, 28),
+                                        onPressed: () =>
+                                            unawaited(copyValue(rtmpServer, 'rtmp')),
+                                        child: Text(
+                                          copiedHint == 'rtmp'
+                                              ? (s.isTr ? 'Kopyalandı' : 'Copied')
+                                              : (s.isTr ? 'Kopyala' : 'Copy'),
+                                          style: const TextStyle(fontSize: 12.5),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  s.isTr ? 'YAYIN ANAHTARI (STREAM KEY)' : 'STREAM KEY',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: secondary,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: cardBg,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              freshObsKey != null &&
+                                                      freshObsKey!.isNotEmpty
+                                                  ? freshObsKey!
+                                                  : (hasKey
+                                                      ? '$slug?key=$keyPrefix••••••••'
+                                                      : (s.isTr
+                                                          ? 'Henüz anahtar oluşturulmadı'
+                                                          : 'No stream key generated yet')),
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: freshObsKey != null
+                                                    ? CupertinoColors
+                                                        .systemGreen
+                                                    : secondary,
+                                              ),
+                                            ),
+                                          ),
+                                          if (freshObsKey != null &&
+                                              freshObsKey!.isNotEmpty)
+                                            CupertinoButton(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 4,
+                                              ),
+                                              minimumSize: const Size(28, 28),
+                                              onPressed: () => unawaited(
+                                                copyValue(freshObsKey!, 'key'),
+                                              ),
+                                              child: Text(
+                                                copiedHint == 'key'
+                                                    ? (s.isTr
+                                                        ? 'Kopyalandı'
+                                                        : 'Copied')
+                                                    : (s.isTr
+                                                        ? 'Kopyala'
+                                                        : 'Copy'),
+                                                style: const TextStyle(
+                                                  fontSize: 12.5,
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        freshObsKey != null
+                                            ? (s.isTr
+                                                ? 'Bu anahtarı kimseyle paylaşma! Pencereyi kapatınca bir daha gösterilmez.'
+                                                : 'Keep this key secret! It is only shown once.')
+                                            : (s.isTr
+                                                ? 'Anahtarı görmek veya yenilemek için aşağıdaki butona dokun.'
+                                                : 'Tap below to generate or rotate your key.'),
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: freshObsKey != null
+                                              ? CupertinoColors.systemOrange
+                                              : secondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                CupertinoTextField(
+                                  controller: titleCtrl,
+                                  maxLength: 120,
+                                  placeholder: s.isTr
+                                      ? 'Yayın başlığı (isteğe bağlı)'
+                                      : 'Stream title (optional)',
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: cardBg,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                CupertinoSlidingSegmentedControl<String>(
+                                  groupValue: visibility,
+                                  onValueChanged: (v) {
+                                    if (v != null) {
+                                      setModalState(() => visibility = v);
+                                    }
+                                  },
+                                  children: {
+                                    'followers': HigSegmentLabel(
+                                      s.isTr ? 'Takipçiler' : 'Followers',
+                                    ),
+                                    'public': HigSegmentLabel(
+                                      s.isTr ? 'Herkese Açık' : 'Public',
+                                    ),
+                                  },
+                                ),
+                                const SizedBox(height: 8),
+                                CupertinoSlidingSegmentedControl<String>(
+                                  groupValue: scope,
+                                  onValueChanged: (v) {
+                                    if (v != null) {
+                                      setModalState(() => scope = v);
+                                    }
+                                  },
+                                  children: {
+                                    'all': HigSegmentLabel(
+                                      s.isTr ? 'Tamamı' : 'All Schools',
+                                    ),
+                                    'school': HigSegmentLabel(
+                                      s.isTr ? 'Okulum' : 'My School',
+                                    ),
+                                  },
+                                ),
+                                const SizedBox(height: 12),
+                                Row(
+                                  children: [
+                                    if (hasKey) ...[
+                                      Expanded(
+                                        child: CupertinoButton(
+                                          color: CupertinoColors
+                                              .tertiarySystemFill
+                                              .resolveFrom(ctx),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          onPressed: busy ? null : saveSettings,
+                                          child: Text(
+                                            copiedHint == 'saved_tr'
+                                                ? 'Kaydedildi ✓'
+                                                : (copiedHint == 'saved_en'
+                                                    ? 'Saved ✓'
+                                                    : (s.isTr
+                                                        ? 'Ayarları Kaydet'
+                                                        : 'Save Settings')),
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                    ],
+                                    Expanded(
+                                      child: CupertinoButton(
+                                        color: CupertinoColors.systemIndigo,
+                                        borderRadius: BorderRadius.circular(12),
+                                        onPressed: busy ? null : rotateKey,
+                                        child: busy
+                                            ? const CupertinoActivityIndicator(
+                                                color: CupertinoColors.white,
+                                              )
+                                            : Text(
+                                                hasKey
+                                                    ? (s.isTr
+                                                        ? 'Anahtarı Yenile'
+                                                        : 'Rotate Key')
+                                                    : (s.isTr
+                                                        ? 'Anahtar Oluştur'
+                                                        : 'Generate Key'),
+                                                style: const TextStyle(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: CupertinoColors.white,
+                                                ),
+                                              ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: cardBg,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    s.isTr
+                                        ? 'OBS Studio Ayarları:\n1. Ayarlar → Yayın → Hizmet: Özel (Custom)\n2. Sunucu: rtmp://dbflsmp.duckdns.org:1935/live\n3. Yayın Anahtarı: yukarıdaki tam anahtarı yapıştır ve "Yayını Başlat" de.'
+                                        : 'OBS Studio Setup:\n1. Settings → Stream → Service: Custom\n2. Server: rtmp://dbflsmp.duckdns.org:1935/live\n3. Stream Key: paste the full key above and click Start Streaming.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      height: 1.45,
+                                      color: secondary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                  ),
+                ],
               ),
             ),
           );
@@ -2066,6 +2583,28 @@ class _FeedScreenState extends State<FeedScreen> {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
+                      if (stream.isObs) ...[
+                        const SizedBox(height: 2),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: CupertinoColors.systemIndigo,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'OBS',
+                            style: TextStyle(
+                              color: CupertinoColors.white,
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.3,
+                            ),
+                          ),
+                        ),
+                      ],
                       if (stream.title.trim().isNotEmpty)
                         Text(
                           stream.title,
