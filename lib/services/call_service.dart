@@ -140,10 +140,20 @@ class CallService extends ChangeNotifier {
       final devices = await navigator.mediaDevices.enumerateDevices();
       final videoCount =
           devices.where((d) => d.kind == 'videoinput').length;
-      if (_cameraCount != videoCount || _hasCamera != (videoCount > 0)) {
-        _cameraCount = videoCount;
-        _hasCamera = videoCount > 0;
-        notifyListeners();
+      final permissionGranted =
+          devices.any((d) => d.label.trim().isNotEmpty);
+      if (videoCount > 0) {
+        if (_cameraCount != videoCount || !_hasCamera) {
+          _cameraCount = videoCount;
+          _hasCamera = true;
+          notifyListeners();
+        }
+      } else if (!kIsWeb || permissionGranted) {
+        if (_cameraCount != 0 || _hasCamera) {
+          _cameraCount = 0;
+          _hasCamera = false;
+          notifyListeners();
+        }
       }
     } catch (_) {
       // Keep safe defaults if enumerateDevices is unavailable.
@@ -886,11 +896,10 @@ class CallService extends ChangeNotifier {
       payload: {'has_video': _isCameraOn},
     );
 
-    // Safety poll for the first 10 seconds in case a WebSocket frame was delayed
-    var polls = 0;
-    _signalPollTimer = Timer.periodic(const Duration(seconds: 2), (t) {
-      polls++;
-      if (_phase == CallPhase.idle || polls >= 5) {
+    // Keep polling throughout outgoing/active call in case a WebSocket frame is missed
+    _signalPollTimer =
+        Timer.periodic(const Duration(milliseconds: 2500), (t) {
+      if (_phase != CallPhase.outgoing && _phase != CallPhase.active) {
         t.cancel();
         return;
       }
@@ -1001,10 +1010,15 @@ class CallService extends ChangeNotifier {
         final boostedSdp = rawAnswer.sdp != null
             ? boostVideoSdpBitrate(rawAnswer.sdp!, isGroup: isGroup)
             : null;
-        final answer = boostedSdp != null
+        var answer = boostedSdp != null
             ? RTCSessionDescription(boostedSdp, rawAnswer.type)
             : rawAnswer;
-        await pc.setLocalDescription(answer);
+        try {
+          await pc.setLocalDescription(answer);
+        } catch (_) {
+          answer = rawAnswer;
+          await pc.setLocalDescription(rawAnswer);
+        }
         await _sendSignal(
           callId: call.id,
           conversationId: call.conversationId,
@@ -1179,12 +1193,23 @@ class CallService extends ChangeNotifier {
 
     pc.onTrack = (RTCTrackEvent event) async {
       MediaStream remoteStream;
-      if (event.streams.isNotEmpty) {
+      if (_remoteStreams[peerId] != null) {
+        remoteStream = _remoteStreams[peerId]!;
+      } else if (event.streams.isNotEmpty) {
         remoteStream = event.streams.first;
       } else {
-        remoteStream = _remoteStreams[peerId] ??
-            await createLocalMediaStream('remote_$peerId');
-        await remoteStream.addTrack(event.track);
+        remoteStream = await createLocalMediaStream('remote_$peerId');
+      }
+
+      final existingIds = remoteStream
+          .getTracks()
+          .map((t) => t.id)
+          .whereType<String>()
+          .toSet();
+      if (event.track.id == null || !existingIds.contains(event.track.id)) {
+        try {
+          await remoteStream.addTrack(event.track);
+        } catch (_) {}
       }
 
       event.track.enabled = true;
@@ -1192,7 +1217,7 @@ class CallService extends ChangeNotifier {
         t.enabled = true;
       }
       if (event.track.kind == 'video') {
-        _remoteVideoFlags.putIfAbsent(peerId, () => true);
+        _remoteVideoFlags[peerId] = true;
       }
 
       _remoteStreams[peerId] = remoteStream;
@@ -1271,10 +1296,15 @@ class CallService extends ChangeNotifier {
     final boostedSdp = rawOffer.sdp != null
         ? boostVideoSdpBitrate(rawOffer.sdp!, isGroup: isGroup)
         : null;
-    final offer = boostedSdp != null
+    var offer = boostedSdp != null
         ? RTCSessionDescription(boostedSdp, rawOffer.type)
         : rawOffer;
-    await pc.setLocalDescription(offer);
+    try {
+      await pc.setLocalDescription(offer);
+    } catch (_) {
+      offer = rawOffer;
+      await pc.setLocalDescription(rawOffer);
+    }
     await _sendSignal(
       callId: call.id,
       conversationId: call.conversationId,
@@ -1304,10 +1334,137 @@ class CallService extends ChangeNotifier {
     await renderer?.dispose();
   }
 
-  void toggleMute() {
+  Future<void> _attachOrReplaceLocalTrack(
+    MediaStreamTrack track,
+    MediaStream ownerStream,
+    String kind,
+  ) async {
+    for (final entry in _peerConnections.entries) {
+      final peerId = entry.key;
+      final pc = entry.value;
+      var handled = false;
+      var needsRenegotiation = false;
+
+      try {
+        final transceivers = await pc.getTransceivers();
+        for (final t in transceivers) {
+          final tk = t.sender.track?.kind ?? t.receiver.track?.kind;
+          if (tk == kind) {
+            final curDir = await t.getDirection();
+            if (curDir != TransceiverDirection.SendRecv &&
+                curDir != TransceiverDirection.SendOnly) {
+              await t.setDirection(TransceiverDirection.SendRecv);
+              needsRenegotiation = true;
+            }
+            await t.sender.replaceTrack(track);
+            handled = true;
+            break;
+          }
+        }
+      } catch (_) {}
+
+      if (!handled) {
+        try {
+          final senders = await pc.getSenders();
+          for (final s in senders) {
+            if (s.track?.kind == kind) {
+              await s.replaceTrack(track);
+              handled = true;
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (!handled) {
+        await pc.addTrack(track, ownerStream);
+        needsRenegotiation = true;
+      }
+
+      if (kind == 'video') {
+        await _applyVideoSenderQuality(pc);
+      }
+      if (needsRenegotiation) {
+        await _initiateOfferToPeer(peerId);
+      }
+    }
+  }
+
+  Future<void> toggleMute() async {
+    final existingAudio = _localStream?.getAudioTracks() ?? const [];
+    if (_isMuted && existingAudio.isEmpty) {
+      MediaStream? micStream;
+      try {
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({
+            'audio': const <String, dynamic>{
+              'echoCancellation': true,
+              'noiseSuppression': true,
+              'autoGainControl': true,
+            },
+            'video': false,
+          });
+        } catch (_) {
+          micStream = await navigator.mediaDevices.getUserMedia({
+            'audio': true,
+            'video': false,
+          });
+        }
+        final audioTracks = micStream.getAudioTracks();
+        if (audioTracks.isEmpty) {
+          await micStream.dispose();
+          _callStatusNote = 'Mikrofon bulunamadı.';
+          notifyListeners();
+          return;
+        }
+        final newAudio = audioTracks.first;
+        newAudio.enabled = true;
+        if (_localStream == null) {
+          _localStream = micStream;
+        } else {
+          await _localStream!.addTrack(newAudio);
+        }
+        await _attachOrReplaceLocalTrack(newAudio, _localStream!, 'audio');
+        _isMuted = false;
+        _callStatusNote = null;
+        notifyListeners();
+        return;
+      } catch (e) {
+        if (micStream != null && micStream != _localStream) {
+          for (final t in micStream.getTracks()) {
+            try {
+              t.stop();
+            } catch (_) {}
+          }
+          try {
+            await micStream.dispose();
+          } catch (_) {}
+        }
+        final lower = e.toString().toLowerCase();
+        if (lower.contains('notfounderror') ||
+            lower.contains('devicesnotfound') ||
+            lower.contains('requested device not found')) {
+          _callStatusNote =
+              'Mikrofon bulunamadı. Windows ses ayarlarından mikrofonu etkinleştirip tekrar deneyin.';
+        } else if (lower.contains('notallowederror') ||
+            lower.contains('permissiondenied')) {
+          _callStatusNote =
+              'Tarayıcı mikrofon iznini engelledi. Adres çubuğundan izin verin.';
+        } else if (lower.contains('notreadableerror') ||
+            lower.contains('trackstarterror')) {
+          _callStatusNote =
+              'Mikrofon başka bir uygulama tarafından kullanılıyor.';
+        } else {
+          _callStatusNote = 'Mikrofon açılamadı: $e';
+        }
+        _isMuted = true;
+        notifyListeners();
+        return;
+      }
+    }
+
     _isMuted = !_isMuted;
-    final audioTracks = _localStream?.getAudioTracks() ?? const [];
-    for (final t in audioTracks) {
+    for (final t in existingAudio) {
       t.enabled = !_isMuted;
     }
     notifyListeners();
@@ -1474,32 +1631,71 @@ class CallService extends ChangeNotifier {
       }
       final ok = await _ensurePermissions(needVideo: true);
       if (!ok) return;
+      MediaStream? vidStream;
       try {
-        MediaStream vidStream;
         try {
           vidStream = await navigator.mediaDevices.getUserMedia({
             'audio': false,
             'video': _buildVideoConstraints(hd: true),
           });
         } catch (_) {
-          vidStream = await navigator.mediaDevices.getUserMedia({
-            'audio': false,
-            'video': _buildVideoConstraints(hd: false),
-          });
+          try {
+            vidStream = await navigator.mediaDevices.getUserMedia({
+              'audio': false,
+              'video': _buildVideoConstraints(hd: false),
+            });
+          } catch (_) {
+            vidStream = await navigator.mediaDevices.getUserMedia({
+              'audio': false,
+              'video': true,
+            });
+          }
         }
-        final newTrack = vidStream.getVideoTracks().first;
-        await _localStream?.addTrack(newTrack);
+        final newTracks = vidStream.getVideoTracks();
+        if (newTracks.isEmpty) {
+          throw StateError('Kamera bulunamadı.');
+        }
+        final newTrack = newTracks.first;
+        newTrack.enabled = true;
+        if (_localStream == null) {
+          _localStream = vidStream;
+        } else {
+          await _localStream!.addTrack(newTrack);
+        }
+        if (!_localRendererReady) {
+          await localRenderer.initialize();
+          _localRendererReady = true;
+        }
         localRenderer.srcObject = _localStream;
         _isCameraOn = true;
         _isVideoCall = true;
-        for (final entry in _peerConnections.entries) {
-          await entry.value.addTrack(newTrack, _localStream!);
-          await _applyVideoSenderQuality(entry.value);
-          await _initiateOfferToPeer(entry.key);
+        _callStatusNote = null;
+        await _attachOrReplaceLocalTrack(newTrack, _localStream!, 'video');
+      } catch (e) {
+        if (vidStream != null && vidStream != _localStream) {
+          for (final t in vidStream.getTracks()) {
+            try {
+              t.stop();
+            } catch (_) {}
+          }
+          try {
+            await vidStream.dispose();
+          } catch (_) {}
         }
-      } catch (_) {
+        _isCameraOn = false;
         unawaited(refreshMediaDevices());
-        _callStatusNote = 'Kamera açılamadı veya cihazda kamera bulunamadı.';
+        final lower = e.toString().toLowerCase();
+        if (lower.contains('notallowederror') ||
+            lower.contains('permissiondenied')) {
+          _callStatusNote =
+              'Tarayıcı kamera iznini engelledi. Adres çubuğundan izin verin.';
+        } else if (lower.contains('notreadableerror') ||
+            lower.contains('trackstarterror')) {
+          _callStatusNote =
+              'Kamera başka bir uygulama (ör. OBS) tarafından kullanılıyor.';
+        } else {
+          _callStatusNote = 'Kamera açılamadı veya cihazda kamera bulunamadı.';
+        }
         notifyListeners();
         return;
       }
@@ -1518,6 +1714,7 @@ class CallService extends ChangeNotifier {
   }
 
   Future<void> switchCamera() async {
+    if (kIsWeb) return;
     final videoTracks = _localStream?.getVideoTracks() ?? const [];
     if (videoTracks.isNotEmpty) {
       try {

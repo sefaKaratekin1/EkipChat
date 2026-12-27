@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +10,7 @@ import '../models/models.dart';
 import '../services/auth_service.dart';
 import '../services/call_service.dart';
 import '../services/chat_service.dart';
+import '../services/web_bridge.dart';
 import '../widgets/hig_avatar.dart';
 import '../widgets/hig_hover.dart';
 
@@ -236,197 +239,101 @@ class CallScreen extends StatelessWidget {
     return CupertinoPageScaffold(
       backgroundColor: const Color(0xFF0A0D14),
       child: SafeArea(
-        child: Stack(
-          children: [
-            // Participant Grid (supports up to 10 participants; up to 6 video tiles)
-            Positioned.fill(
-              child: remoteIds.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          HigAvatar(
-                            initials: conv?.displayInitials(myId) ?? 'EC',
-                            colorHex: conv?.displayColor(myId) ?? '#007AFF',
-                            avatarUrl: conv?.displayAvatarUrl(myId),
-                            size: 104,
-                            isGroup: conv?.isGroup ?? false,
-                          ),
-                          const SizedBox(height: 20),
-                          Text(
-                            title,
-                            style: const TextStyle(
-                              color: CupertinoColors.white,
-                              fontSize: 26,
-                              fontWeight: FontWeight.w700,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: resumeWebMediaPlayback,
+          child: Stack(
+            children: [
+              // Participant Grid (supports up to 10 participants; up to 6 video tiles)
+              Positioned.fill(
+                child: remoteIds.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            HigAvatar(
+                              initials: conv?.displayInitials(myId) ?? 'EC',
+                              colorHex: conv?.displayColor(myId) ?? '#007AFF',
+                              avatarUrl: conv?.displayAvatarUrl(myId),
+                              size: 104,
+                              isGroup: conv?.isGroup ?? false,
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            phase == CallPhase.outgoing
-                                ? s.ringing
-                                : _formatDuration(callService.callDuration),
-                            style: const TextStyle(
-                              color: Color(0xCCFFFFFF),
-                              fontSize: 16,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  : Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 68, 10, 128),
-                      child: GridView.builder(
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: remoteIds.length <= 1
-                              ? 1
-                              : (remoteIds.length <= 4 ? 2 : 3),
-                          crossAxisSpacing: 8,
-                          mainAxisSpacing: 8,
-                          childAspectRatio: remoteIds.length <= 1 ? 0.72 : 0.85,
-                        ),
-                        itemCount: remoteIds.length,
-                        itemBuilder: (context, idx) {
-                          final peerId = remoteIds[idx];
-                          final profile = _findProfile(conv, peerId);
-                          final renderer = callService.remoteRenderers[peerId];
-                          final hasVideo =
-                              callService.remoteVideoFlags[peerId] ?? false;
-                          final isScreen =
-                              callService.remoteScreenShareFlags[peerId] ??
-                                  false;
-                          final iceStatus =
-                              callService.peerIceState[peerId] ?? 'checking';
-
-                          return ClipRRect(
-                            borderRadius: BorderRadius.circular(18),
-                            child: Container(
-                              color: const Color(0xFF1A202E),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  if (renderer != null && hasVideo)
-                                    RTCVideoView(
-                                      renderer,
-                                      objectFit: isScreen
-                                          ? RTCVideoViewObjectFit
-                                              .RTCVideoViewObjectFitContain
-                                          : RTCVideoViewObjectFit
-                                              .RTCVideoViewObjectFitCover,
-                                    )
-                                  else ...[
-                                    if (renderer != null)
-                                      Positioned(
-                                        width: 1,
-                                        height: 1,
-                                        child: Opacity(
-                                          opacity: 0.01,
-                                          child: RTCVideoView(renderer),
-                                        ),
-                                      ),
-                                    Center(
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          HigAvatar(
-                                            initials: profile?.initials ?? '?',
-                                            colorHex: profile?.avatarColor ??
-                                                '#007AFF',
-                                            avatarUrl: profile?.avatarUrl,
-                                            size: 62,
-                                          ),
-                                          const SizedBox(height: 8),
-                                          Text(
-                                            profile?.displayName ?? 'Katılımcı',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: CupertinoColors.white,
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                  Positioned(
-                                    left: 10,
-                                    bottom: 8,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0x88000000),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Container(
-                                            width: 7,
-                                            height: 7,
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              color: iceStatus == 'connected'
-                                                  ? CupertinoColors.systemGreen
-                                                  : (iceStatus == 'failed'
-                                                      ? CupertinoColors
-                                                          .systemRed
-                                                      : CupertinoColors
-                                                          .systemOrange),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            iceStatus == 'connected'
-                                                ? (profile?.displayName ??
-                                                    'Üye')
-                                                : '${profile?.displayName ?? 'Üye'} (${iceStatus == 'failed' ? 'Ağ Hatası' : 'Bağlanıyor...'})',
-                                            style: const TextStyle(
-                                              color: CupertinoColors.white,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                          if (isScreen) ...[
-                                            const SizedBox(width: 6),
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 5,
-                                                vertical: 1.5,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color:
-                                                    CupertinoColors.systemBlue,
-                                                borderRadius:
-                                                    BorderRadius.circular(5),
-                                              ),
-                                              child: Text(
-                                                s.isTr ? 'Ekran' : 'Screen',
-                                                style: const TextStyle(
-                                                  color: CupertinoColors.white,
-                                                  fontSize: 9.5,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                            const SizedBox(height: 20),
+                            Text(
+                              title,
+                              style: const TextStyle(
+                                color: CupertinoColors.white,
+                                fontSize: 26,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              phase == CallPhase.outgoing
+                                  ? s.ringing
+                                  : _formatDuration(callService.callDuration),
+                              style: const TextStyle(
+                                color: Color(0xCCFFFFFF),
+                                fontSize: 16,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : (remoteIds.length == 1
+                        ? Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 64, 10, 124),
+                            child: _buildRemoteTile(
+                              context,
+                              peerId: remoteIds.first,
+                              conv: conv,
+                              s: s,
+                            ),
+                          )
+                        : Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 64, 10, 124),
+                            child: LayoutBuilder(
+                              builder: (ctx, constraints) {
+                                final isWide = constraints.maxWidth >= 700;
+                                final cols = isWide
+                                    ? (remoteIds.length <= 2
+                                        ? 2
+                                        : (remoteIds.length <= 6 ? 3 : 4))
+                                    : (remoteIds.length <= 4 ? 2 : 3);
+                                final rows = (remoteIds.length / cols).ceil();
+                                const spacing = 8.0;
+                                final cellW = (constraints.maxWidth -
+                                        spacing * (cols - 1)) /
+                                    cols;
+                                final cellH = (constraints.maxHeight -
+                                        spacing * (rows - 1)) /
+                                    rows;
+                                final ratio = cellH > 0
+                                    ? (cellW / cellH).clamp(0.55, 2.2)
+                                    : 1.0;
+
+                                return GridView.builder(
+                                  gridDelegate:
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: cols,
+                                    crossAxisSpacing: spacing,
+                                    mainAxisSpacing: spacing,
+                                    childAspectRatio: ratio,
+                                  ),
+                                  itemCount: remoteIds.length,
+                                  itemBuilder: (context, idx) =>
+                                      _buildRemoteTile(
+                                    context,
+                                    peerId: remoteIds[idx],
+                                    conv: conv,
+                                    s: s,
+                                  ),
+                                );
+                              },
+                            ),
+                          )),
+              ),
 
             // Top Info Bar
             Positioned(
@@ -561,7 +468,7 @@ class CallScreen extends StatelessWidget {
                           : CupertinoColors.white,
                       onPressed: () {
                         HapticFeedback.selectionClick();
-                        callService.toggleMute();
+                        unawaited(callService.toggleMute());
                       },
                     ),
                     _RoundCallButton(
@@ -640,6 +547,136 @@ class CallScreen extends StatelessWidget {
                         callService.endCall();
                       },
                     ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRemoteTile(
+    BuildContext context, {
+    required String peerId,
+    required ConversationItem? conv,
+    required AppStrings s,
+  }) {
+    final profile = _findProfile(conv, peerId);
+    final renderer = callService.remoteRenderers[peerId];
+    final hasVideo = callService.remoteVideoFlags[peerId] ?? false;
+    final isScreen = callService.remoteScreenShareFlags[peerId] ?? false;
+    final iceStatus = callService.peerIceState[peerId] ?? 'checking';
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        color: const Color(0xFF1A202E),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (renderer != null && hasVideo)
+              RTCVideoView(
+                renderer,
+                objectFit: isScreen
+                    ? RTCVideoViewObjectFit.RTCVideoViewObjectFitContain
+                    : RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+              )
+            else ...[
+              if (renderer != null)
+                Positioned(
+                  width: 2,
+                  height: 2,
+                  child: Opacity(
+                    opacity: 0.01,
+                    child: RTCVideoView(renderer),
+                  ),
+                ),
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    HigAvatar(
+                      initials: profile?.initials ?? '?',
+                      colorHex: profile?.avatarColor ?? '#007AFF',
+                      avatarUrl: profile?.avatarUrl,
+                      size: 80,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      profile?.displayName ?? 'Katılımcı',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: CupertinoColors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            Positioned(
+              left: 10,
+              bottom: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0x88000000),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: iceStatus == 'connected'
+                            ? CupertinoColors.systemGreen
+                            : (iceStatus == 'failed'
+                                ? CupertinoColors.systemRed
+                                : CupertinoColors.systemOrange),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      iceStatus == 'connected'
+                          ? (profile?.displayName ?? 'Üye')
+                          : '${profile?.displayName ?? 'Üye'} (${iceStatus == 'failed' ? 'Ağ Hatası' : 'Bağlanıyor...'})',
+                      style: const TextStyle(
+                        color: CupertinoColors.white,
+                        fontSize: 12,
+                      ),
+                    ),
+                    if (isScreen) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.systemBlue,
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          s.isTr ? 'Ekran' : 'Screen',
+                          style: const TextStyle(
+                            color: CupertinoColors.white,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
