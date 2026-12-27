@@ -599,6 +599,7 @@ class QuotedPostPreviewBox extends StatelessWidget {
                         colorHex: qAuthor?.avatarColor ?? '#007AFF',
                         avatarUrl: qAuthor?.avatarUrl,
                         size: 20,
+                        liveUserId: qAuthor?.id,
                       ),
                       const SizedBox(width: 6),
                       Flexible(
@@ -826,6 +827,7 @@ class FeedPostCard extends StatelessWidget {
           colorHex: author?.avatarColor ?? '#007AFF',
           avatarUrl: author?.avatarUrl,
           size: 40,
+          liveUserId: author?.id ?? post.authorId,
         ),
         const SizedBox(width: 10),
         Expanded(
@@ -1801,6 +1803,7 @@ class _FeedCommentsModalState extends State<FeedCommentsModal> {
                 colorHex: author?.avatarColor ?? '#007AFF',
                 avatarUrl: author?.avatarUrl,
                 size: isReply ? 26 : 34,
+                liveUserId: author?.id,
               ),
             ),
           ),

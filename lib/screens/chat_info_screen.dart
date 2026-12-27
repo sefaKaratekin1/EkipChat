@@ -461,6 +461,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                             colorHex: u.avatarColor,
                             avatarUrl: u.avatarUrl,
                             size: 40,
+                            liveUserId: u.id,
                           ),
                           title: Text(u.displayName),
                           subtitle: Text(u.handleWithTag),
@@ -844,6 +845,8 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                         avatarUrl: conv.displayAvatarUrl(myId),
                         size: 84,
                         isGroup: conv.isGroup,
+                        liveUserId:
+                            conv.isGroup ? null : conv.peerProfile(myId)?.id,
                       ),
                       if (_uploadingAvatar)
                         Container(
@@ -1157,6 +1160,7 @@ class _ChatInfoScreenState extends State<ChatInfoScreen> {
                         colorHex: p.avatarColor,
                         avatarUrl: p.avatarUrl,
                         size: 38,
+                        liveUserId: p.id,
                       ),
                       title: Row(
                         children: [

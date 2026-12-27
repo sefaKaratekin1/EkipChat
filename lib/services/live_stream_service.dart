@@ -12,6 +12,7 @@ import 'auth_service.dart';
 import 'live_recorder.dart';
 import 'profanity_filter_service.dart';
 import 'screen_share_helper.dart';
+import 'web_bridge.dart';
 
 enum LiveRole { none, broadcaster, viewer }
 
@@ -22,7 +23,12 @@ enum LiveBroadcastSource { camera, screen, audio }
 class LiveStreamService extends ChangeNotifier {
   final AuthService authService;
 
-  LiveStreamService({required this.authService});
+  static LiveStreamService? activeInstance;
+  static Future<void> Function(LiveStreamItem stream)? onTapLiveStream;
+
+  LiveStreamService({required this.authService}) {
+    activeInstance = this;
+  }
 
   static const int maxBroadcastPeers = 25;
 
@@ -55,6 +61,7 @@ class LiveStreamService extends ChangeNotifier {
 
   // Viewer / OBS WHEP: single receive-only peer connection
   RTCPeerConnection? _hostPc;
+  MediaStream? _remoteLiveStream;
   bool _hostRemoteDescSet = false;
   final List<RTCIceCandidate> _hostPendingIce = [];
   String? _whepResourceUrl;
@@ -94,6 +101,22 @@ class LiveStreamService extends ChangeNotifier {
   String? get statusMessage => _statusMessage;
   bool get isInStream => _role != LiveRole.none && _currentStream != null;
   bool get isObsStream => _currentStream?.isObs == true;
+
+  LiveStreamItem? activeStreamForHost(String? userId) {
+    if (userId == null || userId.isEmpty) return null;
+    for (final s in _activeStreams) {
+      if (s.hostId == userId && s.isLive) return s;
+    }
+    return null;
+  }
+
+  Future<void> endStreamById(String streamId) async {
+    await _client.rpc<dynamic>(
+      'end_live_stream',
+      params: {'p_stream_id': streamId},
+    );
+    await refreshActiveStreams();
+  }
 
   /// Fetches the current user's OBS RTMP/WHEP config (never returns plaintext key).
   Future<Map<String, dynamic>> getMyObsConfig() async {
@@ -158,6 +181,7 @@ class LiveStreamService extends ChangeNotifier {
       : (_currentStream?.viewerCount ?? 0);
 
   Future<void> initialize() async {
+    activeInstance = this;
     await refreshActiveStreams();
     _listenForActiveStreams();
   }
@@ -392,6 +416,25 @@ class LiveStreamService extends ChangeNotifier {
     }
   }
 
+  Future<void> _configureLiveAudioSession() async {
+    if (kIsWeb) return;
+    try {
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        await Helper.setAppleAudioConfiguration(
+          AppleAudioConfiguration(
+            appleAudioCategory: AppleAudioCategory.playAndRecord,
+            appleAudioCategoryOptions: const {
+              AppleAudioCategoryOption.allowBluetooth,
+              AppleAudioCategoryOption.defaultToSpeaker,
+            },
+            appleAudioMode: AppleAudioMode.videoChat,
+          ),
+        );
+      }
+      await Helper.setSpeakerphoneOn(true);
+    } catch (_) {}
+  }
+
   Future<void> startBroadcast({
     required String title,
     required String visibility,
@@ -423,6 +466,7 @@ class LiveStreamService extends ChangeNotifier {
     try {
       await _requestBroadcastPermissions(source);
       await _ensureRenderersInitialized();
+      await _configureLiveAudioSession();
 
       final audioConstraints = <String, dynamic>{
         'echoCancellation': true,
@@ -469,6 +513,10 @@ class LiveStreamService extends ChangeNotifier {
         }
       }
     } catch (e) {
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('sona ermiş') || msg.contains('bulunamadı')) {
+        unawaited(refreshActiveStreams());
+      }
       await _teardownMediaAndRoom();
       rethrow;
     }
@@ -490,11 +538,7 @@ class LiveStreamService extends ChangeNotifier {
 
     try {
       await _ensureRenderersInitialized();
-      if (!kIsWeb) {
-        try {
-          await Helper.setSpeakerphoneOn(true);
-        } catch (_) {}
-      }
+      await _configureLiveAudioSession();
 
       if (stream.isObs) {
         final isHost = stream.hostId == myId;
@@ -530,6 +574,10 @@ class LiveStreamService extends ChangeNotifier {
         return;
       }
 
+      if (!stream.isObs && stream.hostId == myId) {
+        throw StateError('Bu canlı yayın zaten size ait.');
+      }
+
       final res = await _client.rpc(
         'join_live_stream',
         params: {'p_stream_id': stream.id},
@@ -562,6 +610,10 @@ class LiveStreamService extends ChangeNotifier {
         }
       });
     } catch (e) {
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('sona ermiş') || msg.contains('bulunamadı')) {
+        unawaited(refreshActiveStreams());
+      }
       await _teardownMediaAndRoom();
       rethrow;
     }
@@ -840,8 +892,17 @@ class LiveStreamService extends ChangeNotifier {
     _viewerPcs[viewerId] = pc;
     _viewerRemoteDescSet[viewerId] = false;
 
+    final addedTrackIds = <String>{};
     for (final track in stream.getTracks()) {
+      if (track.id != null && !addedTrackIds.add(track.id!)) continue;
       await pc.addTrack(track, stream);
+    }
+    final extraMic = _extraMicStream;
+    if (extraMic != null) {
+      for (final track in extraMic.getAudioTracks()) {
+        if (track.id != null && !addedTrackIds.add(track.id!)) continue;
+        await pc.addTrack(track, stream);
+      }
     }
 
     pc.onIceCandidate = (cand) {
@@ -893,6 +954,43 @@ class LiveStreamService extends ChangeNotifier {
     }
   }
 
+  Future<void> _attachRemoteTrack(RTCTrackEvent event) async {
+    MediaStream remote;
+    if (_remoteLiveStream != null) {
+      remote = _remoteLiveStream!;
+    } else if (event.streams.isNotEmpty) {
+      remote = event.streams.first;
+    } else {
+      remote = await createLocalMediaStream('remote_live');
+    }
+    final existingIds = remote
+        .getTracks()
+        .map((t) => t.id)
+        .whereType<String>()
+        .toSet();
+    if (event.track.id == null || !existingIds.contains(event.track.id)) {
+      try {
+        await remote.addTrack(event.track);
+      } catch (_) {}
+    }
+    _remoteLiveStream = remote;
+    if (event.track.kind == 'audio') {
+      event.track.enabled = !_viewerAudioMuted;
+      _hasRemoteAudio = true;
+    }
+    if (event.track.kind == 'video' || remote.getVideoTracks().isNotEmpty) {
+      _hasRemoteVideo = true;
+    }
+    if (remote.getAudioTracks().isNotEmpty) {
+      _hasRemoteAudio = true;
+    }
+    _applyViewerAudioMute(remote);
+    remoteRenderer.srcObject = remote;
+    resumeWebMediaPlayback();
+    _isConnecting = false;
+    notifyListeners();
+  }
+
   Future<void> _handleViewerSignal(
     String streamId,
     String hostId,
@@ -915,19 +1013,7 @@ class LiveStreamService extends ChangeNotifier {
       _hostRemoteDescSet = false;
 
       pc.onTrack = (event) {
-        if (event.streams.isNotEmpty) {
-          final stream = event.streams.first;
-          remoteRenderer.srcObject = stream;
-          _applyViewerAudioMute(stream);
-          if (event.track.kind == 'video' || stream.getVideoTracks().isNotEmpty) {
-            _hasRemoteVideo = true;
-          }
-          if (event.track.kind == 'audio' || stream.getAudioTracks().isNotEmpty) {
-            _hasRemoteAudio = true;
-          }
-          _isConnecting = false;
-          notifyListeners();
-        }
+        unawaited(_attachRemoteTrack(event));
       };
 
       pc.onIceCandidate = (cand) {
@@ -1023,22 +1109,7 @@ class LiveStreamService extends ChangeNotifier {
     );
 
     pc.onTrack = (event) {
-      if (event.streams.isNotEmpty) {
-        final remote = event.streams.first;
-        remoteRenderer.srcObject = remote;
-        _applyViewerAudioMute(remote);
-        if (event.track.kind == 'video' || remote.getVideoTracks().isNotEmpty) {
-          _hasRemoteVideo = true;
-        }
-        if (event.track.kind == 'audio' || remote.getAudioTracks().isNotEmpty) {
-          _hasRemoteAudio = true;
-        }
-      } else {
-        if (event.track.kind == 'video') _hasRemoteVideo = true;
-        if (event.track.kind == 'audio') _hasRemoteAudio = true;
-      }
-      _isConnecting = false;
-      notifyListeners();
+      unawaited(_attachRemoteTrack(event));
     };
 
     final gatheringDone = Completer<void>();
@@ -1136,7 +1207,10 @@ class LiveStreamService extends ChangeNotifier {
   void toggleViewerAudioMute() {
     if (_role != LiveRole.viewer && !isObsStream) return;
     _viewerAudioMuted = !_viewerAudioMuted;
-    _applyViewerAudioMute(remoteRenderer.srcObject);
+    _applyViewerAudioMute(_remoteLiveStream ?? remoteRenderer.srcObject);
+    if (!_viewerAudioMuted) {
+      resumeWebMediaPlayback();
+    }
     notifyListeners();
   }
 
@@ -1569,6 +1643,13 @@ class LiveStreamService extends ChangeNotifier {
         await local.dispose();
       } catch (_) {}
     }
+    final remoteLive = _remoteLiveStream;
+    _remoteLiveStream = null;
+    if (remoteLive != null) {
+      try {
+        await remoteLive.dispose();
+      } catch (_) {}
+    }
     if (_localRendererReady) {
       localRenderer.srcObject = null;
     }
@@ -1597,6 +1678,9 @@ class LiveStreamService extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (activeInstance == this) {
+      activeInstance = null;
+    }
     _streamsListChannel?.unsubscribe();
     unawaited(_teardownMediaAndRoom());
     if (_localRendererReady) {

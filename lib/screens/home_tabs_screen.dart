@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/models.dart';
 import '../services/app_state.dart';
 import '../services/auth_service.dart';
 import '../services/call_service.dart';
@@ -15,6 +16,7 @@ import '../services/notification_service.dart';
 import '../services/push_service.dart';
 import '../services/support_service.dart';
 import '../widgets/ekipchat_logo.dart';
+import '../widgets/friendly_error_view.dart';
 import '../widgets/hig_hover.dart';
 import '../widgets/school_selector.dart';
 import 'call_screen.dart';
@@ -22,6 +24,7 @@ import 'calls_history_screen.dart';
 import 'chat_room_screen.dart';
 import 'chats_list_screen.dart';
 import 'feed_screen.dart';
+import 'live_stream_screen.dart';
 import 'mod_tickets_screen.dart';
 import 'settings_screen.dart';
 import 'support_tickets_screen.dart';
@@ -81,6 +84,7 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     _feedService = FeedService(authService: widget.authService);
     _feedService.onSocialNotification = _showSocialBanner;
     _liveStreamService = LiveStreamService(authService: widget.authService);
+    LiveStreamService.onTapLiveStream = _openLiveStreamGlobally;
     _feedAudioController = FeedAudioController();
     _mobileTabController.addListener(_onMobileTabChanged);
     _chatService.addListener(_onStateChanged);
@@ -265,8 +269,76 @@ class _HomeTabsScreenState extends State<HomeTabsScreen>
     }
   }
 
+  Future<void> _openLiveStreamGlobally(LiveStreamItem stream) async {
+    if (!mounted) return;
+    final myId = widget.authService.currentProfile?.id;
+    final s = AppStrings.of(context);
+    if (!stream.isObs && stream.hostId == myId) {
+      final endNow = await showCupertinoDialog<bool>(
+        context: context,
+        builder: (dCtx) => CupertinoAlertDialog(
+          title: Text(
+            s.isTr ? 'Bu canlı yayın size ait' : 'This live stream is yours',
+          ),
+          content: Text(
+            s.isTr
+                ? 'Aktif görünen eski bir WebRTC yayınınız var. Sonlandırmak ister misiniz?'
+                : 'You have an active WebRTC live stream. Would you like to end it?',
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.of(dCtx).pop(false),
+              child: Text(s.cancel),
+            ),
+            CupertinoDialogAction(
+              isDestructiveAction: true,
+              onPressed: () => Navigator.of(dCtx).pop(true),
+              child: Text(s.isTr ? 'Yayını Bitir' : 'End Stream'),
+            ),
+          ],
+        ),
+      );
+      if (endNow == true && mounted) {
+        try {
+          await _liveStreamService.endStreamById(stream.id);
+        } catch (e) {
+          if (mounted) showFriendlyErrorDialog(context, e);
+        }
+      }
+      return;
+    }
+
+    final rootNav = Navigator.of(context, rootNavigator: true);
+    try {
+      await _feedAudioController.setSuspended(true, releaseAudioSession: true);
+      await _liveStreamService.joinStream(stream);
+      if (!mounted) return;
+      await rootNav.push<void>(
+        CupertinoPageRoute<void>(
+          fullscreenDialog: true,
+          builder: (_) => LiveStreamScreen(
+            liveStreamService: _liveStreamService,
+            feedService: _feedService,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) showFriendlyErrorDialog(context, e);
+    } finally {
+      unawaited(
+        _feedAudioController.setSuspended(
+          _appBackgrounded || _callService.phase != CallPhase.idle,
+          releaseAudioSession: false,
+        ),
+      );
+    }
+  }
+
   @override
   void dispose() {
+    if (LiveStreamService.onTapLiveStream == _openLiveStreamGlobally) {
+      LiveStreamService.onTapLiveStream = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     _callOverlayEntry?.remove();
     _callOverlayEntry = null;

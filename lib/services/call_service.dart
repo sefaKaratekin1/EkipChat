@@ -11,6 +11,7 @@ import 'auth_service.dart';
 import 'chat_service.dart';
 import 'notification_service.dart';
 import 'screen_share_helper.dart';
+import 'web_bridge.dart';
 
 enum CallPhase { idle, outgoing, incoming, active, ended }
 
@@ -404,8 +405,15 @@ class CallService extends ChangeNotifier {
           rethrow;
         }
       }
-    } catch (_) {
-      _callStatusNote = 'Mikrofon bulunamadı veya tarayıcı izni verilmedi.';
+    } catch (e) {
+      final clean = e
+          .toString()
+          .replaceFirst(RegExp(r'^Bad state:\s*'), '')
+          .replaceFirst(RegExp(r'^Exception:\s*'), '')
+          .trim();
+      _callStatusNote = clean.isNotEmpty
+          ? clean
+          : 'Mikrofon bulunamadı veya tarayıcı izni verilmedi.';
       await _teardownMediaAndRoom(preserveNote: true);
       return;
     }
@@ -529,14 +537,21 @@ class CallService extends ChangeNotifier {
 
       await _joinSignalingRoom(joinedCall.id, joinedCall.conversationId);
       notifyListeners();
-    } catch (_) {
+    } catch (e) {
       try {
         await _client.rpc('leave_call', params: {
           'p_call_id': joinedCall.id,
           'p_final_status': 'ended',
         });
       } catch (_) {}
-      _callStatusNote = 'Mikrofon bulunamadı veya tarayıcı izni verilmedi.';
+      final clean = e
+          .toString()
+          .replaceFirst(RegExp(r'^Bad state:\s*'), '')
+          .replaceFirst(RegExp(r'^Exception:\s*'), '')
+          .trim();
+      _callStatusNote = clean.isNotEmpty
+          ? clean
+          : 'Mikrofon bulunamadı veya tarayıcı izni verilmedi.';
       await _teardownMediaAndRoom(preserveNote: true);
     }
   }
@@ -738,25 +753,86 @@ class CallService extends ChangeNotifier {
           'video': _buildVideoConstraints(hd: true),
         });
       } catch (_) {
-        _localStream = await navigator.mediaDevices.getUserMedia({
-          'audio': audioConstraints,
-          'video': _buildVideoConstraints(hd: false),
-        });
+        try {
+          _localStream = await navigator.mediaDevices.getUserMedia({
+            'audio': audioConstraints,
+            'video': _buildVideoConstraints(hd: false),
+          });
+        } catch (_) {
+          try {
+            _localStream = await navigator.mediaDevices.getUserMedia({
+              'audio': true,
+              'video': true,
+            });
+          } catch (_) {
+            try {
+              _localStream = await navigator.mediaDevices.getUserMedia({
+                'audio': false,
+                'video': true,
+              });
+              _isMuted = true;
+              _callStatusNote =
+                  'Mikrofon bulunamadı; yalnızca kamera ile bağlanıldı.';
+            } catch (e) {
+              _handleMediaAcquireError(e);
+            }
+          }
+        }
       }
     } else {
-      _localStream = await navigator.mediaDevices.getUserMedia({
-        'audio': audioConstraints,
-        'video': false,
-      });
+      try {
+        _localStream = await navigator.mediaDevices.getUserMedia({
+          'audio': audioConstraints,
+          'video': false,
+        });
+      } catch (_) {
+        try {
+          _localStream = await navigator.mediaDevices.getUserMedia({
+            'audio': true,
+            'video': false,
+          });
+        } catch (e) {
+          _handleMediaAcquireError(e);
+        }
+      }
     }
 
-    if (video || (_localStream?.getVideoTracks().isNotEmpty ?? false)) {
+    if ((_localStream?.getVideoTracks().isNotEmpty ?? false)) {
       localRenderer.srcObject = _localStream;
     } else {
       localRenderer.srcObject = null;
     }
     unawaited(refreshMediaDevices());
     notifyListeners();
+  }
+
+  void _handleMediaAcquireError(Object error) {
+    final lower = error.toString().toLowerCase();
+    if (lower.contains('notfounderror') ||
+        lower.contains('devicesnotfound') ||
+        lower.contains('requested device not found')) {
+      // Allow listen-only mode on PCs without a physical microphone.
+      _localStream = null;
+      _isMuted = true;
+      _isCameraOn = false;
+      _callStatusNote =
+          'Mikrofon bulunamadı — yalnızca dinleme modunda bağlanılıyor.';
+      return;
+    }
+    if (lower.contains('notallowederror') ||
+        lower.contains('permissiondenied') ||
+        lower.contains('permission dismissed')) {
+      throw StateError(
+        'Tarayıcı mikrofon iznini engelledi. Adres çubuğundaki kilit/mikrofon simgesinden izin verip tekrar deneyin.',
+      );
+    }
+    if (lower.contains('notreadableerror') ||
+        lower.contains('trackstarterror')) {
+      throw StateError(
+        'Mikrofon başka bir uygulama (ör. OBS veya başka sekme) tarafından kullanılıyor.',
+      );
+    }
+    throw StateError('Mikrofon başlatılamadı: $error');
   }
 
   Future<void> _sendSignal({
@@ -1052,6 +1128,18 @@ class CallService extends ChangeNotifier {
         await pc.addTrack(track, stream);
       }
       await _applyVideoSenderQuality(pc);
+    } else {
+      // Listen-only mode (no mic/camera on PC): ensure SDP still receives media.
+      await pc.addTransceiver(
+        kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
+        init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
+      );
+      if (_isVideoCall) {
+        await pc.addTransceiver(
+          kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+          init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
+        );
+      }
     }
 
     pc.onIceCandidate = (RTCIceCandidate candidate) {
@@ -1110,6 +1198,7 @@ class CallService extends ChangeNotifier {
       _remoteStreams[peerId] = remoteStream;
       final renderer = await _getOrCreateRenderer(peerId);
       renderer.srcObject = remoteStream;
+      resumeWebMediaPlayback();
       notifyListeners();
     };
 

@@ -2507,6 +2507,11 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   Future<void> _joinLiveStream(LiveStreamItem stream) async {
+    final globalTap = LiveStreamService.onTapLiveStream;
+    if (globalTap != null) {
+      await globalTap(stream);
+      return;
+    }
     final live = widget.liveStreamService;
     if (live == null) return;
     final rootNav = Navigator.of(context, rootNavigator: true);
@@ -2517,7 +2522,10 @@ class _FeedScreenState extends State<FeedScreen> {
         () => rootNav.push<void>(
           CupertinoPageRoute<void>(
             fullscreenDialog: true,
-            builder: (_) => LiveStreamScreen(liveStreamService: live),
+            builder: (_) => LiveStreamScreen(
+              liveStreamService: live,
+              feedService: widget.feedService,
+            ),
           ),
         ),
       );

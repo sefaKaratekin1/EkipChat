@@ -636,6 +636,7 @@ Future<void> _showPollVotersSheet(BuildContext context, PollItem poll) {
                                         colorHex: v.avatarColor,
                                         avatarUrl: v.avatarUrl,
                                         size: 30,
+                                        liveUserId: v.id,
                                       ),
                                       const SizedBox(width: 9),
                                       Expanded(

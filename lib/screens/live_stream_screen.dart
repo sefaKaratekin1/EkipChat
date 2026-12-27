@@ -55,6 +55,9 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
     super.initState();
     widget.liveStreamService.addListener(_onUpdate);
     _updateElapsed();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      resumeWebMediaPlayback();
+    });
     _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) _updateElapsed();
     });
@@ -708,6 +711,12 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
         fit: StackFit.expand,
         children: [
           // Video / Audio stage surface
+          GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: resumeWebMediaPlayback,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
           if (!svc.isObsStream &&
               isHost &&
               svc.hasLocalVideo &&
@@ -748,10 +757,10 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
                 Positioned(
                   left: 0,
                   top: 0,
-                  width: 1,
-                  height: 1,
+                  width: 2,
+                  height: 2,
                   child: Opacity(
-                    opacity: 0,
+                    opacity: 0.01,
                     child: RTCVideoView(svc.remoteRenderer),
                   ),
                 ),
@@ -815,6 +824,9 @@ class _LiveStreamScreenState extends State<LiveStreamScreen> {
                       ),
               ),
             ),
+              ],
+            ),
+          ),
 
           // Top gradient scrim
           Positioned(

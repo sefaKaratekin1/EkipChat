@@ -816,6 +816,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                       colorHex: profile?.avatarColor ?? '#007AFF',
                       avatarUrl: profile?.avatarUrl,
                       size: 36,
+                      liveUserId: r.userId,
                     ),
                     title: Text(isMe ? '$name (Sen)' : name),
                     subtitle: isMe ? Text(s.tapToRemove) : null,
@@ -1424,6 +1425,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                   avatarUrl: conv.displayAvatarUrl(myId),
                   size: 30,
                   isGroup: conv.isGroup,
+                  liveUserId: conv.isGroup ? null : conv.peerProfile(myId)?.id,
                 ),
                 const SizedBox(width: 8),
               ],
@@ -1895,6 +1897,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen>
                               colorHex: p.avatarColor,
                               avatarUrl: p.avatarUrl,
                               size: 32,
+                              liveUserId: p.id,
                             ),
                             title: Text(
                               p.displayName,

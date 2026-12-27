@@ -18,6 +18,8 @@ Future<void> showWebNotification({
 
 bool isWebPageHidden() => false;
 
+void resumeWebMediaPlayback() {}
+
 bool isWebStandalonePwa() => false;
 
 bool isWebIosSafari() => false;

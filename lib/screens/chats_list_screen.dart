@@ -572,6 +572,9 @@ class _ChatsListScreenState extends State<ChatsListScreen> {
                             avatarUrl: conv.displayAvatarUrl(myId),
                             size: 52,
                             isGroup: conv.isGroup,
+                            liveUserId: conv.isGroup
+                                ? null
+                                : conv.peerProfile(myId)?.id,
                           ),
                           const SizedBox(width: 12),
                           Expanded(

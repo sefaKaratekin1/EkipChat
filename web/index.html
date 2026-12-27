@@ -321,6 +321,22 @@
         }
       };
 
+      window.ekipResumeWebMedia = function () {
+        try {
+          var els = document.querySelectorAll('video, audio');
+          for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            if (el && el.srcObject) {
+              if (!el.muted) el.volume = 1.0;
+              if (el.paused) {
+                var p = el.play();
+                if (p && typeof p.catch === 'function') p.catch(function () {});
+              }
+            }
+          }
+        } catch (_) {}
+      };
+
       window.ekipIsStandalonePwa = function () {
         try {
           return window.matchMedia('(display-mode: standalone)').matches ||

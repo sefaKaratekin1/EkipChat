@@ -316,6 +316,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                                               colorHex: u.avatarColor,
                                               avatarUrl: u.avatarUrl,
                                               size: 40,
+                                              liveUserId: u.id,
                                             ),
                                             const SizedBox(width: 12),
                                             Expanded(
@@ -628,6 +629,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                               colorHex: _profile.avatarColor,
                               avatarUrl: _profile.avatarUrl,
                               size: 80,
+                              liveUserId: _profile.id,
                             ),
                             const SizedBox(width: 20),
                             Expanded(
@@ -919,6 +921,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                                                   '#007AFF',
                                           avatarUrl: req.requester?.avatarUrl,
                                           size: 30,
+                                          liveUserId: req.requesterId,
                                         ),
                                         const SizedBox(width: 8),
                                         Expanded(

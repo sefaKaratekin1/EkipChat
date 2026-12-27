@@ -155,6 +155,9 @@ class _CallsHistoryScreenState extends State<CallsHistoryScreen> {
                           avatarUrl: conv?.displayAvatarUrl(myId),
                           size: 44,
                           isGroup: conv?.isGroup ?? false,
+                          liveUserId: conv != null && !conv.isGroup
+                              ? conv.peerProfile(myId)?.id
+                              : null,
                         ),
                         const SizedBox(width: 12),
                         Expanded(

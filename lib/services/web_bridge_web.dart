@@ -80,6 +80,9 @@ external JSPromise<JSString> _jsProbeVideoBytes(
 @JS('ekipConsumeDemoLogin')
 external String _jsConsumeDemoLogin();
 
+@JS('ekipResumeWebMedia')
+external void _jsResumeWebMedia();
+
 String getWebNotificationPermission() {
   try {
     return _jsGetNotifPerm();
@@ -141,6 +144,12 @@ bool isWebPageHidden() {
   } catch (_) {
     return false;
   }
+}
+
+void resumeWebMediaPlayback() {
+  try {
+    _jsResumeWebMedia();
+  } catch (_) {}
 }
 
 bool isWebStandalonePwa() {
