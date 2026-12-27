@@ -1128,9 +1128,11 @@ class LiveStreamService extends ChangeNotifier {
           ? cand.sdpMid!
           : '0';
       final mediaType = mid == '1' ? 'audio' : 'video';
+      final ufrag = iceUfrag;
+      final pwd = icePwd;
       final fragLines = <String>[
-        if (iceUfrag != null && iceUfrag!.isNotEmpty) 'a=ice-ufrag:$iceUfrag',
-        if (icePwd != null && icePwd!.isNotEmpty) 'a=ice-pwd:$icePwd',
+        if (ufrag != null && ufrag.isNotEmpty) 'a=ice-ufrag:$ufrag',
+        if (pwd != null && pwd.isNotEmpty) 'a=ice-pwd:$pwd',
         'm=$mediaType 9 RTP/AVP 0',
         'a=mid:$mid',
         'a=$rawCand',
